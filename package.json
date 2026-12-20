@@ -21,7 +21,7 @@
     "gemini",
     "voice-assistant"
   ],
-  "author": "RJ-14 & Freefall Contributors",
+  "author": "RJ-14 <RJ-14@users.noreply.github.com>",
   "license": "MIT",
   "scripts": {
     "dev": "concurrently -k \"pnpm dev:renderer\" \"pnpm dev:main\"",
@@ -33,9 +33,9 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "package:win": "pnpm build && electron-builder --win",
-    "package:mac": "pnpm build && electron-builder --mac",
-    "package:linux": "pnpm build && electron-builder --linux",
+    "package:win": "pnpm build && electron-builder --win --publish never",
+    "package:mac": "pnpm build && electron-builder --mac --publish never",
+    "package:linux": "pnpm build && electron-builder --linux --publish never",
     "package:dir": "pnpm build && electron-builder --dir"
   },
   "dependencies": {

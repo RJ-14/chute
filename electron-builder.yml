@@ -26,6 +26,7 @@ mac:
     NSScreenCaptureUsageDescription: Freefall streams your screen to perform real-time computer use.
     NSAccessibilityUsageDescription: Freefall uses Accessibility APIs for instant UI automation.
 linux:
+  maintainer: "RJ-14 <RJ-14@users.noreply.github.com>"
   category: Utility
   target:
     - AppImage
