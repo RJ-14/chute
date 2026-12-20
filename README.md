@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-a78bfa?style=flat-square)](#-download--releases)
 
-[Download](#-download--releases) · [Screenshots](#-screenshots) · [Features](#-features) · [Quick Start](#-quick-start) · [Architecture](docs/architecture.md) · [Security](SECURITY.md)
+[Download](#-download--releases) · [Screenshots](#-screenshots) · [Features](#-features) · [Build From Source](#-building-from-source) · [Architecture](docs/architecture.md) · [Security](SECURITY.md)
 
 </div>
 
@@ -93,16 +93,76 @@ Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically 
 
 ---
 
-## 🛠️ Quick Start (From Source)
+## 🛠️ Building From Source
+
+### 1. Prerequisites
+
+- **Node.js** `20+` (tested on Node `22` & `26`)
+- **pnpm** `10+` (`npm install -g pnpm` or `corepack enable`)
+- **Git**
+
+**OS-Specific Runtime Tools (for `LIVE` OS Control):**
+- **Windows**: None required — uses built-in Win32 + `.NET UIAutomation` out of the box.
+- **macOS**: Xcode Command Line Tools (`xcode-select --install`). Grant **Accessibility** and **Screen Recording** permissions to your terminal / Freefall in *System Settings → Privacy & Security*.
+- **Linux**:
+  ```bash
+  # X11
+  sudo apt install xdotool python3-pyatspi
+  # Wayland (instead of xdotool)
+  sudo apt install ydotool python3-pyatspi
+  ```
+
+### 2. Clone & Install
 
 ```bash
 git clone https://github.com/RJ-14/freefall.git
 cd freefall
 pnpm install
+```
+
+> [!NOTE]
+> On Node.js v26+, if `electron` postinstall extraction is skipped by your package manager, `pnpm dev` automatically runs `scripts/ensure-electron.mjs` to repair the Electron binary on first launch.
+
+### 3. Verify & Run in Development Mode
+
+```bash
+# Optional: run strict TypeScript checks and all unit/UI tests
+pnpm typecheck
+pnpm test
+
+# Launch Vite renderer + Electron desktop app (HUD + Transparent Overlay)
 pnpm dev
 ```
 
-### Scripts
+### 4. Build Production Installers Yourself
+
+Compile the production bundles (`dist-main/` and `dist-renderer/`) and package native installers into `release/`:
+
+```bash
+# Build production bundles only
+pnpm build
+
+# Package for Windows (.exe NSIS installer + portable .exe)
+pnpm package:win
+
+# Package for macOS (.dmg + .zip — run on macOS)
+CSC_IDENTITY_AUTO_DISCOVERY=false pnpm package:mac
+
+# Package for Linux (.AppImage + .deb — run on Linux)
+pnpm package:linux
+
+# Unpacked directory build (fast smoke test on current OS)
+pnpm package:dir
+```
+
+Generated installers are written to the `release/` directory.
+
+### 5. Optional: Local AI & Local Realistic TTS Setup
+
+- **Local AI Models (Free & Offline)**: Install [Ollama](https://ollama.com/download), start it (`ollama serve`), then open **Settings → Local AI** inside Freefall to download and activate models like `qwen2.5vl:3b` or `qwen2.5:7b` with one click.
+- **Local Neural TTS (Free & Offline)**: Run any OpenAI-compatible local TTS server (such as [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI)) on `http://localhost:8880/v1`, then select **Kokoro / Local TTS** under **Settings → Voice & Captions**.
+
+### All Available Scripts
 
 | Command | Description |
 |---|---|
@@ -110,7 +170,8 @@ pnpm dev
 | `pnpm typecheck` | Strict TypeScript verification across renderer, preload, and main |
 | `pnpm test` | Run Vitest unit, security, orchestration, and UI test suites |
 | `pnpm build` | Compile production main + renderer bundles |
-| `pnpm package:win` / `mac` / `linux` | Build native installers via `electron-builder` |
+| `pnpm package:win` / `mac` / `linux` | Build native platform installers via `electron-builder` |
+| `pnpm package:dir` | Build an unpacked app directory in `release/` |
 
 ---
 
