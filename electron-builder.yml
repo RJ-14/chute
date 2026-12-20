@@ -1,0 +1,33 @@
+appId: dev.freefall.app
+productName: Freefall
+copyright: Copyright © 2026 Freefall Contributors
+directories:
+  output: release
+files:
+  - dist-main/**/*
+  - dist-renderer/**/*
+  - package.json
+asar: true
+win:
+  target:
+    - nsis
+    - portable
+  artifactName: "${productName}-${version}-win-${arch}.${ext}"
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+mac:
+  category: public.app-category.productivity
+  target:
+    - dmg
+    - zip
+  extendInfo:
+    NSMicrophoneUsageDescription: Freefall uses the microphone for real-time voice commands.
+    NSScreenCaptureUsageDescription: Freefall streams your screen to perform real-time computer use.
+    NSAccessibilityUsageDescription: Freefall uses Accessibility APIs for instant UI automation.
+linux:
+  category: Utility
+  target:
+    - AppImage
+    - deb
+  artifactName: "${productName}-${version}-linux-${arch}.${ext}"

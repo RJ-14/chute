@@ -1,0 +1,75 @@
+{
+  "name": "freefall",
+  "version": "0.1.0",
+  "description": "Cross-platform (Windows, macOS, Linux) real-time computer-use assistant engineered for speed of thought with live mode switching, free-model failover, and autonomous goal verification",
+  "main": "dist-main/main/index.js",
+  "homepage": "https://github.com/RJ-14/freefall",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RJ-14/freefall.git"
+  },
+  "bugs": {
+    "url": "https://github.com/RJ-14/freefall/issues"
+  },
+  "keywords": [
+    "ai",
+    "computer-use",
+    "desktop-automation",
+    "electron",
+    "cross-platform",
+    "ollama",
+    "gemini",
+    "voice-assistant"
+  ],
+  "author": "RJ-14 & Freefall Contributors",
+  "license": "MIT",
+  "scripts": {
+    "dev": "concurrently -k \"pnpm dev:renderer\" \"pnpm dev:main\"",
+    "dev:renderer": "vite",
+    "dev:main": "node scripts/ensure-electron.mjs && tsc -p tsconfig.main.json && wait-on http://localhost:5173 && electron .",
+    "build": "pnpm build:main && pnpm build:renderer",
+    "build:main": "tsc -p tsconfig.main.json",
+    "build:renderer": "vite build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package:win": "pnpm build && electron-builder --win",
+    "package:mac": "pnpm build && electron-builder --mac",
+    "package:linux": "pnpm build && electron-builder --linux",
+    "package:dir": "pnpm build && electron-builder --dir"
+  },
+  "dependencies": {
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "sql.js": "^1.12.0",
+    "ws": "^8.18.0",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.2.0",
+    "@types/node": "^22.13.4",
+    "@types/react": "^19.0.6",
+    "@types/react-dom": "^19.0.4",
+    "@types/ws": "^8.5.14",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.2",
+    "electron": "^34.2.0",
+    "electron-builder": "^25.1.8",
+    "jsdom": "^26.0.0",
+    "postcss": "^8.5.2",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.1",
+    "vitest": "^3.0.6",
+    "wait-on": "^8.0.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  }
+}

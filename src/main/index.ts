@@ -1,0 +1,423 @@
+import path from 'node:path';
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  globalShortcut,
+  ipcMain,
+  safeStorage,
+  screen,
+  shell,
+} from 'electron';
+import { IPC_CHANNELS, ConfigureProviderRequest, SendCommandRequest } from '../shared/ipc';
+import { AppSettings, ExecutionModeId, FailoverChainEntry, HudDisplayLevel, TtsProviderId } from '../shared/types';
+import { nextExecutionMode } from '../shared/modes';
+import { LocalStore } from './db/store';
+import { SecretVault } from './security/vault';
+import { createOSDriver, OSDriver } from './os/driver';
+import { AIProviderRegistry } from './ai/providers';
+import { LocalModelManager } from './ai/localModels';
+import { TTSService } from './ai/tts';
+import { SessionOrchestrator } from './engine/orchestrator';
+
+let hudWindow: BrowserWindow | null = null;
+let overlayWindow: BrowserWindow | null = null;
+let store: LocalStore;
+let vault: SecretVault;
+let osDriver: OSDriver;
+let providers: AIProviderRegistry;
+let localModels: LocalModelManager;
+let ttsService: TTSService;
+let orchestrator: SessionOrchestrator;
+
+const isDev = !app.isPackaged;
+const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
+
+function getPreloadPath(): string {
+  return path.join(__dirname, '..', 'preload', 'index.js');
+}
+
+function getRendererEntry(fileName: string): string {
+  return path.join(__dirname, '..', '..', 'dist-renderer', fileName);
+}
+
+async function capturePrimaryScreenBase64(): Promise<string | undefined> {
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: 1280, height: 720 },
+    });
+    const primary = sources[0];
+    if (!primary) return undefined;
+    const jpeg = primary.thumbnail.toJPEG(72);
+    return jpeg.toString('base64');
+  } catch {
+    return undefined;
+  }
+}
+
+function createHudWindow(): void {
+  const display = screen.getPrimaryDisplay();
+  const width = 820;
+  const height = 196;
+  const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2);
+  const y = display.workArea.y + 24;
+
+  hudWindow = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  if (isDev) {
+    hudWindow.loadURL(`${DEV_SERVER_URL}/index.html`);
+  } else {
+    hudWindow.loadFile(getRendererEntry('index.html'));
+  }
+
+  hudWindow.on('closed', () => {
+    hudWindow = null;
+  });
+}
+
+function createOverlayWindow(): void {
+  const display = screen.getPrimaryDisplay();
+  overlayWindow = new BrowserWindow({
+    x: display.bounds.x,
+    y: display.bounds.y,
+    width: display.bounds.width,
+    height: display.bounds.height,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    enableLargerThanScreen: true,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+  overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+
+  if (isDev) {
+    overlayWindow.loadURL(`${DEV_SERVER_URL}/overlay.html`);
+  } else {
+    overlayWindow.loadFile(getRendererEntry('overlay.html'));
+  }
+
+  overlayWindow.on('closed', () => {
+    overlayWindow = null;
+  });
+}
+
+function registerShortcuts(): void {
+  globalShortcut.unregisterAll();
+  const settings = store.getSettings();
+
+  // Summon / focus Freefall HUD
+  try {
+    globalShortcut.register(settings.globalHotkey, () => {
+      if (!hudWindow) return;
+      if (hudWindow.isVisible()) {
+        hudWindow.focus();
+      } else {
+        hudWindow.show();
+        hudWindow.focus();
+      }
+    });
+  } catch {
+    // Ignore hotkey registration conflict
+  }
+
+  // Instant mode cycle shortcut (Hybrid -> Live Stream -> Fast-Path)
+  try {
+    globalShortcut.register(settings.modeCycleHotkey, () => {
+      const current = store.getSettings().activeMode;
+      const next = nextExecutionMode(current);
+      store.updateSettings({ activeMode: next });
+      hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, {
+        sessionId: 'system',
+        mode: next,
+        status: 'idle',
+        message: `Switched mode to ${next}`,
+        timestamp: Date.now(),
+      });
+    });
+  } catch {
+    // Ignore hotkey conflict
+  }
+
+  // Global Escape panic interrupt while acting
+  try {
+    globalShortcut.register('CommandOrControl+Shift+Escape', () => {
+      orchestrator.interrupt();
+    });
+  } catch {
+    // Ignore hotkey conflict
+  }
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle(IPC_CHANNELS.SESSION_SEND, async (_ev, req: SendCommandRequest) => {
+    return orchestrator.runCommand(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SESSION_INTERRUPT, async () => {
+    return { ok: orchestrator.interrupt() };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MODE_SET, async (_ev, mode: ExecutionModeId) => {
+    return store.updateSettings({ activeMode: mode });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MODE_CYCLE, async () => {
+    const next = nextExecutionMode(store.getSettings().activeMode);
+    return store.updateSettings({ activeMode: next });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_GET, async () => {
+    return store.getSettings();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (_ev, patch: Partial<AppSettings>) => {
+    const updated = store.updateSettings(patch);
+    registerShortcuts();
+    return updated;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.PROVIDER_LIST, async () => {
+    return providers.listProviders();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.PROVIDER_CONFIGURE, async (_ev, req: ConfigureProviderRequest) => {
+    return providers.configureProvider(req.id, {
+      apiKey: req.apiKey,
+      model: req.model,
+      baseUrl: req.baseUrl,
+    });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.FAILOVER_GET, async () => {
+    return providers.getFailoverChain();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.FAILOVER_SET, async (_ev, chain: FailoverChainEntry[]) => {
+    return providers.setFailoverChain(chain);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.FAILOVER_RESET, async () => {
+    return providers.resetFailoverChain();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_MODELS_STATUS, async () => {
+    return localModels.getStatus();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_MODELS_CATALOG, async () => {
+    return localModels.getCatalog();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_MODELS_DOWNLOAD, async (_ev, tag: string) => {
+    return localModels.downloadModel(tag, (progress) => {
+      hudWindow?.webContents.send(IPC_CHANNELS.LOCAL_MODELS_PROGRESS, progress);
+    });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_MODELS_CANCEL, async (_ev, tag: string) => {
+    return { ok: localModels.cancelDownload(tag) };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_MODELS_DELETE, async (_ev, tag: string) => {
+    return localModels.deleteModel(tag);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_MODELS_USE, async (_ev, tag: string) => {
+    return localModels.useModel(tag);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.OS_CAPABILITIES, async () => {
+    return osDriver.getCapabilities();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.OS_INSPECT_TREE, async () => {
+    return osDriver.inspectA11yTree();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.OVERLAY_CLEAR, async () => {
+    orchestrator.clearOverlay();
+    return { ok: true };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.HISTORY_SESSIONS, async (_ev, limit?: number) => {
+    return store.listSessions(limit);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.HISTORY_INTERACTIONS, async (_ev, sessionId: string) => {
+    return store.listInteractions(sessionId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.METRICS_SUMMARY, async () => {
+    return store.getMetricsSummary();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_RESIZE_HUD, async (_ev, expandedOrHeight: boolean | number) => {
+    if (!hudWindow) return;
+    const currentLevel = store.getSettings().hudLevel;
+    if (currentLevel === 'edge-pill') return;
+
+    const bounds = hudWindow.getBounds();
+    const display = screen.getDisplayMatching(bounds);
+    const maxHeight = Math.max(320, Math.min(740, display.workArea.height - 40));
+    const requestedHeight =
+      typeof expandedOrHeight === 'number'
+        ? Math.ceil(expandedOrHeight)
+        : expandedOrHeight
+          ? 620
+          : currentLevel === 'compact'
+            ? 74
+            : 184;
+    const minHeight = currentLevel === 'compact' ? 64 : 140;
+    const nextHeight = Math.max(minHeight, Math.min(maxHeight, requestedHeight));
+    const maxY = display.workArea.y + display.workArea.height - nextHeight;
+    const nextY = Math.max(display.workArea.y, Math.min(bounds.y, maxY));
+
+    hudWindow.setResizable(true);
+    hudWindow.setBounds({ x: bounds.x, y: nextY, width: bounds.width, height: nextHeight });
+    hudWindow.setResizable(false);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_SET_HUD_LEVEL, async (_ev, level: HudDisplayLevel) => {
+    const updated = store.updateSettings({ hudLevel: level });
+    if (hudWindow) {
+      const display = screen.getDisplayMatching(hudWindow.getBounds());
+      const wa = display.workArea;
+      let target: { x: number; y: number; width: number; height: number };
+
+      if (level === 'edge-pill') {
+        const w = 44;
+        const h = 104;
+        target = {
+          x: wa.x + wa.width - w,
+          y: wa.y + Math.round((wa.height - h) * 0.38),
+          width: w,
+          height: h,
+        };
+      } else if (level === 'compact') {
+        const w = 560;
+        const h = 74;
+        target = {
+          x: Math.round(wa.x + (wa.width - w) / 2),
+          y: wa.y + 18,
+          width: w,
+          height: h,
+        };
+      } else {
+        const w = 820;
+        const h = 168;
+        target = {
+          x: Math.round(wa.x + (wa.width - w) / 2),
+          y: wa.y + 24,
+          width: w,
+          height: h,
+        };
+      }
+
+      hudWindow.setResizable(true);
+      hudWindow.setBounds(target);
+      hudWindow.setResizable(false);
+    }
+    return updated;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TTS_VOICES, async () => {
+    return ttsService.listVoices();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.TTS_SYNTHESIZE,
+    async (_ev, req: { text: string; provider?: TtsProviderId; voice?: string; rate?: number }) => {
+      return ttsService.synthesize(req);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.OVERLAY_SET_CAPTION, async (_ev, text: string | null, subtitle?: string) => {
+    orchestrator.setCaption(text, subtitle);
+    return { ok: true };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_TOGGLE_HIDE, async () => {
+    if (!hudWindow) return;
+    if (hudWindow.isVisible()) hudWindow.hide();
+    else hudWindow.show();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SYSTEM_OPEN_EXTERNAL, async (_ev, url: string) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:') {
+        return { ok: false, error: 'Only https:// URLs can be opened externally.' };
+      }
+      await shell.openExternal(parsed.toString());
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Invalid URL' };
+    }
+  });
+}
+
+async function bootstrap(): Promise<void> {
+  const userData = app.getPath('userData');
+  store = new LocalStore(path.join(userData, 'freefall.sqlite'));
+  await store.init();
+
+  vault = new SecretVault(path.join(userData, 'vault.json'), safeStorage);
+  osDriver = createOSDriver();
+  providers = new AIProviderRegistry(vault, store);
+  localModels = new LocalModelManager(store, providers);
+  ttsService = new TTSService(store, vault);
+  orchestrator = new SessionOrchestrator(store, osDriver, providers, {
+    captureScreenshotBase64: capturePrimaryScreenBase64,
+    onSessionEvent: (event) => {
+      hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, event);
+    },
+    onOverlayUpdate: (state) => {
+      overlayWindow?.webContents.send(IPC_CHANNELS.OVERLAY_UPDATE, state);
+    },
+  });
+
+  registerIpcHandlers();
+  createOverlayWindow();
+  createHudWindow();
+  registerShortcuts();
+}
+
+app.whenReady().then(bootstrap);
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  osDriver?.dispose();
+  store?.close();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

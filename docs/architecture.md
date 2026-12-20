@@ -1,0 +1,157 @@
+# Freefall — Architecture & Design Specification
+
+> **Freefall** is a cross-platform (Windows, macOS, Linux) real-time computer-use desktop assistant inspired by OpenAI's Skydive, engineered for **speed of thought** with a live **Mode Selector** to switch between execution strategies on the fly.
+
+---
+
+## 1. Technology Stack (Chosen for Cross-Platform Parity & Speed)
+
+| Layer | Technology | Rationale |
+|---|---|---|
+| **Desktop Shell** | Electron 35 + TypeScript | Unified Windows, macOS, and Linux support; native `desktopCapturer`, click-through transparent overlay windows, global hotkeys, and OS keychain (`safeStorage`). |
+| **Frontend UI** | React 19 + Vite + Tailwind CSS + Zustand | Sub-frame reactive HUD, GPU-accelerated overlay canvas for AI cursor & live annotations, minimal bundle footprint. |
+| **Local Persistence** | SQLite (via `sql.js` / WAL-backed local DB) | Zero native C++ rebuild friction across Win/Mac/Linux; stores sessions, action audit trails, latency metrics, user preferences, and custom macros. |
+| **OS Automation & A11y Bridge** | Persistent Local OS Drivers (`OSDriver` interface) | **Windows**: persistent PowerShell/.NET Win32 `SendInput` + `System.Windows.Automation` UIA tree worker (<15ms/action). **macOS**: persistent JXA/AppleScript + AXUIElement/CGEvent bridge. **Linux**: `xdotool`/`ydotool` + AT-SPI2 bridge. **Mock**: safe dry-run driver for testing. |
+| **Realtime AI & Multimodal** | Provider-agnostic `AIProvider` layer | **Gemini Live** (WebSocket raw audio + video frames + tool calling), **OpenAI Realtime / Responses**, **Anthropic Computer Use**, and **Local OpenAI-Compatible (Ollama/vLLM)** for ultra-fast local routing. |
+| **Testing & Packaging** | Vitest + Playwright + `electron-builder` | Unit, IPC contract, and E2E UI tests; builds `.exe` (NSIS), `.dmg`, and `.AppImage`/`.deb`. |
+
+---
+
+## 2. Speed-of-Thought Execution Modes (Mode Selector)
+
+Users can switch modes instantaneously via the floating HUD pill or global hotkey (`Ctrl+Shift+M` / `Cmd+Shift+M`):
+
+| Mode | ID | How It Works | Best For |
+|---|---|---|---|
+| **Hybrid Turbo** *(Default)* | `hybrid` | Speculatively reads the OS Accessibility Tree on trigger (<20ms) and streams adaptive-FPS screen deltas + live voice/text. Routes structured UI actions via exact element bounding boxes and falls back to vision coordinates for canvases/images. | Maximum speed + accuracy across all desktop apps. |
+| **Live Stream (Skydive)** | `live-stream` | Continuous WebSocket streaming of live desktop video frames (1–5 FPS adaptive) + raw PCM audio with real-time barge-in interruption, spoken replies, visual coordinate clicking, and live screen annotations. | Hands-free voice collaboration, visual tasks, design tools, games/canvases. |
+| **Fast-Path (A11y / Local)** | `fast-path` | Zero-video-encoding path: sends only the pruned active-window accessibility tree + user intent to a fast text/tool-calling model (cloud or local Ollama). Sub-second keyboard-first dispatch. | Instant navigation, text apps, low bandwidth, local/private workflows. |
+
+---
+
+## 3. Database Schema (Local SQLite)
+
+```mermaid
+erDiagram
+    SESSIONS ||--o{ INTERACTIONS : contains
+    INTERACTIONS ||--o{ ACTIONS : triggers
+    SESSIONS ||--o{ METRICS : records
+
+    SESSIONS {
+        text id PK
+        text title
+        text mode
+        text provider
+        integer created_at
+        integer updated_at
+    }
+
+    INTERACTIONS {
+        text id PK
+        text session_id FK
+        text role
+        text content
+        text mode_used
+        integer latency_ms
+        integer created_at
+    }
+
+    ACTIONS {
+        text id PK
+        text interaction_id FK
+        text type
+        text payload_json
+        text status
+        integer duration_ms
+        text error
+        integer created_at
+    }
+
+    METRICS {
+        text id PK
+        text session_id FK
+        text mode
+        integer ttfa_ms
+        integer total_ms
+        integer tokens_est
+        integer created_at
+    }
+
+    SETTINGS {
+        text key PK
+        text value_json
+        integer updated_at
+    }
+```
+
+- **Indexing strategy**:
+  - `idx_interactions_session_created (session_id, created_at DESC)`
+  - `idx_actions_interaction (interaction_id, created_at ASC)`
+  - `idx_metrics_mode_created (mode, created_at DESC)`
+
+---
+
+## 4. Service & IPC Architecture
+
+```mermaid
+flowchart LR
+    subgraph Renderer["Renderer Windows (React + Zustand)"]
+        HUD["Floating HUD Window\n(Mode Selector, Voice/Text Input, Latency Meter)"]
+        OVL["Transparent Fullscreen Overlay\n(AI Cursor, Highlights, Annotations)"]
+        SET["Settings & History Drawer"]
+    end
+
+    subgraph Main["Electron Main Process (Typed IPC)"]
+        ORCH["SessionOrchestrator\n(State Machine + Interrupt/Barge-In)"]
+        MODE["ModeRouter\n(Hybrid | LiveStream | FastPath)"]
+        CAP["ScreenCaptureService\n(Adaptive FPS + Delta Hash)"]
+        AI["AIProviderRegistry\n(Gemini Live | OpenAI | Anthropic | Ollama | Demo)"]
+        OS["OSDriverManager\n(Win32/UIA | macOS AX | Linux AT-SPI | DryRun)"]
+        DB["LocalStore (SQLite)"]
+        SEC["SecretVault (safeStorage)"]
+    end
+
+    HUD <-->|Typed IPC| ORCH
+    OVL <---|Push Events| ORCH
+    SET <-->|Typed IPC| DB
+    SET <-->|Typed IPC| SEC
+    ORCH --> MODE
+    MODE --> CAP
+    MODE --> AI
+    MODE --> OS
+    ORCH --> DB
+```
+
+### Typed IPC Contract (`src/shared/ipc.ts`)
+- `session:send` — Submit text/voice transcript in the active mode (`{ sessionId?, prompt, mode, dryRun? }`)
+- `session:interrupt` — Immediately abort in-flight model stream & pending OS actions (barge-in / panic stop)
+- `mode:set` / `mode:get` — Switch between `hybrid`, `live-stream`, and `fast-path`
+- `provider:list` / `provider:configure` — Configure provider & securely save API key
+- `os:inspect-tree` — Capture current focused window Accessibility Tree snapshot
+- `os:capabilities` — Report OS platform, permissions, and active driver
+- `overlay:update` (Main -> Overlay push) — Render AI cursor, highlight box, arrow, or callout label
+- `session:event` (Main -> HUD push) — Stream status (`listening`, `thinking`, `acting`, `speaking`, `interrupted`, `idle`), partial transcripts, executed actions, and sub-second latency telemetry
+- `history:list` / `metrics:summary` — Query SQLite session history and per-mode latency benchmarks
+
+---
+
+## 5. Human-in-the-Loop Safety & Security Model
+
+1. **Instant Interrupt (`Escape` or voice barge-in)**: Immediately cancels the `AbortController` on the AI stream, clears the action queue, and hides the AI cursor.
+2. **Action Guardrails**: Destructive actions (e.g., `rm`, formatting, password fields, checkout/delete confirmations) can require one-click confirmation when Guardrail Mode is enabled.
+3. **Dry-Run / Simulation Mode**: Lets users preview AI cursor movements and annotations on screen without dispatching real OS clicks/keystrokes.
+4. **Secret Isolation**: Renderer has `contextIsolation: true`, `nodeIntegration: false`, and strict preload bridge. API keys never leave Main process memory/keychain.
+
+---
+
+## 6. Frontend Component Architecture
+
+- **`HudApp`** (Always-on-top compact floating bar, draggable, frameless):
+  - `ModeSelectorPill` — 3-way segmented control (`Hybrid Turbo`, `Live Stream`, `Fast-Path`) with live latency badge
+  - `CommandInputBar` — Push-to-talk mic button (Web Speech / PCM stream), instant text input, and red `Stop (Esc)` interrupt button
+  - `LiveActionTicker` — Streaming action feed showing what Freefall sees and is doing in real time
+  - `SettingsModal` — Provider selection, API key entry, hotkey display, dry-run toggle, and latency dashboard by mode
+- **`OverlayApp`** (Frameless, transparent, fullscreen, click-through):
+  - `AiCursor` — Smooth spring-interpolated custom Freefall cursor with action ripple on click
+  - `AnnotationLayer` — SVG layer rendering glowing highlight boxes, callout labels, and directional arrows over target UI elements
+  - `StatusBorder` — Subtle animated edge glow indicating when Freefall is actively watching/controlling the screen

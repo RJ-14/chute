@@ -1,0 +1,529 @@
+import crypto from 'node:crypto';
+import {
+  A11ySnapshot,
+  ComputerAction,
+  ExecutedActionRecord,
+  ExecutionModeId,
+  OverlayAnnotation,
+  OverlayState,
+  SessionStreamEvent,
+} from '../../shared/types';
+import { EXECUTION_MODES } from '../../shared/modes';
+import { SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
+import { LocalStore } from '../db/store';
+import { OSDriver } from '../os/driver';
+import { AIProviderRegistry } from '../ai/providers';
+import { evaluateGuardrail } from '../security/guardrails';
+
+export interface OrchestratorHooks {
+  onSessionEvent?: (event: SessionStreamEvent) => void;
+  onOverlayUpdate?: (state: OverlayState) => void;
+  captureScreenshotBase64?: () => Promise<string | undefined>;
+}
+
+export class SessionOrchestrator {
+  private currentAbort: AbortController | null = null;
+  private overlayState: OverlayState;
+
+  constructor(
+    private store: LocalStore,
+    private osDriver: OSDriver,
+    private providers: AIProviderRegistry,
+    private hooks: OrchestratorHooks = {},
+  ) {
+    this.overlayState = {
+      active: false,
+      mode: 'hybrid',
+      status: 'idle',
+      cursor: { visible: false, x: 0, y: 0, clicking: false },
+      annotations: [],
+    };
+  }
+
+  getOverlayState(): OverlayState {
+    return this.overlayState;
+  }
+
+  clearOverlay(): void {
+    this.overlayState = {
+      ...this.overlayState,
+      active: false,
+      status: 'idle',
+      cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
+      annotations: [],
+      caption: undefined,
+    };
+    this.hooks.onOverlayUpdate?.(this.overlayState);
+  }
+
+  setCaption(text: string | null, subtitle?: string): void {
+    const settings = this.store.getSettings();
+    this.overlayState = {
+      ...this.overlayState,
+      caption: text
+        ? {
+            id: crypto.randomUUID(),
+            text,
+            subtitle,
+            mode: settings.activeMode,
+            visible: true,
+            updatedAt: Date.now(),
+          }
+        : undefined,
+    };
+    this.hooks.onOverlayUpdate?.(this.overlayState);
+  }
+
+  interrupt(): boolean {
+    if (!this.currentAbort) {
+      this.clearOverlay();
+      return false;
+    }
+    this.currentAbort.abort(new Error('Interrupted by user'));
+    this.currentAbort = null;
+    this.overlayState = {
+      ...this.overlayState,
+      active: false,
+      status: 'interrupted',
+      cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
+    };
+    this.hooks.onOverlayUpdate?.(this.overlayState);
+    return true;
+  }
+
+  async runCommand(req: SendCommandRequest): Promise<SendCommandResponse> {
+    // Barge-in: abort any previous in-flight command immediately
+    if (this.currentAbort) {
+      this.currentAbort.abort(new Error('Superseded by newer command'));
+    }
+
+    const abortController = new AbortController();
+    this.currentAbort = abortController;
+    const { signal } = abortController;
+
+    const settings = this.store.getSettings();
+    const mode: ExecutionModeId = req.mode ?? settings.activeMode;
+    const modeDef = EXECUTION_MODES[mode];
+    const dryRun = req.dryRun ?? settings.dryRun;
+
+    const sessionId =
+      req.sessionId ??
+      this.store.createSession(req.prompt, mode, settings.activeProvider).id;
+
+    const startedAt = performance.now();
+    this.store.recordInteraction(sessionId, 'user', req.prompt, mode, 0);
+
+    const emit = (partial: Omit<SessionStreamEvent, 'sessionId' | 'mode' | 'timestamp'>) => {
+      this.hooks.onSessionEvent?.({
+        sessionId,
+        mode,
+        timestamp: Date.now(),
+        ...partial,
+      });
+    };
+
+    const pushOverlay = (patch: Partial<OverlayState>) => {
+      this.overlayState = { ...this.overlayState, mode, ...patch };
+      this.hooks.onOverlayUpdate?.(this.overlayState);
+    };
+
+    emit({ status: 'thinking', message: `Gathering context in ${modeDef.name} mode...` });
+    pushOverlay({ active: true, status: 'thinking' });
+
+    try {
+      const MAX_STEPS = Math.max(1, Math.min(20, settings.maxAgentSteps || 12));
+      const previousSteps: string[] = [];
+      let verifierFeedback: string | undefined;
+      let verified = false;
+      let verifierModelLabel: string | undefined;
+      let stepsExecuted = 0;
+      let totalExecutedCount = 0;
+      let firstTtfaMs = 0;
+      let totalTokensEst = 0;
+      let lastPlanSummary = '';
+      let lastPlanAnswer: string | undefined;
+      let lastUsedProviderId: SendCommandResponse['usedProviderId'];
+      let lastUsedModel: string | undefined;
+      let lastUsedModelLabel: string | undefined;
+      let lastFailoverUsed = false;
+      let lastAttempts: SendCommandResponse['failoverAttempts'];
+      let lastInteractionId = '';
+      const annotations: OverlayAnnotation[] = [...this.overlayState.annotations.slice(-4)];
+
+      for (let step = 1; step <= MAX_STEPS; step++) {
+        if (signal.aborted) throw new Error('Interrupted');
+        stepsExecuted = step;
+
+        // Phase 1: Mode-aware speculative context capture
+        let a11ySnapshot: A11ySnapshot | undefined;
+        let screenshotBase64 = step === 1 ? req.screenshotBase64 : undefined;
+
+        const tasks: Promise<void>[] = [];
+        if (modeDef.usesAccessibilityTree) {
+          tasks.push(
+            this.osDriver.inspectA11yTree().then((snap) => {
+              a11ySnapshot = snap;
+            }),
+          );
+        }
+        if (modeDef.usesVideoStream && !screenshotBase64 && this.hooks.captureScreenshotBase64) {
+          tasks.push(
+            this.hooks.captureScreenshotBase64().then((img) => {
+              screenshotBase64 = img;
+            }),
+          );
+        }
+
+        await Promise.all(tasks);
+        if (signal.aborted) throw new Error('Interrupted');
+
+        emit({
+          status: 'thinking',
+          message:
+            verifierFeedback
+              ? `Step ${step}: Acting on verifier steering...`
+              : step > 1
+                ? `Step ${step}: Observing updated screen...`
+                : a11ySnapshot
+                  ? `Indexed ${a11ySnapshot.nodes.length} UI elements (${a11ySnapshot.captureDurationMs}ms)`
+                  : 'Streaming visual context to model...',
+          a11yCount: a11ySnapshot?.nodes.length ?? 0,
+        });
+
+        // Phase 2: Plan actions with failover chain or single active provider
+        const plan = await this.providers.planWithFailover(
+          {
+            prompt: req.prompt,
+            mode,
+            a11y: a11ySnapshot,
+            screenshotBase64,
+            stepNumber: step,
+            previousSteps,
+            verifierFeedback,
+            signal,
+          },
+          {
+            autoFailover: settings.autoFailover,
+            preferredProviderId: settings.activeProvider,
+          },
+        );
+        verifierFeedback = undefined;
+
+        if (signal.aborted) throw new Error('Interrupted');
+
+        const stepTtfa = Math.max(1, Math.round(performance.now() - startedAt));
+        if (step === 1) firstTtfaMs = stepTtfa;
+        totalTokensEst += plan.tokensEst;
+        lastPlanSummary = plan.summary;
+        if (plan.answer) lastPlanAnswer = plan.answer;
+        lastUsedProviderId = plan.usedProviderId;
+        lastUsedModel = plan.usedModel;
+        lastUsedModelLabel = plan.usedModelLabel;
+        lastFailoverUsed = plan.failoverUsed;
+        lastAttempts = plan.attempts;
+
+        const assistantInteraction = this.store.recordInteraction(
+          sessionId,
+          'assistant',
+          plan.summary,
+          mode,
+          stepTtfa,
+        );
+        lastInteractionId = assistantInteraction.id;
+
+        emit({
+          interactionId: assistantInteraction.id,
+          status: plan.actions.length > 0 ? 'acting' : 'idle',
+          message: plan.summary,
+          ttfaMs: firstTtfaMs,
+          usedModelLabel: plan.usedModelLabel,
+          failoverUsed: plan.failoverUsed,
+          failoverAttempts: plan.attempts,
+        });
+
+        // Phase 3: Execute actions with live overlay cursor & annotations
+        for (const rawAction of plan.actions) {
+          if (signal.aborted) throw new Error('Interrupted');
+
+          const action = this.resolveElementCoordinates(rawAction, a11ySnapshot);
+          const actionStart = performance.now();
+          const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
+
+          if (!guardrail.allowed) {
+            const rec: ExecutedActionRecord = {
+              id: crypto.randomUUID(),
+              action,
+              status: 'blocked',
+              durationMs: 0,
+              error: guardrail.reason,
+              timestamp: Date.now(),
+            };
+            this.store.recordAction(assistantInteraction.id, action, 'blocked', 0, guardrail.reason);
+            emit({ interactionId: assistantInteraction.id, status: 'acting', action: rec, message: guardrail.reason });
+            continue;
+          }
+
+          if (action.type === 'annotate') {
+            annotations.push({
+              id: crypto.randomUUID(),
+              bounds: action.bounds,
+              label: action.label,
+              color: action.color || '#38bdf8',
+              createdAt: Date.now(),
+            });
+            pushOverlay({ status: 'acting', annotations: [...annotations] });
+          } else if (action.type === 'move' || action.type === 'click') {
+            pushOverlay({
+              status: 'acting',
+              cursor: {
+                visible: true,
+                x: action.x,
+                y: action.y,
+                clicking: action.type === 'click',
+                label: action.label,
+              },
+            });
+          }
+
+          if (!dryRun) {
+            await this.osDriver.execute(action);
+          }
+
+          const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
+          const status = dryRun ? 'simulated' : 'executed';
+          const rec: ExecutedActionRecord = {
+            id: crypto.randomUUID(),
+            action,
+            status,
+            durationMs,
+            timestamp: Date.now(),
+          };
+          this.store.recordAction(assistantInteraction.id, action, status, durationMs);
+          totalExecutedCount++;
+
+          emit({
+            interactionId: assistantInteraction.id,
+            status: 'acting',
+            action: rec,
+          });
+        }
+
+        previousSteps.push(`${plan.summary} (${plan.actions.map((a) => a.type).join(', ') || 'no actions'})`);
+
+        // In Dry-Run mode we only simulate 1 step
+        if (dryRun) {
+          break;
+        }
+
+        // If the primary Actor thinks it's done (or returned no actions), ask the separate Verifier model
+        const actorClaimsDone = plan.done !== false || plan.actions.length === 0;
+        if (actorClaimsDone) {
+          const canVerify =
+            settings.verifierEnabled &&
+            step < MAX_STEPS &&
+            lastUsedProviderId !== 'demo-instant';
+
+          if (!canVerify) {
+            break;
+          }
+
+          // Let UI settle before fresh verification capture
+          if (plan.actions.length > 0) {
+            await new Promise((r) => setTimeout(r, 350));
+          }
+          if (signal.aborted) throw new Error('Interrupted');
+
+          emit({
+            status: 'thinking',
+            message: 'Supervisor model verifying whether your goal is achieved...',
+          });
+
+          let verifyA11y: A11ySnapshot | undefined;
+          let verifyScreenshot: string | undefined;
+          const vTasks: Promise<void>[] = [];
+          if (modeDef.usesAccessibilityTree) {
+            vTasks.push(this.osDriver.inspectA11yTree().then((s) => { verifyA11y = s; }));
+          }
+          if (modeDef.usesVideoStream && this.hooks.captureScreenshotBase64) {
+            vTasks.push(this.hooks.captureScreenshotBase64().then((img) => { verifyScreenshot = img; }));
+          }
+          await Promise.all(vTasks);
+          if (signal.aborted) throw new Error('Interrupted');
+
+          const check = await this.providers.verifyGoalCompletion({
+            goal: req.prompt,
+            claimedSummary: plan.summary,
+            claimedAnswer: plan.answer,
+            previousSteps,
+            a11y: verifyA11y,
+            screenshotBase64: verifyScreenshot,
+            primaryProviderId: lastUsedProviderId,
+            verifierProvider: settings.verifierProvider,
+            signal,
+          });
+
+          if (check.verifierModelLabel) {
+            verifierModelLabel = check.verifierModelLabel;
+          }
+
+          if (check.achieved) {
+            verified = !check.skipped;
+            if (check.answer) lastPlanAnswer = check.answer;
+            break;
+          }
+
+          // Not achieved yet — steer the primary model and keep going!
+          verifierFeedback =
+            check.steering ||
+            'The user goal is not yet achieved on screen. Inspect the current screen carefully and take the next required actions.';
+          previousSteps.push(`[Verifier ${check.verifierModelLabel || 'Critic'} steering]: ${verifierFeedback}`);
+          emit({
+            status: 'thinking',
+            message: `Steering (${check.verifierModelLabel || 'Verifier'}): ${verifierFeedback}`,
+            verifierModelLabel: check.verifierModelLabel,
+            verified: false,
+          });
+          continue;
+        }
+
+        // Wait briefly for OS / browser UI to update before observing next step
+        await new Promise((r) => setTimeout(r, 400));
+      }
+
+      const finalAnswer = lastPlanAnswer || lastPlanSummary;
+      const finalSummary =
+        dryRun && totalExecutedCount > 0
+          ? `${finalAnswer} (Dry-Run preview — click DRY-RUN in top bar for Live Control)`
+          : finalAnswer;
+
+      const totalMs = Math.max(firstTtfaMs, Math.round(performance.now() - startedAt));
+      this.store.recordMetric(sessionId, mode, firstTtfaMs, totalMs, totalTokensEst);
+
+      const captionMetaParts: string[] = [];
+      if (lastUsedModelLabel) {
+        captionMetaParts.push(`${lastFailoverUsed ? '↪ ' : ''}${lastUsedModelLabel}`);
+      }
+      if (verified) {
+        captionMetaParts.push(`✓ Verified${verifierModelLabel ? ` by ${verifierModelLabel}` : ''}`);
+      }
+      captionMetaParts.push(`${firstTtfaMs}ms`);
+
+      const nextCaption = settings.liveCaptionsEnabled
+        ? {
+            id: crypto.randomUUID(),
+            text: finalAnswer,
+            subtitle: captionMetaParts.join(' · '),
+            mode,
+            visible: true,
+            updatedAt: Date.now(),
+          }
+        : undefined;
+
+      pushOverlay({
+        active: annotations.length > 0,
+        status: 'idle',
+        cursor: { ...this.overlayState.cursor, clicking: false },
+        caption: nextCaption,
+      });
+
+      emit({
+        interactionId: lastInteractionId,
+        status: 'idle',
+        message: finalSummary,
+        answerText: finalAnswer,
+        ttfaMs: firstTtfaMs,
+        totalMs,
+        usedModelLabel: lastUsedModelLabel,
+        verifierModelLabel,
+        verified,
+        failoverUsed: lastFailoverUsed,
+        failoverAttempts: lastAttempts,
+      });
+
+      if (this.currentAbort === abortController) {
+        this.currentAbort = null;
+      }
+
+      return {
+        sessionId,
+        interactionId: lastInteractionId,
+        status: 'completed',
+        summary: finalSummary,
+        answerText: finalAnswer,
+        ttfaMs: firstTtfaMs,
+        totalMs,
+        actionsCount: totalExecutedCount,
+        stepsExecuted,
+        usedProviderId: lastUsedProviderId,
+        usedModel: lastUsedModel,
+        usedModelLabel: lastUsedModelLabel,
+        verifierModelLabel,
+        verified,
+        failoverUsed: lastFailoverUsed,
+        failoverAttempts: lastAttempts,
+      };
+    } catch (err) {
+      const totalMs = Math.max(1, Math.round(performance.now() - startedAt));
+      const isInterrupted = signal.aborted || (err instanceof Error && err.name === 'AbortError');
+      const errMsg = isInterrupted
+        ? 'Interrupted immediately by user.'
+        : err instanceof Error
+          ? err.message
+          : String(err);
+
+      pushOverlay({
+        active: false,
+        status: isInterrupted ? 'interrupted' : 'error',
+        cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
+      });
+
+      emit({
+        status: isInterrupted ? 'interrupted' : 'error',
+        message: errMsg,
+        totalMs,
+      });
+
+      if (this.currentAbort === abortController) {
+        this.currentAbort = null;
+      }
+
+      return {
+        sessionId,
+        interactionId: '',
+        status: isInterrupted ? 'interrupted' : 'error',
+        summary: errMsg,
+        ttfaMs: totalMs,
+        totalMs,
+        actionsCount: 0,
+        error: isInterrupted ? undefined : errMsg,
+      };
+    }
+  }
+
+  private resolveElementCoordinates(action: ComputerAction, snapshot?: A11ySnapshot): ComputerAction {
+    if (!snapshot) return action;
+    if (action.type === 'click' && action.elementId) {
+      const node = snapshot.nodes.find((n) => n.id === action.elementId);
+      if (node) {
+        return {
+          ...action,
+          x: Math.round(node.bounds.x + node.bounds.width / 2),
+          y: Math.round(node.bounds.y + node.bounds.height / 2),
+          label: action.label || node.name,
+        };
+      }
+    }
+    if (action.type === 'highlight_element') {
+      const node = snapshot.nodes.find((n) => n.id === action.elementId);
+      if (node) {
+        return {
+          type: 'annotate',
+          bounds: node.bounds,
+          label: action.label || node.name,
+          color: '#34d399',
+        };
+      }
+    }
+    return action;
+  }
+}
