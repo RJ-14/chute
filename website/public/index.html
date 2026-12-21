@@ -3,20 +3,63 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Chute — Cross-Platform AI Computer-Use Assistant</title>
+    <title>Chute — Open-Source Cross-Platform AI Computer-Use Assistant (OpenAI Skydive Alternative)</title>
     <meta
       name="description"
-      content="Experimental open-source alternative to OpenAI's Skydive for Windows, macOS, and Linux. Speed-of-thought mode switching, free-model failover, local Ollama, Live Captions, and Actor–Verifier steering."
+      content="Chute is an experimental open-source alternative to OpenAI's Skydive for Windows, macOS, and Linux. Speed-of-thought mode switching, free-model failover, local Ollama, Live Captions, and Actor–Verifier steering."
     />
+    <meta
+      name="keywords"
+      content="Chute, OpenAI Skydive alternative, open source computer use, AI desktop assistant, Windows macOS Linux AI agent, Ollama computer use, accessibility tree AI, live captions AI"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <link rel="canonical" href="https://chute.omnisyncfi.nl/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Chute" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:title" content="Chute — Computer Use at the Speed of Thought" />
     <meta
       property="og:description"
-      content="Open-source cross-platform (Windows, macOS, Linux) real-time desktop AI assistant with Hybrid A11y + Vision, free-model failover, local Ollama, and Live Captions."
+      content="Open-source cross-platform (Windows, macOS, Linux) alternative to OpenAI's Skydive with Hybrid A11y + Vision, free-model failover, local Ollama, and Live Captions."
     />
     <meta property="og:image" content="https://chute.omnisyncfi.nl/assets/screenshot-hud-failover.png" />
-    <meta property="og:url" content="https://chute.omnisyncfi.nl" />
+    <meta property="og:image:alt" content="Chute floating HUD, Mode Selector, and Free-Model Failover Chain" />
+    <meta property="og:url" content="https://chute.omnisyncfi.nl/" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Chute — Open-Source Alternative to OpenAI's Skydive" />
+    <meta
+      name="twitter:description"
+      content="Cross-platform (Win/Mac/Linux) real-time AI desktop agent with OS accessibility fast-path, free-model failover, Ollama, and Live Captions."
+    />
+    <meta name="twitter:image" content="https://chute.omnisyncfi.nl/assets/screenshot-hud-failover.png" />
     <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+
+    <!-- Structured Data (JSON-LD) for Rich Search Results -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Chute",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Windows, macOS, Linux",
+        "softwareVersion": "0.1.0",
+        "url": "https://chute.omnisyncfi.nl/",
+        "downloadUrl": "https://github.com/RJ-14/chute/releases/tag/v0.1.0",
+        "codeRepository": "https://github.com/RJ-14/chute",
+        "license": "https://opensource.org/licenses/MIT",
+        "description": "Experimental open-source cross-platform alternative to OpenAI's Skydive for Windows, macOS, and Linux with Hybrid A11y + Vision mode switching, free-model failover, local Ollama, Live Captions, and an Actor-Verifier steering loop.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "RJ-14",
+          "url": "https://omnisyncfi.nl"
+        }
+      }
+    </script>
 
     <!-- Google tag (gtag.js) - GA4 (G-FZK8B9B7DM) + Google Tag Manager (GTM-553VDKBH) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-FZK8B9B7DM"></script>
@@ -395,6 +438,47 @@
         color: #e2e8f0;
         overflow-x: auto;
       }
+      .promo-card {
+        position: relative;
+        overflow: hidden;
+        border-radius: 22px;
+        padding: 32px;
+        background:
+          radial-gradient(circle at 85% 20%, rgba(52, 211, 153, 0.18), transparent 45%),
+          radial-gradient(circle at 12% 85%, rgba(56, 189, 248, 0.14), transparent 45%),
+          rgba(13, 18, 32, 0.9);
+        border: 1px solid rgba(52, 211, 153, 0.35);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+      }
+      .promo-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: #6ee7b7;
+        background: rgba(52, 211, 153, 0.12);
+        border: 1px solid rgba(52, 211, 153, 0.32);
+        padding: 4px 10px;
+        border-radius: 999px;
+        margin-bottom: 10px;
+      }
+      .btn-emerald {
+        background: linear-gradient(135deg, #34d399, #10b981);
+        color: #022c22;
+        box-shadow: 0 0 26px rgba(52, 211, 153, 0.28);
+      }
+      .btn-emerald:hover {
+        filter: brightness(1.08);
+        transform: translateY(-1px);
+      }
       footer {
         border-top: 1px solid var(--border);
         padding: 36px 0 48px;
@@ -666,6 +750,34 @@ pnpm dev
 pnpm package:win   # Windows .exe
 pnpm package:mac   # macOS .dmg / .zip
 pnpm package:linux # Linux .AppImage / .deb</code></pre>
+      </section>
+
+      <!-- Cross-Promo: OmniSyncFi Spotlight -->
+      <section id="omnisyncfi" style="padding-top: 24px">
+        <div class="promo-card">
+          <div style="max-width: 680px">
+            <div class="promo-badge">Also by the creator · Made in the Netherlands</div>
+            <h2 style="margin: 0 0 8px; font-size: clamp(22px, 3vw, 30px); letter-spacing: -0.02em">
+              Check out OmniSyncFi — <span style="color: #6ee7b7">Every floor, one beat.</span>
+            </h2>
+            <p style="margin: 0; color: #cbd5e1; font-size: 15px; line-height: 1.6">
+              Play your PC, Mac, turntable, TV, or local FLAC queue through every speaker in your house, perfectly in
+              time — controlled from your desk or iPhone. Includes LR4 crossovers, parametric EQ, and mic room
+              calibration.
+            </p>
+          </div>
+          <div>
+            <a
+              href="https://omnisyncfi.nl/?utm_source=chute&utm_medium=referral&utm_campaign=crosspromo"
+              target="_blank"
+              rel="noopener"
+              class="btn btn-emerald"
+              onclick="trackChuteEvent('CrossPromo', 'click_omnisyncfi', 'spotlight_card')"
+            >
+              Explore OmniSyncFi →
+            </a>
+          </div>
+        </div>
       </section>
     </main>
 

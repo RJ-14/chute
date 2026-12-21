@@ -194,6 +194,14 @@ Generated installers are written to the `release/` directory.
 
 ---
 
+## 🎵 Check Out My Other Project: [OmniSyncFi](https://omnisyncfi.nl/?utm_source=chute_github&utm_medium=referral&utm_campaign=crosspromo)
+
+> **Every floor, one beat.**  
+> Play your PC, Mac, turntable, TV, or local FLAC queue through every speaker in the house, perfectly in time — controlled from your desk or iPhone. Includes LR4 crossovers, EQ, and mic calibration. Made in the Netherlands.  
+> 👉 **[Explore OmniSyncFi →](https://omnisyncfi.nl/?utm_source=chute_github&utm_medium=referral&utm_campaign=crosspromo)**
+
+---
+
 ## 📄 License
 
 Licensed under the [MIT License](LICENSE).
