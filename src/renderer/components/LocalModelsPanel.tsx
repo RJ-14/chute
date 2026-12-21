@@ -66,7 +66,7 @@ export const LocalModelsPanel: React.FC<LocalModelsPanelProps> = ({
           {!status?.available && (
             <button
               type="button"
-              onClick={() => window.freefall?.openExternal('https://ollama.com/download')}
+              onClick={() => window.chute?.openExternal('https://ollama.com/download')}
               className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[11px] font-medium"
             >
               Install Ollama

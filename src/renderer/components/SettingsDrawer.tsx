@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ShieldCheck, KeyRound, Activity, Cpu, Check, Layers, HardDrive, ExternalLink, Volume2 } from 'lucide-react';
-import { useFreefallStore } from '../store/useFreefallStore';
+import { useChuteStore } from '../store/useChuteStore';
 import { EXECUTION_MODES } from '../../shared/modes';
 import { ProviderId } from '../../shared/types';
 import { FailoverChainPanel } from './FailoverChainPanel';
@@ -30,7 +30,7 @@ export const SettingsDrawer: React.FC = () => {
     deleteLocalModel,
     useLocalModel,
     testVoice,
-  } = useFreefallStore();
+  } = useChuteStore();
 
   const [tab, setTab] = useState<SettingsTab>('failover');
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>(settings.activeProvider);
@@ -43,8 +43,8 @@ export const SettingsDrawer: React.FC = () => {
 
   const openProviderKeyPage = (url?: string) => {
     if (!url) return;
-    if (window.freefall?.openExternal) {
-      window.freefall.openExternal(url);
+    if (window.chute?.openExternal) {
+      window.chute.openExternal(url);
     } else {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
@@ -107,7 +107,7 @@ export const SettingsDrawer: React.FC = () => {
       <div className="max-h-[420px] overflow-y-auto pr-1 space-y-2.5">
         <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[10px] text-amber-200/90">
           <span>
-            <strong>Experimental Alpha:</strong> Freefall can control your mouse, keyboard &amp; browser in LIVE mode. Use at your own risk — press <kbd className="font-mono px-1 rounded bg-black/40">Esc</kbd> anytime to stop.
+            <strong>Experimental Alpha:</strong> Chute can control your mouse, keyboard &amp; browser in LIVE mode. Use at your own risk — press <kbd className="font-mono px-1 rounded bg-black/40">Esc</kbd> anytime to stop.
           </span>
         </div>
         {tab === 'failover' && (

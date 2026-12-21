@@ -27,7 +27,7 @@ export const OverlayApp: React.FC = () => {
   const [captionFaded, setCaptionFaded] = useState(false);
 
   useEffect(() => {
-    const unsub = window.freefall?.onOverlayUpdate((next) => {
+    const unsub = window.chute?.onOverlayUpdate((next) => {
       setState(next);
       setCaptionFaded(false);
     });
@@ -47,7 +47,7 @@ export const OverlayApp: React.FC = () => {
 
   return (
     <div className="fixed inset-0 pointer-events-none overflow-hidden">
-      {/* Subtle Skydive-style live edge aura when Freefall is actively watching/acting */}
+      {/* Subtle Skydive-style live edge aura when Chute is actively watching/acting */}
       {state.active && (
         <div
           className="fixed inset-0 transition-opacity duration-300"
@@ -107,7 +107,7 @@ export const OverlayApp: React.FC = () => {
             <div className="flex items-center gap-2 mb-1">
               <span className={`w-2 h-2 rounded-full ${dotClass}`} />
               <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                Freefall Live Caption
+                Chute Live Caption
               </span>
               {state.caption.subtitle && (
                 <span className="text-[10px] font-mono text-slate-500 ml-auto">
@@ -122,7 +122,7 @@ export const OverlayApp: React.FC = () => {
         </div>
       )}
 
-      {/* Animated Freefall AI Cursor */}
+      {/* Animated Chute AI Cursor */}
       {state.cursor.visible && (
         <div
           className="fixed top-0 left-0 transition-transform duration-150 ease-out"
@@ -146,7 +146,7 @@ export const OverlayApp: React.FC = () => {
             />
           </svg>
           <div className="ml-4 -mt-1 px-2 py-0.5 rounded-full bg-slate-950/90 border border-sky-400/60 text-[10px] font-semibold text-sky-200 whitespace-nowrap shadow">
-            Freefall{state.cursor.label ? ` · ${state.cursor.label}` : ''}
+            Chute{state.cursor.label ? ` · ${state.cursor.label}` : ''}
           </div>
         </div>
       )}

@@ -5,4 +5,4 @@ release/
 *.log
 .env
 .env.local
-freefall.sqlite
+chute.sqlite

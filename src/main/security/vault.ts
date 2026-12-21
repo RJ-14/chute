@@ -18,7 +18,7 @@ export class SecretVault {
     this.filePath = filePath;
     this.safeStorage = safeStorage;
     // Machine-scoped fallback key when Electron safeStorage is unavailable (e.g. CI / unit tests)
-    const seed = `${process.env.COMPUTERNAME || process.env.HOSTNAME || 'freefall'}-vault-v1`;
+    const seed = `${process.env.COMPUTERNAME || process.env.HOSTNAME || 'chute'}-vault-v1`;
     this.fallbackKey = crypto.createHash('sha256').update(seed).digest();
     this.load();
   }

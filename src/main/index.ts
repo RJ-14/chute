@@ -133,7 +133,7 @@ function registerShortcuts(): void {
   globalShortcut.unregisterAll();
   const settings = store.getSettings();
 
-  // Summon / focus Freefall HUD
+  // Summon / focus Chute HUD
   try {
     globalShortcut.register(settings.globalHotkey, () => {
       if (!hudWindow) return;
@@ -386,7 +386,7 @@ function registerIpcHandlers(): void {
 
 async function bootstrap(): Promise<void> {
   const userData = app.getPath('userData');
-  store = new LocalStore(path.join(userData, 'freefall.sqlite'));
+  store = new LocalStore(path.join(userData, 'chute.sqlite'));
   await store.init();
 
   vault = new SecretVault(path.join(userData, 'vault.json'), safeStorage);

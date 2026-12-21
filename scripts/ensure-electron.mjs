@@ -22,7 +22,7 @@ if (fs.existsSync(pathTxt) && fs.existsSync(expectedExe)) {
   process.exit(0);
 }
 
-console.log('[freefall] Repairing Electron binary extraction...');
+console.log('[chute] Repairing Electron binary extraction...');
 const require = createRequire(path.join(electronDir, 'install.js'));
 const { version } = require('./package.json');
 const { downloadArtifact } = require('@electron/get');
@@ -54,4 +54,4 @@ if (process.platform === 'win32') {
 }
 
 fs.writeFileSync(pathTxt, platformBinary, 'utf8');
-console.log('[freefall] Electron binary ready.');
+console.log('[chute] Electron binary ready.');

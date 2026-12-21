@@ -135,7 +135,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'demo-instant',
-    name: 'Freefall Instant (Zero-Dep Heuristic)',
+    name: 'Chute Instant (Zero-Dep Heuristic)',
     defaultModel: 'local-fast-router-v1',
     keyHint: 'Built-in zero-config local router — no key or downloads required.',
     isFreeTier: true,
@@ -223,7 +223,7 @@ export const DEFAULT_FREE_FAILOVER_CHAIN: FailoverChainEntry[] = [
     id: 'free-6-instant-heuristic',
     providerId: 'demo-instant',
     model: 'local-fast-router-v1',
-    label: 'Freefall Instant Heuristic (Offline Fallback)',
+    label: 'Chute Instant Heuristic (Offline Fallback)',
     tier: 'heuristic',
     competenceRank: 6,
     enabled: true,
@@ -232,7 +232,7 @@ export const DEFAULT_FREE_FAILOVER_CHAIN: FailoverChainEntry[] = [
 
 const FAILOVER_STORE_KEY = 'failover_chain_v2';
 
-const SYSTEM_PROMPT = `You are Freefall, an ultra-fast, autonomous multi-step desktop computer-use assistant.
+const SYSTEM_PROMPT = `You are Chute, an ultra-fast, autonomous multi-step desktop computer-use assistant.
 Infer the user's true goal and either answer their question directly from the screen/context OR take concrete OS actions to accomplish it.
 Respond ONLY with valid JSON matching this schema:
 {
@@ -258,7 +258,7 @@ Rules:
 - Set "done": true once the goal is achieved or you have answered the user's question.
 - Prefer exact coordinates from the provided Accessibility Tree when clicking UI elements.`;
 
-const VERIFIER_SYSTEM_PROMPT = `You are Freefall's independent Supervisor/Verifier model.
+const VERIFIER_SYSTEM_PROMPT = `You are Chute's independent Supervisor/Verifier model.
 Your job is to inspect the CURRENT screen/Accessibility Tree and judge strictly whether the user's goal has ACTUALLY been achieved.
 Respond ONLY with valid JSON matching this schema:
 {
@@ -883,8 +883,8 @@ export class AIProviderRegistry {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     if (providerId === 'openrouter-free') {
-      headers['HTTP-Referer'] = 'https://freefall.app';
-      headers['X-Title'] = 'Freefall Desktop';
+      headers['HTTP-Referer'] = 'https://chute.app';
+      headers['X-Title'] = 'Chute Desktop';
     }
 
     const res = await this.fetchFn(`${baseUrl}/chat/completions`, {
@@ -996,8 +996,8 @@ export class AIProviderRegistry {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     if (providerId === 'openrouter-free') {
-      headers['HTTP-Referer'] = 'https://freefall.app';
-      headers['X-Title'] = 'Freefall Desktop';
+      headers['HTTP-Referer'] = 'https://chute.app';
+      headers['X-Title'] = 'Chute Desktop';
     }
 
     const res = await this.fetchFn(`${baseUrl}/chat/completions`, {

@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" alt="Freefall Logo" width="88" height="88" />
+<img src="docs/assets/logo.svg" alt="Chute Logo" width="88" height="88" />
 
-# Freefall
+# Chute
 
 ### Cross-platform real-time computer-use assistant engineered for **speed of thought**
 
-[![Release](https://img.shields.io/github/v/release/RJ-14/freefall?include_prereleases&style=flat-square&color=38bdf8)](https://github.com/RJ-14/freefall/releases/latest)
-[![Build & Release](https://img.shields.io/github/actions/workflow/status/RJ-14/freefall/release.yml?style=flat-square&label=Cross-Platform%20Builds)](https://github.com/RJ-14/freefall/actions)
+[![Release](https://img.shields.io/github/v/release/RJ-14/chute?include_prereleases&style=flat-square&color=38bdf8)](https://github.com/RJ-14/chute/releases/latest)
+[![Build & Release](https://img.shields.io/github/actions/workflow/status/RJ-14/chute/release.yml?style=flat-square&label=Cross-Platform%20Builds)](https://github.com/RJ-14/chute/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-a78bfa?style=flat-square)](#-download--releases)
 
@@ -17,13 +17,13 @@
 
 > [!WARNING]
 > **Highly Experimental Software — Use at Your Own Risk.**
-> Freefall is an early-stage, experimental open-source project (`v0.1.0-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
+> Chute is an early-stage, experimental open-source project (`v0.1.0-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
 
 ---
 
-## ✨ What Is Freefall?
+## ✨ What Is Chute?
 
-Inspired by real-time multimodal desktop agents like OpenAI's Skydive, **Freefall** brings live screen awareness, voice & text computer control, on-screen AI cursor annotations, and cinema-grade **Live Captions** to **Windows, macOS, and Linux** — with a focus on **speed of thought**, **provider freedom** (free cloud tiers + local Ollama), and **autonomous goal verification**.
+Inspired by real-time multimodal desktop agents like OpenAI's Skydive, **Chute** brings live screen awareness, voice & text computer control, on-screen AI cursor annotations, and cinema-grade **Live Captions** to **Windows, macOS, and Linux** — with a focus on **speed of thought**, **provider freedom** (free cloud tiers + local Ollama), and **autonomous goal verification**.
 
 ---
 
@@ -31,17 +31,17 @@ Inspired by real-time multimodal desktop agents like OpenAI's Skydive, **Freefal
 
 ### Floating HUD, Mode Selector & Free-Model Failover Chain
 <p align="center">
-  <img src="docs/assets/screenshot-hud-failover.png" alt="Freefall HUD and Free-Model Failover Chain" width="820" />
+  <img src="docs/assets/screenshot-hud-failover.png" alt="Chute HUD and Free-Model Failover Chain" width="820" />
 </p>
 
 ### Minimalist Live Captions, AI Cursor & Verified Answers
 <p align="center">
-  <img src="docs/assets/screenshot-live-caption.png" alt="Freefall Live Captions and AI Cursor Overlay" width="820" />
+  <img src="docs/assets/screenshot-live-caption.png" alt="Chute Live Captions and AI Cursor Overlay" width="820" />
 </p>
 
 ### Configurable Realistic Voice & Live Captions
 <p align="center">
-  <img src="docs/assets/screenshot-voice-captions.png" alt="Freefall Voice and Live Captions Settings" width="820" />
+  <img src="docs/assets/screenshot-voice-captions.png" alt="Chute Voice and Live Captions Settings" width="820" />
 </p>
 
 ---
@@ -67,7 +67,7 @@ Automatically falls over from most competent to least competent on rate limits (
 3. **GitHub Models GPT-4o-mini** *(Free Tier — Vision)*
 4. **OpenRouter Free Auto-Router** *(Free Tier)*
 5. **Local Ollama** *(100% Free & Offline — includes built-in model downloader & activator)*
-6. **Freefall Instant Heuristic** *(Zero-dependency offline fallback)*
+6. **Chute Instant Heuristic** *(Zero-dependency offline fallback)*
 
 One-click **`Get Key ↗`** buttons inside Settings open each provider's exact API key page, and keys are encrypted in your OS keychain (`safeStorage`).
 
@@ -83,13 +83,13 @@ One-click **`Get Key ↗`** buttons inside Settings open each provider's exact A
 
 ## 📦 Download & Releases
 
-Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically built via GitHub Actions and published on the [**Releases Page**](https://github.com/RJ-14/freefall/releases/latest):
+Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically built via GitHub Actions and published on the [**Releases Page**](https://github.com/RJ-14/chute/releases/latest):
 
 | Platform | Artifacts | Requirements / Notes |
 |---|---|---|
-| **Windows** | `Freefall-*-win-x64.exe` (NSIS Installer & Portable) | Windows 10/11 (x64). Uses native Win32 `EnumWindows` + `UIAutomation`. |
-| **macOS** | `Freefall-*-mac-*.dmg` / `.zip` | macOS 13+. Grant **Accessibility** & **Screen Recording** permissions in System Settings. |
-| **Linux** | `Freefall-*-linux-x86_64.AppImage` / `.deb` | X11 (`xdotool`) or Wayland (`ydotool`) + optional `python3-pyatspi` for Accessibility Trees. |
+| **Windows** | `Chute-*-win-x64.exe` (NSIS Installer & Portable) | Windows 10/11 (x64). Uses native Win32 `EnumWindows` + `UIAutomation`. |
+| **macOS** | `Chute-*-mac-*.dmg` / `.zip` | macOS 13+. Grant **Accessibility** & **Screen Recording** permissions in System Settings. |
+| **Linux** | `Chute-*-linux-x86_64.AppImage` / `.deb` | X11 (`xdotool`) or Wayland (`ydotool`) + optional `python3-pyatspi` for Accessibility Trees. |
 
 ---
 
@@ -103,7 +103,7 @@ Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically 
 
 **OS-Specific Runtime Tools (for `LIVE` OS Control):**
 - **Windows**: None required — uses built-in Win32 + `.NET UIAutomation` out of the box.
-- **macOS**: Xcode Command Line Tools (`xcode-select --install`). Grant **Accessibility** and **Screen Recording** permissions to your terminal / Freefall in *System Settings → Privacy & Security*.
+- **macOS**: Xcode Command Line Tools (`xcode-select --install`). Grant **Accessibility** and **Screen Recording** permissions to your terminal / Chute in *System Settings → Privacy & Security*.
 - **Linux**:
   ```bash
   # X11
@@ -115,8 +115,8 @@ Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically 
 ### 2. Clone & Install
 
 ```bash
-git clone https://github.com/RJ-14/freefall.git
-cd freefall
+git clone https://github.com/RJ-14/chute.git
+cd chute
 pnpm install
 ```
 
@@ -159,7 +159,7 @@ Generated installers are written to the `release/` directory.
 
 ### 5. Optional: Local AI & Local Realistic TTS Setup
 
-- **Local AI Models (Free & Offline)**: Install [Ollama](https://ollama.com/download), start it (`ollama serve`), then open **Settings → Local AI** inside Freefall to download and activate models like `qwen2.5vl:3b` or `qwen2.5:7b` with one click.
+- **Local AI Models (Free & Offline)**: Install [Ollama](https://ollama.com/download), start it (`ollama serve`), then open **Settings → Local AI** inside Chute to download and activate models like `qwen2.5vl:3b` or `qwen2.5:7b` with one click.
 - **Local Neural TTS (Free & Offline)**: Run any OpenAI-compatible local TTS server (such as [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI)) on `http://localhost:8880/v1`, then select **Kokoro / Local TTS** under **Settings → Voice & Captions**.
 
 ### All Available Scripts
@@ -179,7 +179,7 @@ Generated installers are written to the `release/` directory.
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl/Cmd + Shift + Space` | Summon / focus the Freefall HUD |
+| `Ctrl/Cmd + Shift + Space` | Summon / focus the Chute HUD |
 | `Ctrl/Cmd + Shift + M` | Cycle execution mode (`Hybrid` → `Live Stream` → `Fast-Path`) |
 | `Esc` / `Ctrl/Cmd + Shift + Esc` | **Instant Panic Stop** — aborts AI streams, actions, and speech |
 

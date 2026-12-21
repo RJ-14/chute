@@ -63,7 +63,7 @@ export async function playSpeech(
   if (!clean) return;
   stopSpeechPlayback();
 
-  const api = window.freefall;
+  const api = window.chute;
   if (!api?.synthesizeSpeech) {
     speakWithSystemVoice(clean, opts?.rate ?? 1.05);
     return;

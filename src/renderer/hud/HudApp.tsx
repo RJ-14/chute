@@ -17,7 +17,7 @@ import {
   Play,
   CornerDownLeft,
 } from 'lucide-react';
-import { useFreefallStore } from '../store/useFreefallStore';
+import { useChuteStore } from '../store/useChuteStore';
 import { ModeSelector } from '../components/ModeSelector';
 import { SettingsDrawer } from '../components/SettingsDrawer';
 
@@ -58,7 +58,7 @@ export const HudApp: React.FC = () => {
     setListeningVoice,
     applyStreamEvent,
     applyLocalModelProgress,
-  } = useFreefallStore();
+  } = useChuteStore();
 
   const [input, setInput] = useState('');
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -67,8 +67,8 @@ export const HudApp: React.FC = () => {
 
   useEffect(() => {
     hydrate();
-    const unsubSession = window.freefall?.onSessionEvent((ev) => applyStreamEvent(ev));
-    const unsubProgress = window.freefall?.onLocalModelProgress((p) => applyLocalModelProgress(p));
+    const unsubSession = window.chute?.onSessionEvent((ev) => applyStreamEvent(ev));
+    const unsubProgress = window.chute?.onLocalModelProgress((p) => applyLocalModelProgress(p));
     return () => {
       unsubSession?.();
       unsubProgress?.();
@@ -79,13 +79,13 @@ export const HudApp: React.FC = () => {
   useEffect(() => {
     if (settings.hudLevel === 'edge-pill') return;
     const el = containerRef.current;
-    if (!el || !window.freefall) return;
+    if (!el || !window.chute) return;
     let lastHeight = 0;
     const syncHeight = () => {
       const nextHeight = Math.ceil(el.getBoundingClientRect().height) + 8;
       if (nextHeight > 0 && Math.abs(nextHeight - lastHeight) > 2) {
         lastHeight = nextHeight;
-        window.freefall?.resizeHud(nextHeight);
+        window.chute?.resizeHud(nextHeight);
       }
     };
     syncHeight();
@@ -170,8 +170,8 @@ export const HudApp: React.FC = () => {
         <button
           type="button"
           onClick={() => setHudLevel('full')}
-          title="Click to expand Freefall HUD"
-          aria-label="Expand Freefall HUD"
+          title="Click to expand Chute HUD"
+          aria-label="Expand Chute HUD"
           className="no-drag group w-9 h-24 rounded-l-2xl bg-slate-950/95 hover:bg-slate-900 border border-r-0 border-slate-700/80 shadow-[0_8px_28px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center gap-2 transition-all duration-150"
         >
           <span
@@ -218,7 +218,7 @@ export const HudApp: React.FC = () => {
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask Freefall anything..."
+            placeholder="Ask Chute anything..."
             className="no-drag flex-1 bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
           />
           {isBusy ? (
@@ -269,7 +269,7 @@ export const HudApp: React.FC = () => {
               <Sparkles className="w-3.5 h-3.5 text-white" />
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-xs font-bold tracking-[0.12em] text-slate-50 whitespace-nowrap">FREEFALL</span>
+              <span className="text-xs font-bold tracking-[0.12em] text-slate-50 whitespace-nowrap">CHUTE</span>
               <span className="text-[9px] font-mono text-slate-500 whitespace-nowrap">v0.1</span>
             </div>
             <button
@@ -278,7 +278,7 @@ export const HudApp: React.FC = () => {
               title={
                 settings.dryRun
                   ? 'Dry-Run Preview: actions are simulated only. Click to enable Live OS Control.'
-                  : 'Live OS Control active: Freefall will control windows, mouse, and keyboard. Click for Dry-Run.'
+                  : 'Live OS Control active: Chute will control windows, mouse, and keyboard. Click for Dry-Run.'
               }
               className={`no-drag text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap transition-colors ${
                 settings.dryRun
@@ -384,7 +384,7 @@ export const HudApp: React.FC = () => {
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask anything or tell Freefall what to do... (Esc to stop anytime)"
+            placeholder="Ask anything or tell Chute what to do... (Esc to stop anytime)"
             className="flex-1 bg-slate-900/90 border border-slate-700/80 rounded-xl px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20 transition-all"
           />
 

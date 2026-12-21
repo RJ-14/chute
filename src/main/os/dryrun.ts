@@ -21,13 +21,13 @@ export class DryRunDriver implements OSDriver {
     const start = performance.now();
     return {
       platform: this.platform,
-      windowTitle: 'Freefall Demo Workspace',
-      processName: 'freefall-demo',
+      windowTitle: 'Chute Demo Workspace',
+      processName: 'chute-demo',
       capturedAt: Date.now(),
       captureDurationMs: Math.max(1, Math.round(performance.now() - start)),
       openWindows: [
         { title: 'New Tab - Google Chrome', processName: 'chrome' },
-        { title: 'Freefall - Visual Studio Code', processName: 'Code' },
+        { title: 'Chute - Visual Studio Code', processName: 'Code' },
       ],
       nodes: [
         {

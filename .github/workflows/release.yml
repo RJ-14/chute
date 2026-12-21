@@ -55,13 +55,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
-          name: Freefall ${{ inputs.tag || github.ref_name }} (Experimental Alpha)
+          name: Chute ${{ inputs.tag || github.ref_name }} (Experimental Alpha)
           prerelease: true
           generate_release_notes: true
           body: |
             > [!WARNING]
             > **Highly Experimental Release — Use at Your Own Risk.**
-            > Freefall can control your mouse, keyboard, windows, and browser in `LIVE` mode. It starts in `DRY-RUN` preview mode by default. Press `Esc` anytime to stop.
+            > Chute can control your mouse, keyboard, windows, and browser in `LIVE` mode. It starts in `DRY-RUN` preview mode by default. Press `Esc` anytime to stop.
 
             ### Downloads
             - **Windows**: `.exe` installer or portable executable

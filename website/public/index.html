@@ -3,18 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Freefall — Cross-Platform AI Computer-Use Assistant</title>
+    <title>Chute — Cross-Platform AI Computer-Use Assistant</title>
     <meta
       name="description"
       content="Experimental open-source alternative to OpenAI's Skydive for Windows, macOS, and Linux. Speed-of-thought mode switching, free-model failover, local Ollama, Live Captions, and Actor–Verifier steering."
     />
-    <meta property="og:title" content="Freefall — Computer Use at the Speed of Thought" />
+    <meta property="og:title" content="Chute — Computer Use at the Speed of Thought" />
     <meta
       property="og:description"
       content="Open-source cross-platform (Windows, macOS, Linux) real-time desktop AI assistant with Hybrid A11y + Vision, free-model failover, local Ollama, and Live Captions."
     />
-    <meta property="og:image" content="https://freefall.omnisyncfi.nl/assets/screenshot-hud-failover.png" />
-    <meta property="og:url" content="https://freefall.omnisyncfi.nl" />
+    <meta property="og:image" content="https://chute.omnisyncfi.nl/assets/screenshot-hud-failover.png" />
+    <meta property="og:url" content="https://chute.omnisyncfi.nl" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
 
@@ -35,7 +35,7 @@
     <script src="./analytics-config.js"></script>
     <script>
       (function () {
-        var cfg = window.FREEFALL_ANALYTICS || {};
+        var cfg = window.CHUTE_ANALYTICS || {};
 
         // Matomo (analytics.omnisyncfi.nl)
         if (cfg.matomoUrl && cfg.matomoSiteId) {
@@ -53,7 +53,7 @@
           first.parentNode.insertBefore(g, first);
         }
 
-        window.trackFreefallEvent = function (category, action, label) {
+        window.trackChuteEvent = function (category, action, label) {
           if (typeof window.gtag === 'function') {
             window.gtag('event', action, { event_category: category, event_label: label });
           }
@@ -436,20 +436,20 @@
     <header>
       <div class="wrap nav">
         <a href="#" class="brand">
-          <img src="./assets/logo.svg" alt="Freefall" />
-          <span>FREEFALL</span>
+          <img src="./assets/logo.svg" alt="Chute" />
+          <span>CHUTE</span>
         </a>
         <nav class="nav-links">
           <a href="#modes">Modes</a>
           <a href="#features">Features</a>
           <a href="#downloads">Downloads</a>
           <a href="#build">Build</a>
-          <a href="https://github.com/RJ-14/freefall" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/RJ-14/chute" target="_blank" rel="noopener">GitHub</a>
         </nav>
         <a
           href="#downloads"
           class="btn btn-primary"
-          onclick="trackFreefallEvent('Navigation', 'click_download_nav', 'header')"
+          onclick="trackChuteEvent('Navigation', 'click_download_nav', 'header')"
           >Download v0.1.0</a
         >
       </div>
@@ -473,25 +473,25 @@
         <div class="cta-row">
           <a
             id="primary-dl-btn"
-            href="https://github.com/RJ-14/freefall/releases/tag/v0.1.0"
+            href="https://github.com/RJ-14/chute/releases/tag/v0.1.0"
             class="btn btn-primary"
-            onclick="trackFreefallEvent('Download', 'click_hero_download', this.dataset.platform || 'all')"
+            onclick="trackChuteEvent('Download', 'click_hero_download', this.dataset.platform || 'all')"
           >
-            Download Freefall v0.1.0
+            Download Chute v0.1.0
           </a>
           <a
-            href="https://github.com/RJ-14/freefall"
+            href="https://github.com/RJ-14/chute"
             target="_blank"
             rel="noopener"
             class="btn btn-ghost"
-            onclick="trackFreefallEvent('Outbound', 'click_github', 'hero')"
+            onclick="trackChuteEvent('Outbound', 'click_github', 'hero')"
           >
             View Source on GitHub
           </a>
         </div>
 
         <div class="warning-banner">
-          <strong>Highly Experimental Software — Use at Your Own Risk:</strong> Freefall is an early alpha desktop agent.
+          <strong>Highly Experimental Software — Use at Your Own Risk:</strong> Chute is an early alpha desktop agent.
           When switched from <code>DRY-RUN</code> preview to <code>LIVE</code> mode, AI models can control your mouse,
           keyboard, windows, and browser. Always supervise live runs and press <code>Esc</code> anytime to halt
           immediately.
@@ -501,13 +501,13 @@
           <div class="shot-frame">
             <img
               src="./assets/screenshot-hud-failover.png"
-              alt="Freefall Floating HUD, Mode Selector, and Free-Model Failover Chain"
+              alt="Chute Floating HUD, Mode Selector, and Free-Model Failover Chain"
             />
           </div>
           <div class="shot-frame">
             <img
               src="./assets/screenshot-live-caption.png"
-              alt="Freefall Minimalist Live Captions, AI Cursor, and Verified Answer Overlay"
+              alt="Chute Minimalist Live Captions, AI Cursor, and Verified Answer Overlay"
             />
           </div>
         </div>
@@ -602,7 +602,7 @@
       <!-- Downloads -->
       <section id="downloads">
         <div class="sec-head">
-          <h2>Download Freefall v0.1.0</h2>
+          <h2>Download Chute v0.1.0</h2>
           <p>Prebuilt installers built automatically via GitHub Actions for Windows, macOS, and Linux.</p>
         </div>
 
@@ -611,9 +611,9 @@
             <h3>Windows (x64)</h3>
             <p>Windows 10/11. Uses native Win32 <code>EnumWindows</code>, <code>SendInput</code>, and UIAutomation.</p>
             <a
-              href="https://github.com/RJ-14/freefall/releases/download/v0.1.0/Freefall-0.1.0-win-x64.exe"
+              href="https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-win-x64.exe"
               class="btn btn-primary"
-              onclick="trackFreefallEvent('Download', 'download_binary', 'windows-exe')"
+              onclick="trackChuteEvent('Download', 'download_binary', 'windows-exe')"
               >Download .exe</a
             >
           </div>
@@ -621,9 +621,9 @@
             <h3>macOS (Apple Silicon)</h3>
             <p>macOS 13+. Unsigned community alpha — grant Accessibility &amp; Screen Recording permissions.</p>
             <a
-              href="https://github.com/RJ-14/freefall/releases/download/v0.1.0/Freefall-0.1.0-arm64.dmg"
+              href="https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-arm64.dmg"
               class="btn btn-primary"
-              onclick="trackFreefallEvent('Download', 'download_binary', 'macos-dmg')"
+              onclick="trackChuteEvent('Download', 'download_binary', 'macos-dmg')"
               >Download .dmg</a
             >
           </div>
@@ -632,17 +632,17 @@
             <p>Supports X11 (<code>xdotool</code>) and Wayland (<code>ydotool</code>) with AT-SPI2 accessibility.</p>
             <div style="display: flex; gap: 8px">
               <a
-                href="https://github.com/RJ-14/freefall/releases/download/v0.1.0/Freefall-0.1.0-linux-x86_64.AppImage"
+                href="https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-linux-x86_64.AppImage"
                 class="btn btn-primary"
                 style="flex: 1"
-                onclick="trackFreefallEvent('Download', 'download_binary', 'linux-appimage')"
+                onclick="trackChuteEvent('Download', 'download_binary', 'linux-appimage')"
                 >.AppImage</a
               >
               <a
-                href="https://github.com/RJ-14/freefall/releases/download/v0.1.0/Freefall-0.1.0-linux-amd64.deb"
+                href="https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-linux-amd64.deb"
                 class="btn btn-ghost"
                 style="flex: 1"
-                onclick="trackFreefallEvent('Download', 'download_binary', 'linux-deb')"
+                onclick="trackChuteEvent('Download', 'download_binary', 'linux-deb')"
                 >.deb</a
               >
             </div>
@@ -657,8 +657,8 @@
           <p>Requires Node.js 20+ and pnpm 10+. Full OS-specific instructions are in the README.</p>
         </div>
 
-        <pre class="code-box"><code>git clone https://github.com/RJ-14/freefall.git
-cd freefall
+        <pre class="code-box"><code>git clone https://github.com/RJ-14/chute.git
+cd chute
 pnpm install
 pnpm dev
 
@@ -672,13 +672,13 @@ pnpm package:linux # Linux .AppImage / .deb</code></pre>
     <footer>
       <div class="wrap foot-row">
         <div>
-          <strong>Freefall</strong> · MIT License · Highly experimental software — use at your own risk.
+          <strong>Chute</strong> · MIT License · Highly experimental software — use at your own risk.
         </div>
         <div class="foot-links">
-          <a href="https://github.com/RJ-14/freefall" target="_blank" rel="noopener">GitHub</a>
-          <a href="https://github.com/RJ-14/freefall/releases" target="_blank" rel="noopener">Releases</a>
-          <a href="https://github.com/RJ-14/freefall/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
-          <a href="https://github.com/RJ-14/freefall/issues" target="_blank" rel="noopener">Issues</a>
+          <a href="https://github.com/RJ-14/chute" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/RJ-14/chute/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/RJ-14/chute/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+          <a href="https://github.com/RJ-14/chute/issues" target="_blank" rel="noopener">Issues</a>
         </div>
       </div>
     </footer>
@@ -690,15 +690,15 @@ pnpm package:linux # Linux .AppImage / .deb</code></pre>
         var btn = document.getElementById('primary-dl-btn');
         if (!btn) return;
         if (ua.includes('win')) {
-          btn.href = 'https://github.com/RJ-14/freefall/releases/download/v0.1.0/Freefall-0.1.0-win-x64.exe';
+          btn.href = 'https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-win-x64.exe';
           btn.textContent = 'Download for Windows (.exe)';
           btn.dataset.platform = 'windows';
         } else if (ua.includes('mac')) {
-          btn.href = 'https://github.com/RJ-14/freefall/releases/download/v0.1.0/Freefall-0.1.0-arm64.dmg';
+          btn.href = 'https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-arm64.dmg';
           btn.textContent = 'Download for macOS (.dmg)';
           btn.dataset.platform = 'macos';
         } else if (ua.includes('linux')) {
-          btn.href = 'https://github.com/RJ-14/freefall/releases/download/v0.1.0/Freefall-0.1.0-linux-x86_64.AppImage';
+          btn.href = 'https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-linux-x86_64.AppImage';
           btn.textContent = 'Download for Linux (.AppImage)';
           btn.dataset.platform = 'linux';
         }
@@ -738,7 +738,7 @@ pnpm package:linux # Linux .AppImage / .deb</code></pre>
               return '<span class="tag">' + t + '</span>';
             })
             .join('');
-          window.trackFreefallEvent('ModePreview', 'select_mode', tab.dataset.mode);
+          window.trackChuteEvent('ModePreview', 'select_mode', tab.dataset.mode);
         });
       });
     </script>

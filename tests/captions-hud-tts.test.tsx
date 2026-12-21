@@ -103,7 +103,7 @@ describe('Textual Answers & Live Captions', () => {
 
   it('renders Live Captions in OverlayApp', () => {
     let pushOverlay: ((s: OverlayState) => void) | undefined;
-    (window as unknown as { freefall?: Partial<Window['freefall']> }).freefall = {
+    (window as unknown as { chute?: Partial<Window['chute']> }).chute = {
       onOverlayUpdate: (cb) => {
         pushOverlay = cb;
         return () => {};
@@ -130,31 +130,31 @@ describe('Textual Answers & Live Captions', () => {
     });
 
     expect(screen.getByText(/1,420 visits in the last 7 days/i)).toBeInTheDocument();
-    expect(screen.getByText(/Freefall Live Caption/i)).toBeInTheDocument();
-    delete (window as unknown as { freefall?: unknown }).freefall;
+    expect(screen.getByText(/Chute Live Caption/i)).toBeInTheDocument();
+    delete (window as unknown as { chute?: unknown }).chute;
   });
 });
 
 describe('3-Level Collapsible HUD', () => {
   it('cycles Full HUD -> Compact Bar -> Side Edge Pill -> Full HUD on click', () => {
-    delete (window as unknown as { freefall?: unknown }).freefall;
+    delete (window as unknown as { chute?: unknown }).chute;
     render(<HudApp />);
 
     // Starts in Full HUD
-    expect(screen.getByText('FREEFALL')).toBeInTheDocument();
+    expect(screen.getByText('CHUTE')).toBeInTheDocument();
 
     // Collapse to Compact Bar
     fireEvent.click(screen.getByTitle('Collapse to Compact Bar'));
-    expect(screen.queryByText('FREEFALL')).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Ask Freefall anything...')).toBeInTheDocument();
+    expect(screen.queryByText('CHUTE')).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Ask Chute anything...')).toBeInTheDocument();
 
     // Dock to Side Screen Indicator
     fireEvent.click(screen.getByTitle('Dock to Side Indicator'));
-    const pill = screen.getByRole('button', { name: 'Expand Freefall HUD' });
+    const pill = screen.getByRole('button', { name: 'Expand Chute HUD' });
     expect(pill).toBeInTheDocument();
 
     // Click side indicator to uncollapse back to Full HUD
     fireEvent.click(pill);
-    expect(screen.getByText('FREEFALL')).toBeInTheDocument();
+    expect(screen.getByText('CHUTE')).toBeInTheDocument();
   });
 });

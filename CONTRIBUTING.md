@@ -1,12 +1,12 @@
-# Contributing to Freefall
+# Contributing to Chute
 
 Contributions, bug reports, native OS driver improvements, and provider adapters are welcome!
 
 ## Development Setup
 
 ```bash
-git clone https://github.com/RJ-14/freefall.git
-cd freefall
+git clone https://github.com/RJ-14/chute.git
+cd chute
 pnpm install
 pnpm dev
 ```

@@ -1,15 +1,15 @@
 {
-  "name": "freefall",
+  "name": "chute",
   "version": "0.1.0",
   "description": "Cross-platform (Windows, macOS, Linux) real-time computer-use assistant engineered for speed of thought with live mode switching, free-model failover, and autonomous goal verification",
   "main": "dist-main/main/index.js",
-  "homepage": "https://github.com/RJ-14/freefall",
+  "homepage": "https://chute.omnisyncfi.nl",
   "repository": {
     "type": "git",
-    "url": "https://github.com/RJ-14/freefall.git"
+    "url": "https://github.com/RJ-14/chute.git"
   },
   "bugs": {
-    "url": "https://github.com/RJ-14/freefall/issues"
+    "url": "https://github.com/RJ-14/chute/issues"
   },
   "keywords": [
     "ai",

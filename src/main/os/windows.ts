@@ -21,13 +21,13 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 
-public class FreefallWindowInfo {
+public class ChuteWindowInfo {
   public IntPtr Hwnd;
   public string Title;
   public string ProcessName;
 }
 
-public static class FreefallWin32 {
+public static class ChuteWin32 {
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
@@ -50,8 +50,8 @@ public static class FreefallWin32 {
   public const uint KEYUP = 0x0002;
   public const byte VK_MENU = 0x12;
 
-  public static List<FreefallWindowInfo> GetOpenWindows() {
-    var list = new List<FreefallWindowInfo>();
+  public static List<ChuteWindowInfo> GetOpenWindows() {
+    var list = new List<ChuteWindowInfo>();
     EnumWindows((hWnd, lParam) => {
       if (!IsWindowVisible(hWnd)) return true;
       int len = GetWindowTextLength(hWnd);
@@ -59,12 +59,12 @@ public static class FreefallWin32 {
       var sb = new StringBuilder(len + 1);
       GetWindowText(hWnd, sb, sb.Capacity);
       string title = sb.ToString().Trim();
-      if (string.IsNullOrEmpty(title) || title.StartsWith("Freefall")) return true;
+      if (string.IsNullOrEmpty(title) || title.StartsWith("Chute")) return true;
       uint pid = 0;
       GetWindowThreadProcessId(hWnd, out pid);
       string procName = "unknown";
       try { procName = Process.GetProcessById((int)pid).ProcessName; } catch {}
-      list.Add(new FreefallWindowInfo { Hwnd = hWnd, Title = title, ProcessName = procName });
+      list.Add(new ChuteWindowInfo { Hwnd = hWnd, Title = title, ProcessName = procName });
       return true;
     }, IntPtr.Zero);
     return list;
@@ -80,7 +80,7 @@ public static class FreefallWin32 {
 }
 "@
 
-function Handle-FreefallCommand($cmd) {
+function Handle-ChuteCommand($cmd) {
   $id = $cmd.id
   try {
     switch ($cmd.op) {
@@ -88,29 +88,29 @@ function Handle-FreefallCommand($cmd) {
         return @{ id = $id; ok = $true; data = 'pong' }
       }
       'move' {
-        [FreefallWin32]::SetCursorPos([int]$cmd.x, [int]$cmd.y) | Out-Null
+        [ChuteWin32]::SetCursorPos([int]$cmd.x, [int]$cmd.y) | Out-Null
         return @{ id = $id; ok = $true }
       }
       'click' {
-        [FreefallWin32]::SetCursorPos([int]$cmd.x, [int]$cmd.y) | Out-Null
+        [ChuteWin32]::SetCursorPos([int]$cmd.x, [int]$cmd.y) | Out-Null
         if ($cmd.button -eq 'right') {
-          [FreefallWin32]::mouse_event([FreefallWin32]::RIGHTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-          [FreefallWin32]::mouse_event([FreefallWin32]::RIGHTUP, 0, 0, 0, [UIntPtr]::Zero)
+          [ChuteWin32]::mouse_event([ChuteWin32]::RIGHTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+          [ChuteWin32]::mouse_event([ChuteWin32]::RIGHTUP, 0, 0, 0, [UIntPtr]::Zero)
         } elseif ($cmd.button -eq 'double') {
-          [FreefallWin32]::mouse_event([FreefallWin32]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-          [FreefallWin32]::mouse_event([FreefallWin32]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+          [ChuteWin32]::mouse_event([ChuteWin32]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+          [ChuteWin32]::mouse_event([ChuteWin32]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
           Start-Sleep -Milliseconds 40
-          [FreefallWin32]::mouse_event([FreefallWin32]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-          [FreefallWin32]::mouse_event([FreefallWin32]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+          [ChuteWin32]::mouse_event([ChuteWin32]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+          [ChuteWin32]::mouse_event([ChuteWin32]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
         } else {
-          [FreefallWin32]::mouse_event([FreefallWin32]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-          [FreefallWin32]::mouse_event([FreefallWin32]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+          [ChuteWin32]::mouse_event([ChuteWin32]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+          [ChuteWin32]::mouse_event([ChuteWin32]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
         }
         return @{ id = $id; ok = $true }
       }
       'scroll' {
-        [FreefallWin32]::SetCursorPos([int]$cmd.x, [int]$cmd.y) | Out-Null
-        [FreefallWin32]::mouse_event([FreefallWin32]::WHEEL, 0, 0, [int](-$cmd.deltaY), [UIntPtr]::Zero)
+        [ChuteWin32]::SetCursorPos([int]$cmd.x, [int]$cmd.y) | Out-Null
+        [ChuteWin32]::mouse_event([ChuteWin32]::WHEEL, 0, 0, [int](-$cmd.deltaY), [UIntPtr]::Zero)
         return @{ id = $id; ok = $true }
       }
       'type' {
@@ -128,7 +128,7 @@ function Handle-FreefallCommand($cmd) {
       'focus_window' {
         $appQ = ([string]$cmd.appName).ToLower()
         $titleQ = ([string]$cmd.titleContains).ToLower()
-        $wins = [FreefallWin32]::GetOpenWindows()
+        $wins = [ChuteWin32]::GetOpenWindows()
         $match = $null
         foreach ($w in $wins) {
           $pLow = $w.ProcessName.ToLower()
@@ -139,7 +139,7 @@ function Handle-FreefallCommand($cmd) {
           }
         }
         if ($match) {
-          [FreefallWin32]::ForceForeground($match.Hwnd)
+          [ChuteWin32]::ForceForeground($match.Hwnd)
           Start-Sleep -Milliseconds 100
           return @{ id = $id; ok = $true; data = @{ title = $match.Title; processName = $match.ProcessName } }
         }
@@ -163,15 +163,15 @@ function Handle-FreefallCommand($cmd) {
         return @{ id = $id; ok = $true }
       }
       'inspect' {
-        $wins = [FreefallWin32]::GetOpenWindows()
+        $wins = [ChuteWin32]::GetOpenWindows()
         $openWindows = New-Object System.Collections.ArrayList
         $wLimit = [Math]::Min($wins.Count, 15)
         for ($wi = 0; $wi -lt $wLimit; $wi++) {
           [void]$openWindows.Add(@{ title = $wins[$wi].Title; processName = $wins[$wi].ProcessName })
         }
-        $hwnd = [FreefallWin32]::GetForegroundWindow()
+        $hwnd = [ChuteWin32]::GetForegroundWindow()
         $pidOut = 0
-        [FreefallWin32]::GetWindowThreadProcessId($hwnd, [ref]$pidOut) | Out-Null
+        [ChuteWin32]::GetWindowThreadProcessId($hwnd, [ref]$pidOut) | Out-Null
         $procName = 'unknown'
         $fgTitle = ''
         try {
@@ -179,7 +179,7 @@ function Handle-FreefallCommand($cmd) {
           $procName = $fgProc.ProcessName
           $fgTitle = $fgProc.MainWindowTitle
         } catch {}
-        if ($fgTitle -like 'Freefall*' -or $procName -eq 'electron' -or $procName -eq 'Freefall') {
+        if ($fgTitle -like 'Chute*' -or $procName -eq 'electron' -or $procName -eq 'Chute') {
           if ($wins.Count -gt 0) {
             $hwnd = $wins[0].Hwnd
             $procName = $wins[0].ProcessName
@@ -253,7 +253,7 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
   if ([string]::IsNullOrWhiteSpace($line)) { continue }
   try {
     $cmd = $line | ConvertFrom-Json
-    $res = Handle-FreefallCommand $cmd
+    $res = Handle-ChuteCommand $cmd
     [Console]::Out.WriteLine(($res | ConvertTo-Json -Depth 6 -Compress))
     [Console]::Out.Flush()
   } catch {

@@ -1,7 +1,7 @@
-name = "freefall-landing"
+name = "chute-landing"
 compatibility_date = "2026-12-01"
 routes = [
-  { pattern = "freefall.omnisyncfi.nl", custom_domain = true }
+  { pattern = "chute.omnisyncfi.nl", custom_domain = true }
 ]
 
 [assets]

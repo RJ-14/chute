@@ -1,4 +1,4 @@
-name: Freefall CI & Cross-Platform Build
+name: Chute CI & Cross-Platform Build
 
 on:
   push:

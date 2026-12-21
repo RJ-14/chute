@@ -17,7 +17,7 @@ afterEach(() => {
 
 describe('LocalStore (SQLite)', () => {
   it('persists settings, sessions, interactions, and per-mode latency metrics', async () => {
-    const dbPath = path.join(os.tmpdir(), `freefall-test-${Date.now()}.sqlite`);
+    const dbPath = path.join(os.tmpdir(), `chute-test-${Date.now()}.sqlite`);
     tempFiles.push(dbPath);
 
     const store = new LocalStore(dbPath);
@@ -52,7 +52,7 @@ describe('LocalStore (SQLite)', () => {
 
 describe('SecretVault', () => {
   it('encrypts secrets on disk and decrypts them cleanly', () => {
-    const vaultPath = path.join(os.tmpdir(), `freefall-vault-${Date.now()}.json`);
+    const vaultPath = path.join(os.tmpdir(), `chute-vault-${Date.now()}.json`);
     tempFiles.push(vaultPath);
 
     const v1 = new SecretVault(vaultPath);

@@ -1,6 +1,6 @@
-# Freefall — Architecture & Design Specification
+# Chute — Architecture & Design Specification
 
-> **Freefall** is a cross-platform (Windows, macOS, Linux) real-time computer-use desktop assistant inspired by OpenAI's Skydive, engineered for **speed of thought** with a live **Mode Selector** to switch between execution strategies on the fly.
+> **Chute** is a cross-platform (Windows, macOS, Linux) real-time computer-use desktop assistant inspired by OpenAI's Skydive, engineered for **speed of thought** with a live **Mode Selector** to switch between execution strategies on the fly.
 
 ---
 
@@ -149,9 +149,9 @@ flowchart LR
 - **`HudApp`** (Always-on-top compact floating bar, draggable, frameless):
   - `ModeSelectorPill` — 3-way segmented control (`Hybrid Turbo`, `Live Stream`, `Fast-Path`) with live latency badge
   - `CommandInputBar` — Push-to-talk mic button (Web Speech / PCM stream), instant text input, and red `Stop (Esc)` interrupt button
-  - `LiveActionTicker` — Streaming action feed showing what Freefall sees and is doing in real time
+  - `LiveActionTicker` — Streaming action feed showing what Chute sees and is doing in real time
   - `SettingsModal` — Provider selection, API key entry, hotkey display, dry-run toggle, and latency dashboard by mode
 - **`OverlayApp`** (Frameless, transparent, fullscreen, click-through):
-  - `AiCursor` — Smooth spring-interpolated custom Freefall cursor with action ripple on click
+  - `AiCursor` — Smooth spring-interpolated custom Chute cursor with action ripple on click
   - `AnnotationLayer` — SVG layer rendering glowing highlight boxes, callout labels, and directional arrows over target UI elements
-  - `StatusBorder` — Subtle animated edge glow indicating when Freefall is actively watching/controlling the screen
+  - `StatusBorder` — Subtle animated edge glow indicating when Chute is actively watching/controlling the screen

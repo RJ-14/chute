@@ -22,7 +22,7 @@ import {
 import { nextExecutionMode } from '../../shared/modes';
 import { playSpeech, stopSpeechPlayback } from '../audio/ttsPlayer';
 
-interface FreefallUIState {
+interface ChuteUIState {
   settings: AppSettings;
   providers: ProviderConfig[];
   failoverChain: FailoverChainEntry[];
@@ -91,12 +91,12 @@ const FALLBACK_SETTINGS: AppSettings = {
   modeCycleHotkey: 'CommandOrControl+Shift+M',
 };
 
-export const useFreefallStore = create<FreefallUIState>((set, get) => ({
+export const useChuteStore = create<ChuteUIState>((set, get) => ({
   settings: FALLBACK_SETTINGS,
   providers: [
     {
       id: 'demo-instant',
-      name: 'Freefall Instant (Zero-Dep Heuristic)',
+      name: 'Chute Instant (Zero-Dep Heuristic)',
       model: 'local-fast-router-v1',
       hasApiKey: true,
       isFreeTier: true,
@@ -127,7 +127,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   isListeningVoice: false,
 
   hydrate: async () => {
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) return;
     const [settings, providers, failoverChain, ttsVoices, localModelStatus, localModelCatalog, capabilities, metrics, sessions] =
       await Promise.all([
@@ -155,7 +155,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   setMode: async (mode) => {
-    const api = window.freefall;
+    const api = window.chute;
     if (api) {
       const updated = await api.setMode(mode);
       set({
@@ -171,7 +171,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   cycleMode: async () => {
-    const api = window.freefall;
+    const api = window.chute;
     if (api) {
       const updated = await api.cycleMode();
       set({
@@ -188,7 +188,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   setHudLevel: async (level) => {
-    const api = window.freefall;
+    const api = window.chute;
     if (level !== 'full') {
       set({ expandedPanel: 'none' });
     }
@@ -201,13 +201,13 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   testVoice: async (provider, voice, rate) => {
-    const sample = 'Hi! Freefall is ready at the speed of thought. Your site had 1,420 visits this week.';
-    window.freefall?.setCaption(sample, `Voice Preview · ${provider}`);
+    const sample = 'Hi! Chute is ready at the speed of thought. Your site had 1,420 visits this week.';
+    window.chute?.setCaption(sample, `Voice Preview · ${provider}`);
     await playSpeech(sample, { provider, voice, rate });
   },
 
   updateSettings: async (patch) => {
-    const api = window.freefall;
+    const api = window.chute;
     if (api) {
       const updated = await api.updateSettings(patch);
       set({ settings: updated });
@@ -217,7 +217,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   configureProvider: async (id, apiKey, model, baseUrl) => {
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) return;
     await api.configureProvider({ id, apiKey, model, baseUrl });
     const providers = await api.listProviders();
@@ -225,7 +225,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   setFailoverChain: async (chain) => {
-    const api = window.freefall;
+    const api = window.chute;
     if (api) {
       const updated = await api.setFailoverChain(chain);
       set({ failoverChain: updated });
@@ -235,14 +235,14 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   resetFailoverChain: async () => {
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) return;
     const reset = await api.resetFailoverChain();
     set({ failoverChain: reset, statusMessage: 'Reset failover chain to default free model ladder.' });
   },
 
   refreshLocalModels: async () => {
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) return;
     const [localModelStatus, localModelCatalog] = await Promise.all([
       api.getLocalModelStatus(),
@@ -252,7 +252,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   downloadLocalModel: async (tag) => {
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) return;
     const res = await api.downloadLocalModel(tag);
     await get().refreshLocalModels();
@@ -264,13 +264,13 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   cancelLocalModelDownload: async (tag) => {
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) return;
     await api.cancelLocalModelDownload(tag);
   },
 
   deleteLocalModel: async (tag) => {
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) return;
     const res = await api.deleteLocalModel(tag);
     await get().refreshLocalModels();
@@ -280,7 +280,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   useLocalModel: async (tag) => {
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) return;
     const res = await api.useLocalModel(tag);
     const providers = await api.listProviders();
@@ -309,7 +309,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
       recentActions: [],
     });
 
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) {
       set({
         status: 'idle',
@@ -352,7 +352,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
 
   interrupt: async () => {
     stopSpeechPlayback();
-    const api = window.freefall;
+    const api = window.chute;
     if (api) {
       await api.interrupt();
     }
@@ -364,7 +364,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   clearOverlay: async () => {
-    const api = window.freefall;
+    const api = window.chute;
     if (api) {
       await api.clearOverlay();
     }
@@ -372,7 +372,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
   },
 
   inspectA11y: async () => {
-    const api = window.freefall;
+    const api = window.chute;
     if (!api) return;
     const snap = await api.inspectA11yTree();
     set({
@@ -385,7 +385,7 @@ export const useFreefallStore = create<FreefallUIState>((set, get) => ({
     const current = get().expandedPanel;
     const next = current === panel ? 'none' : panel;
     set({ expandedPanel: next });
-    window.freefall?.resizeHud(next !== 'none');
+    window.chute?.resizeHud(next !== 'none');
   },
 
   setListeningVoice: (listening) => set({ isListeningVoice: listening }),
