@@ -1,0 +1,26 @@
+name: IndexNow Instant Indexing
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+  workflow_dispatch:
+
+jobs:
+  ping-indexnow:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Submit Chute URL to IndexNow
+        run: |
+          curl -fsSL -X POST "https://api.indexnow.org/indexnow" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            -d '{
+              "host": "chute.omnisyncfi.nl",
+              "key": "8f4c2b9e7a1d4f60a3e8c5b2d9f1047a",
+              "keyLocation": "https://chute.omnisyncfi.nl/8f4c2b9e7a1d4f60a3e8c5b2d9f1047a.txt",
+              "urlList": [
+                "https://chute.omnisyncfi.nl/"
+              ]
+            }'
+          echo "IndexNow submission completed."
