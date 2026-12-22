@@ -54,14 +54,17 @@ function getRendererEntry(fileName: string): string {
   return path.join(__dirname, '..', '..', 'dist-renderer', fileName);
 }
 
-function getAppIconPath(): string | undefined {
+function getAppIcon(): Electron.NativeImage | undefined {
   const fileName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
   const candidates = [
     path.join(__dirname, '..', '..', 'build', fileName),
     path.join(app.getAppPath(), 'build', fileName),
     path.join(process.resourcesPath, 'build', fileName),
   ];
-  return candidates.find((p) => fs.existsSync(p));
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found) return undefined;
+  const img = nativeImage.createFromPath(found);
+  return img.isEmpty() ? undefined : img;
 }
 
 async function capturePrimaryScreenBase64(): Promise<string | undefined> {
@@ -86,14 +89,14 @@ function createHudWindow(): void {
   const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2);
   const y = display.workArea.y + 24;
 
-  const appIconPath = getAppIconPath();
+  const appIcon = getAppIcon();
 
   hudWindow = new BrowserWindow({
     width,
     height,
     x,
     y,
-    icon: appIconPath,
+    icon: appIcon,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -108,6 +111,10 @@ function createHudWindow(): void {
     },
   });
 
+  if (appIcon) {
+    hudWindow.setIcon(appIcon);
+  }
+
   if (isDev) {
     hudWindow.loadURL(`${DEV_SERVER_URL}/index.html`);
   } else {
@@ -121,11 +128,13 @@ function createHudWindow(): void {
 
 function createOverlayWindow(): void {
   const display = screen.getPrimaryDisplay();
+  const appIcon = getAppIcon();
   overlayWindow = new BrowserWindow({
     x: display.bounds.x,
     y: display.bounds.y,
     width: display.bounds.width,
     height: display.bounds.height,
+    icon: appIcon,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -143,6 +152,10 @@ function createOverlayWindow(): void {
 
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+
+  if (appIcon) {
+    overlayWindow.setIcon(appIcon);
+  }
 
   if (isDev) {
     overlayWindow.loadURL(`${DEV_SERVER_URL}/overlay.html`);
@@ -491,15 +504,9 @@ function registerIpcHandlers(): void {
 }
 
 async function bootstrap(): Promise<void> {
-  if (process.platform === 'win32') {
-    app.setAppUserModelId('dev.chute.app');
-  }
   if (process.platform === 'darwin' && app.dock) {
-    const iconPath = getAppIconPath();
-    if (iconPath) {
-      const img = nativeImage.createFromPath(iconPath);
-      if (!img.isEmpty()) app.dock.setIcon(img);
-    }
+    const appIcon = getAppIcon();
+    if (appIcon) app.dock.setIcon(appIcon);
   }
 
   const userData = app.getPath('userData');
@@ -533,6 +540,10 @@ async function bootstrap(): Promise<void> {
   createOverlayWindow();
   createHudWindow();
   registerShortcuts();
+}
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('dev.chute.app');
 }
 
 app.whenReady().then(bootstrap);
