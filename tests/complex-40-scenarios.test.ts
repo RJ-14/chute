@@ -1133,4 +1133,68 @@ describe('Chute 40 Progressive-Complexity Verification Suite', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('T41: rejects save_document containing {{placeholder}} templates and auto-retries with real content', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chute-t41-'));
+    try {
+      const store = new LocalStore(null);
+      await store.init();
+      store.updateSettings({ dryRun: false, verifierEnabled: false });
+      const providers = new AIProviderRegistry(new SecretVault(null), store);
+      let step = 0;
+      vi.spyOn(providers, 'planWithFailover').mockImplementation(async (req) => {
+        step++;
+        if (step === 1) {
+          return {
+            summary: 'Trying to save template placeholders',
+            actions: [
+              {
+                type: 'save_document',
+                filename: 'blog_summary.md',
+                content: '1. **{{title1}}** - {{excerpt1}}',
+                format: 'md',
+              },
+            ],
+            done: true,
+            tokensEst: 20,
+            usedProviderId: 'groq-free',
+            usedModel: 'gpt-oss',
+            usedModelLabel: 'Groq',
+            failoverUsed: false,
+            attempts: [],
+          };
+        }
+        expect(req.previousSteps?.some((s) => s.includes('UNRESOLVED PLACEHOLDERS'))).toBe(true);
+        return {
+          summary: 'Saved real blog summary',
+          answer: 'Saved real summary.',
+          actions: [
+            {
+              type: 'save_document',
+              filename: 'blog_summary.md',
+              content: '# OmniSyncFi Blog\n1. **Multi-Room Audio Sync** - Sub-millisecond playback across devices.',
+              format: 'md',
+            },
+          ],
+          done: true,
+          tokensEst: 30,
+          usedProviderId: 'groq-free',
+          usedModel: 'gpt-oss',
+          usedModelLabel: 'Groq',
+          failoverUsed: false,
+          attempts: [],
+        };
+      });
+
+      const orch = new SessionOrchestrator(store, new RecordingOSDriver(), providers, { documentsDir: tmpDir });
+      const res = await orch.runCommand({ prompt: 'Summarize blog posts', dryRun: false });
+      expect(res.status).toBe('completed');
+      expect(step).toBe(2);
+      const saved = fs.readFileSync(path.join(tmpDir, 'blog_summary.md'), 'utf8');
+      expect(saved).not.toContain('{{title1}}');
+      expect(saved).toContain('Multi-Room Audio Sync');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

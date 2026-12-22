@@ -488,6 +488,31 @@ export class SessionOrchestrator {
           }
 
           if (action.type === 'save_document') {
+            const hasPlaceholders =
+              !action.content ||
+              action.content.trim().length < 5 ||
+              /\{\{[^}]{1,50}\}\}/.test(action.content);
+            if (hasPlaceholders) {
+              const errMsg =
+                'save_document rejected: content is empty or contains unresolved template placeholders (e.g. {{title1}}). Read the real extracted data from previousSteps and emit save_document with actual content.';
+              previousSteps.push(`[save_document REJECTED — UNRESOLVED PLACEHOLDERS]: ${errMsg}`);
+              const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
+              this.store.recordAction(assistantInteraction.id, action, 'failed', durationMs, errMsg);
+              stepActionsLog.push({
+                type: action.type,
+                status: 'failed',
+                durationMs,
+                label: action.filename,
+                error: errMsg,
+              });
+              emit({
+                interactionId: assistantInteraction.id,
+                status: 'thinking',
+                message: 'Blocked placeholder template — regenerating document with real extracted data...',
+              });
+              mcpNeedsRetry = true;
+              continue;
+            }
             if (!dryRun) {
               const savedPath = this.saveDocumentToDisk(action.filename, action.content, action.format);
               savedFiles.push(savedPath);
@@ -535,7 +560,7 @@ export class SessionOrchestrator {
               action.toolName,
               mcpArgs,
             );
-            const snippet = (mcpRes.content || mcpRes.error || '').slice(0, 800);
+            const snippet = (mcpRes.content || mcpRes.error || '').slice(0, 3500);
             if (!mcpRes.ok) {
               const toolDef = this.mcpClient
                 .getAllTools()
