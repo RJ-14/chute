@@ -6,9 +6,12 @@ directories:
 files:
   - dist-main/**/*
   - dist-renderer/**/*
+  - build/icon.ico
+  - build/icon.png
   - package.json
 asar: true
 win:
+  icon: build/icon.ico
   target:
     - nsis
     - portable
@@ -17,6 +20,7 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
 mac:
+  icon: build/icon.icns
   category: public.app-category.productivity
   target:
     - dmg
@@ -26,6 +30,7 @@ mac:
     NSScreenCaptureUsageDescription: Chute streams your screen to perform real-time computer use.
     NSAccessibilityUsageDescription: Chute uses Accessibility APIs for instant UI automation.
 linux:
+  icon: build/icons
   maintainer: "RJ-14 <RJ-14@users.noreply.github.com>"
   category: Utility
   target:

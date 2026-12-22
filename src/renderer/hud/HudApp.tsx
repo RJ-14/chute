@@ -8,7 +8,6 @@ import {
   History,
   ScanEye,
   Eraser,
-  Sparkles,
   Gauge,
   Minimize2,
   Maximize2,
@@ -23,6 +22,7 @@ import {
 import { useChuteStore } from '../store/useChuteStore';
 import { ModeSelector } from '../components/ModeSelector';
 import { SettingsDrawer } from '../components/SettingsDrawer';
+import { ChuteLogo } from '../components/ChuteLogo';
 
 interface SpeechRecognitionLike {
   continuous: boolean;
@@ -195,7 +195,7 @@ export const HudApp: React.FC = () => {
                   : 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]'
             }`}
           />
-          <Sparkles className="w-3.5 h-3.5 text-sky-400 group-hover:scale-110 transition-transform" />
+          <ChuteLogo className="w-5 h-5 group-hover:scale-110 transition-transform" />
           <ChevronLeft className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-100 group-hover:-translate-x-0.5 transition-all" />
         </button>
       </div>
@@ -210,9 +210,7 @@ export const HudApp: React.FC = () => {
           onSubmit={handleSubmit}
           className="drag-region rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-slate-700/80 shadow-[0_14px_40px_rgba(0,0,0,0.6)] px-2.5 py-2 flex items-center gap-2"
         >
-          <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-sky-400 via-indigo-500 to-violet-500 flex items-center justify-center shrink-0">
-            <Sparkles className="w-3.5 h-3.5 text-white" />
-          </div>
+          <ChuteLogo className="w-6 h-6 shrink-0 drop-shadow-[0_0_8px_rgba(56,189,248,0.35)]" />
           <button
             type="button"
             onClick={toggleVoice}
@@ -277,9 +275,7 @@ export const HudApp: React.FC = () => {
         {/* Top Bar: Drag Handle + Brand + Mode Selector + Action Icons */}
         <div className="drag-region flex items-center justify-between gap-2 pb-2 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-sky-400 via-indigo-500 to-violet-500 flex items-center justify-center shadow-[0_0_16px_rgba(56,189,248,0.45)] ring-1 ring-white/20">
-              <Sparkles className="w-3.5 h-3.5 text-white" />
-            </div>
+            <ChuteLogo className="w-6 h-6 shrink-0 drop-shadow-[0_0_10px_rgba(56,189,248,0.4)]" />
             <div className="flex items-baseline gap-1.5">
               <span className="text-xs font-bold tracking-[0.12em] text-slate-50 whitespace-nowrap">CHUTE</span>
               <span className="text-[9px] font-mono text-slate-500 whitespace-nowrap">v0.2</span>

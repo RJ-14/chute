@@ -1,10 +1,12 @@
 import path from 'node:path';
+import fs from 'node:fs';
 import {
   app,
   BrowserWindow,
   desktopCapturer,
   globalShortcut,
   ipcMain,
+  nativeImage,
   safeStorage,
   screen,
   shell,
@@ -52,6 +54,16 @@ function getRendererEntry(fileName: string): string {
   return path.join(__dirname, '..', '..', 'dist-renderer', fileName);
 }
 
+function getAppIconPath(): string | undefined {
+  const fileName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const candidates = [
+    path.join(__dirname, '..', '..', 'build', fileName),
+    path.join(app.getAppPath(), 'build', fileName),
+    path.join(process.resourcesPath, 'build', fileName),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
 async function capturePrimaryScreenBase64(): Promise<string | undefined> {
   try {
     const sources = await desktopCapturer.getSources({
@@ -74,11 +86,14 @@ function createHudWindow(): void {
   const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2);
   const y = display.workArea.y + 24;
 
+  const appIconPath = getAppIconPath();
+
   hudWindow = new BrowserWindow({
     width,
     height,
     x,
     y,
+    icon: appIconPath,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -476,6 +491,17 @@ function registerIpcHandlers(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('dev.chute.app');
+  }
+  if (process.platform === 'darwin' && app.dock) {
+    const iconPath = getAppIconPath();
+    if (iconPath) {
+      const img = nativeImage.createFromPath(iconPath);
+      if (!img.isEmpty()) app.dock.setIcon(img);
+    }
+  }
+
   const userData = app.getPath('userData');
   store = new LocalStore(path.join(userData, 'chute.sqlite'));
   await store.init();
