@@ -743,7 +743,7 @@ async function bootstrap(): Promise<void> {
 }
 
 function setHudLevelFromMain(level: HudDisplayLevel): void {
-  store.updateSettings({ hudLevel: level });
+  const updated = store.updateSettings({ hudLevel: level });
   if (!hudWindow) return;
   const display = screen.getDisplayMatching(hudWindow.getBounds());
   const wa = display.workArea;
@@ -755,17 +755,12 @@ function setHudLevelFromMain(level: HudDisplayLevel): void {
   } else {
     target = { x: Math.round(wa.x + (wa.width - 880) / 2), y: wa.y + 24, width: 880, height: 168 };
   }
+  hudWindow.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, updated);
   hudWindow.setResizable(true);
   hudWindow.setBounds(target);
   hudWindow.setResizable(false);
   hudWindow.show();
   hudWindow.focus();
-  hudWindow.webContents.send(IPC_CHANNELS.SESSION_EVENT, {
-    sessionId: 'system',
-    mode: store.getSettings().activeMode,
-    status: 'idle',
-    timestamp: Date.now(),
-  });
 }
 
 function buildTrayMenu(): Menu {
@@ -789,7 +784,8 @@ function buildTrayMenu(): Menu {
     {
       label: settings.dryRun ? 'Switch to LIVE Control' : 'Switch to DRY-RUN Preview',
       click: () => {
-        store.updateSettings({ dryRun: !settings.dryRun });
+        const updated = store.updateSettings({ dryRun: !settings.dryRun });
+        hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, updated);
         tray?.setContextMenu(buildTrayMenu());
       },
     },

@@ -43,6 +43,7 @@ export const IPC_CHANNELS = {
   MODE_CYCLE: 'chute:mode:cycle',
   SETTINGS_GET: 'chute:settings:get',
   SETTINGS_UPDATE: 'chute:settings:update',
+  SETTINGS_UPDATED: 'chute:settings:updated',
   PROVIDER_LIST: 'chute:provider:list',
   PROVIDER_CONFIGURE: 'chute:provider:configure',
   FAILOVER_GET: 'chute:failover:get',
@@ -216,6 +217,7 @@ export interface ChuteBridgeAPI {
   onOverlayUpdate: (cb: (state: OverlayState) => void) => () => void;
   onLocalModelProgress: (cb: (progress: LocalModelDownloadProgress) => void) => () => void;
   onUpdateStatus: (cb: (state: UpdateState) => void) => () => void;
+  onSettingsUpdated: (cb: (settings: AppSettings) => void) => () => void;
 }
 
 declare global {

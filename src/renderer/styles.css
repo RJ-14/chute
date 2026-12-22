@@ -57,6 +57,24 @@
   }
 }
 
+@keyframes chuteOrbSpinRev {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes chuteOrbMorph {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.14) rotate(180deg);
+  }
+}
+
 @keyframes chuteOrbSonar {
   0% {
     transform: scale(0.88);
@@ -139,6 +157,16 @@
 .chute-orb-spin-fast {
   transform-origin: 50px 50px;
   animation: chuteOrbSpin 1.8s linear infinite;
+}
+
+.chute-orb-spin-rev {
+  transform-origin: 50px 50px;
+  animation: chuteOrbSpinRev 3.2s linear infinite;
+}
+
+.chute-orb-morph {
+  transform-origin: 50px 50px;
+  animation: chuteOrbMorph 2.6s ease-in-out infinite;
 }
 
 .chute-orb-sonar {

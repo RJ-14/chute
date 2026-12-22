@@ -109,6 +109,7 @@ interface ChuteUIState {
   setListeningVoice: (listening: boolean) => void;
   applyStreamEvent: (event: SessionStreamEvent) => void;
   applyUpdateStatus: (state: UpdateState) => void;
+  applySettings: (settings: AppSettings) => void;
   checkForUpdates: () => Promise<void>;
   downloadUpdate: () => Promise<void>;
   installUpdateNow: () => Promise<void>;
@@ -137,6 +138,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   voiceFeedback: true,
   liveCaptionsEnabled: true,
   hudLevel: 'full',
+  orbStyle: 'chute-pilot',
   ttsProvider: 'edge-neural',
   ttsVoice: 'en-US-AvaMultilingualNeural',
   ttsRate: 1.05,
@@ -641,6 +643,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   setListeningVoice: (listening) => set({ isListeningVoice: listening }),
 
   applyUpdateStatus: (updateState) => set({ updateState }),
+
+  applySettings: (settings) => set({ settings }),
 
   checkForUpdates: async () => {
     const api = window.chute;

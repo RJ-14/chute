@@ -1,13 +1,30 @@
 import React, { useId } from 'react';
-import { SessionStatus } from '../../shared/types';
+import { OrbStyleId, SessionStatus } from '../../shared/types';
 
 export type OrbVisualState = 'idle' | 'listening' | 'thinking' | 'acting' | 'question';
 
+export interface OrbStyleMeta {
+  id: OrbStyleId;
+  name: string;
+  tagline: string;
+}
+
+export const ORB_STYLES: OrbStyleMeta[] = [
+  { id: 'chute-pilot', name: 'Chute Pilot', tagline: 'Skydiver visor orb + canopy halo' },
+  { id: 'astro-buddy', name: 'Astro Buddy', tagline: 'Glossy cartoon mascot with eyes' },
+  { id: 'plasma-core', name: 'Plasma Core', tagline: 'Dual gyroscopic energy core' },
+  { id: 'pixel-bot', name: 'Retro Pixel Bot', tagline: '8-bit CRT bot with antenna' },
+  { id: 'cyber-cat', name: 'Cyber Neko', tagline: 'Neon cyber-cat with perky ears' },
+  { id: 'zen-drop', name: 'Liquid Aurora', tagline: 'Minimalist breathing droplet' },
+];
+
 interface ChuteOrbProps {
   status: SessionStatus;
+  style?: OrbStyleId;
   isListeningVoice?: boolean;
   hasQuestion?: boolean;
   dryRun?: boolean;
+  preview?: boolean;
   onClick?: () => void;
 }
 
@@ -32,7 +49,6 @@ const STATE_META: Record<
     gradC: string;
     ringColor: string;
     glow: string;
-    badgeBg: string;
   }
 > = {
   idle: {
@@ -42,7 +58,6 @@ const STATE_META: Record<
     gradC: '#1e1b4b',
     ringColor: '#38bdf8',
     glow: 'rgba(56, 189, 248, 0.45)',
-    badgeBg: '#0f172a',
   },
   listening: {
     label: 'Listening...',
@@ -51,7 +66,6 @@ const STATE_META: Record<
     gradC: '#4c0519',
     ringColor: '#fb7185',
     glow: 'rgba(251, 113, 133, 0.6)',
-    badgeBg: '#881337',
   },
   thinking: {
     label: 'Thinking...',
@@ -60,7 +74,6 @@ const STATE_META: Record<
     gradC: '#1e1b4b',
     ringColor: '#c084fc',
     glow: 'rgba(167, 139, 250, 0.6)',
-    badgeBg: '#3b0764',
   },
   acting: {
     label: 'Working...',
@@ -69,7 +82,6 @@ const STATE_META: Record<
     gradC: '#064e3b',
     ringColor: '#34d399',
     glow: 'rgba(52, 211, 153, 0.6)',
-    badgeBg: '#064e3b',
   },
   question: {
     label: 'Needs Input',
@@ -78,74 +90,298 @@ const STATE_META: Record<
     gradC: '#451a03',
     ringColor: '#fbbf24',
     glow: 'rgba(251, 191, 36, 0.72)',
-    badgeBg: '#78350f',
   },
 };
 
 export const ChuteOrb: React.FC<ChuteOrbProps> = ({
   status,
+  style = 'chute-pilot',
   isListeningVoice,
   hasQuestion,
   dryRun,
+  preview = false,
   onClick,
 }) => {
   const uid = useId().replace(/:/g, '');
   const state = resolveOrbState(status, isListeningVoice, hasQuestion);
   const meta = STATE_META[state];
+  const floatCls = state === 'question' ? 'chute-orb-bounce' : 'chute-orb-float';
+  const spinCls = state === 'thinking' ? 'chute-orb-spin-slow' : state === 'acting' ? 'chute-orb-spin-fast' : '';
 
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={`${meta.label} — Click to expand Chute HUD`}
-      aria-label={`Chute Orb (${meta.label}) — Click to expand HUD`}
-      className="no-drag group relative w-[86px] h-[86px] flex items-center justify-center focus:outline-none chute-orb-enter cursor-pointer select-none"
-    >
-      {/* Listening sonar wave rings */}
-      {state === 'listening' && (
+  const renderSvgBody = () => {
+    // 1. Chute Pilot (Skydiver visor orb + canopy halo)
+    if (style === 'chute-pilot') {
+      return (
         <>
-          <span className="absolute inset-2 rounded-full border-2 border-rose-400/70 chute-orb-sonar" />
-          <span
-            className="absolute inset-2 rounded-full border-2 border-sky-400/50 chute-orb-sonar"
-            style={{ animationDelay: '0.55s' }}
-          />
+          <defs>
+            <linearGradient id={`p-grad-${uid}`} x1="15" y1="10" x2="85" y2="90" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor={meta.gradA} />
+              <stop offset="100%" stopColor={meta.gradB} />
+            </linearGradient>
+          </defs>
+          <path d="M22 22Q50 6 78 22L73 30Q50 20 27 30Z" fill={`url(#p-grad-${uid})`} />
+          <line x1="30" y1="29" x2="36" y2="38" stroke="#94a3b8" strokeWidth="1.6" opacity="0.7" />
+          <line x1="70" y1="29" x2="64" y2="38" stroke="#94a3b8" strokeWidth="1.6" opacity="0.7" />
+          <circle cx="50" cy="56" r="30" fill="#0f172a" stroke={`url(#p-grad-${uid})`} strokeWidth="3.5" />
+          <rect x="27" y="42" width="46" height="24" rx="12" fill="#020617" stroke={meta.ringColor} strokeOpacity="0.55" strokeWidth="1.5" />
+          {state === 'idle' && (
+            <g className="chute-orb-blink" style={{ transformOrigin: '50px 54px' }}>
+              <rect x="35" y="48" width="9" height="11" rx="4.5" fill={meta.gradA} />
+              <rect x="56" y="48" width="9" height="11" rx="4.5" fill={meta.gradA} />
+            </g>
+          )}
+          {state === 'listening' && (
+            <g>
+              <rect x="34" y="50" width="4" height="8" rx="2" fill={meta.gradA} className="chute-eq-1" />
+              <rect x="41" y="46" width="4" height="16" rx="2" fill="#fff" className="chute-eq-2" />
+              <rect x="48" y="44" width="4" height="20" rx="2" fill={meta.gradA} className="chute-eq-3" />
+              <rect x="55" y="46" width="4" height="16" rx="2" fill="#fff" className="chute-eq-2" />
+              <rect x="62" y="50" width="4" height="8" rx="2" fill={meta.gradA} className="chute-eq-1" />
+            </g>
+          )}
+          {state === 'thinking' && (
+            <g>
+              <circle cx="38" cy="54" r="3.6" fill={meta.gradA} className="chute-eq-1" />
+              <circle cx="50" cy="54" r="3.6" fill="#fff" className="chute-eq-2" />
+              <circle cx="62" cy="54" r="3.6" fill={meta.gradA} className="chute-eq-3" />
+            </g>
+          )}
+          {state === 'acting' && (
+            <g>
+              <path d="M34 49L44 54L34 59" stroke={meta.gradA} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+              <path d="M66 49L56 54L66 59" stroke={meta.gradA} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+            </g>
+          )}
+          {state === 'question' && (
+            <text x="50" y="61" textAnchor="middle" fill="#fbbf24" fontSize="22" fontWeight="900">
+              ?
+            </text>
+          )}
         </>
-      )}
+      );
+    }
 
-      {/* Question attention halo */}
-      {state === 'question' && (
-        <span className="absolute inset-1.5 rounded-full border-2 border-amber-400/80 chute-orb-sonar" />
-      )}
+    // 2. Plasma Core (Dual gyroscopic energy core)
+    if (style === 'plasma-core') {
+      return (
+        <>
+          <defs>
+            <radialGradient id={`c-grad-${uid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor={meta.gradA} stopOpacity="0.92" />
+              <stop offset="65%" stopColor={meta.gradB} stopOpacity="0.35" />
+              <stop offset="100%" stopColor="#020617" stopOpacity="0.96" />
+            </radialGradient>
+          </defs>
+          <circle cx="50" cy="50" r="35" fill={`url(#c-grad-${uid})`} stroke={meta.ringColor} strokeWidth="2" strokeOpacity="0.7" />
+          <g className={state === 'acting' ? 'chute-orb-spin-fast' : 'chute-orb-spin-slow'}>
+            <ellipse cx="50" cy="50" rx="42" ry="18" fill="none" stroke={meta.gradA} strokeWidth="2.4" opacity="0.88" />
+          </g>
+          <g className="chute-orb-spin-rev">
+            <ellipse cx="50" cy="50" rx="18" ry="42" fill="none" stroke={meta.gradB} strokeWidth="2.2" strokeDasharray="16 8" opacity="0.88" />
+          </g>
+          {state === 'listening' ? (
+            <g>
+              <rect x="37" y="44" width="4" height="12" rx="2" fill="#fff" className="chute-eq-1" />
+              <rect x="44" y="39" width="4" height="22" rx="2" fill={meta.gradA} className="chute-eq-2" />
+              <rect x="52" y="39" width="4" height="22" rx="2" fill="#fff" className="chute-eq-3" />
+              <rect x="59" y="44" width="4" height="12" rx="2" fill={meta.gradA} className="chute-eq-1" />
+            </g>
+          ) : state === 'question' ? (
+            <text x="50" y="59" textAnchor="middle" fill="#fef3c7" fontSize="26" fontWeight="900">
+              ?
+            </text>
+          ) : (
+            <circle cx="50" cy="50" r="14" fill={meta.gradA} opacity="0.92" className={state === 'thinking' || state === 'acting' ? 'chute-orb-morph' : ''} />
+          )}
+          <ellipse cx="38" cy="30" rx="11" ry="5" transform="rotate(-28 38 30)" fill="#fff" opacity="0.22" />
+        </>
+      );
+    }
 
-      {/* Main Cartoonish Glossy SVG Orb */}
-      <svg
-        viewBox="0 0 100 100"
-        className={`w-[80px] h-[80px] transition-transform duration-300 group-hover:scale-105 ${
-          state === 'question' ? 'chute-orb-bounce' : 'chute-orb-float'
-        }`}
-        style={{ filter: `drop-shadow(0 8px 18px ${meta.glow})` }}
-      >
+    // 3. Retro Pixel Bot (8-bit CRT bot with bobbing antenna)
+    if (style === 'pixel-bot') {
+      return (
+        <>
+          <defs>
+            <linearGradient id={`b-grad-${uid}`} x1="16" y1="16" x2="84" y2="84" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor={meta.gradA} />
+              <stop offset="100%" stopColor={meta.gradB} />
+            </linearGradient>
+          </defs>
+          {/* Antenna */}
+          <line x1="50" y1="14" x2="50" y2="26" stroke={meta.ringColor} strokeWidth="3" strokeLinecap="round" />
+          <circle cx="50" cy="12" r="5" fill={meta.gradA} />
+          {/* Rounded CRT Cube Body */}
+          <rect x="20" y="26" width="60" height="54" rx="14" fill="#0f172a" stroke={`url(#b-grad-${uid})`} strokeWidth="3.5" />
+          <rect x="27" y="33" width="46" height="36" rx="8" fill="#020617" />
+          {state === 'idle' && (
+            <g className="chute-orb-blink" style={{ transformOrigin: '50px 49px' }}>
+              <rect x="35" y="43" width="8" height="8" rx="1.5" fill={meta.gradA} />
+              <rect x="57" y="43" width="8" height="8" rx="1.5" fill={meta.gradA} />
+              <rect x="43" y="57" width="14" height="3.5" rx="1" fill="#e2e8f0" />
+            </g>
+          )}
+          {state === 'listening' && (
+            <g>
+              <rect x="34" y="44" width="5" height="14" rx="1" fill={meta.gradA} className="chute-eq-1" />
+              <rect x="42" y="40" width="5" height="22" rx="1" fill="#fff" className="chute-eq-2" />
+              <rect x="53" y="40" width="5" height="22" rx="1" fill="#fff" className="chute-eq-3" />
+              <rect x="61" y="44" width="5" height="14" rx="1" fill={meta.gradA} className="chute-eq-1" />
+            </g>
+          )}
+          {state === 'thinking' && (
+            <g>
+              <rect x="34" y="47" width="7" height="7" rx="1" fill={meta.gradA} className="chute-eq-1" />
+              <rect x="46.5" y="47" width="7" height="7" rx="1" fill="#fff" className="chute-eq-2" />
+              <rect x="59" y="47" width="7" height="7" rx="1" fill={meta.gradA} className="chute-eq-3" />
+            </g>
+          )}
+          {state === 'acting' && (
+            <g>
+              <path d="M35 43L43 49L35 55" stroke={meta.gradA} strokeWidth="3.2" strokeLinecap="square" fill="none" />
+              <path d="M65 43L57 49L65 55" stroke={meta.gradA} strokeWidth="3.2" strokeLinecap="square" fill="none" />
+              <rect x="41" y="59" width="18" height="3.5" fill="#34d399" />
+            </g>
+          )}
+          {state === 'question' && (
+            <text x="50" y="59" textAnchor="middle" fill="#fbbf24" fontSize="24" fontWeight="900" fontFamily="monospace">
+              ?
+            </text>
+          )}
+        </>
+      );
+    }
+
+    // 4. Cyber Neko (Cute neon cyber-cat orb with pointed ears)
+    if (style === 'cyber-cat') {
+      return (
+        <>
+          <defs>
+            <radialGradient id={`k-grad-${uid}`} cx="35%" cy="30%" r="72%">
+              <stop offset="0%" stopColor={meta.gradA} />
+              <stop offset="60%" stopColor={meta.gradB} />
+              <stop offset="100%" stopColor={meta.gradC} />
+            </radialGradient>
+          </defs>
+          {/* Cat Ears */}
+          <path d="M24 44L20 18L44 30Z" fill={`url(#k-grad-${uid})`} stroke="#fff" strokeOpacity="0.3" strokeWidth="1.5" />
+          <path d="M76 44L80 18L56 30Z" fill={`url(#k-grad-${uid})`} stroke="#fff" strokeOpacity="0.3" strokeWidth="1.5" />
+          <path d="M26 38L24 24L37 31Z" fill="#0f172a" opacity="0.55" />
+          <path d="M74 38L76 24L63 31Z" fill="#0f172a" opacity="0.55" />
+          {/* Head sphere */}
+          <circle cx="50" cy="54" r="32" fill={`url(#k-grad-${uid})`} stroke="#fff" strokeOpacity="0.25" strokeWidth="1.8" />
+          {/* Whiskers */}
+          <g stroke="#fff" strokeWidth="1.8" strokeLinecap="round" opacity="0.5">
+            <line x1="16" y1="54" x2="26" y2="55" />
+            <line x1="17" y1="61" x2="26" y2="59" />
+            <line x1="84" y1="54" x2="74" y2="55" />
+            <line x1="83" y1="61" x2="74" y2="59" />
+          </g>
+          {state === 'idle' && (
+            <g className="chute-orb-blink" style={{ transformOrigin: '50px 52px' }}>
+              <ellipse cx="39" cy="52" rx="4.5" ry="5.5" fill="#fff" />
+              <ellipse cx="61" cy="52" rx="4.5" ry="5.5" fill="#fff" />
+              <circle cx="39.8" cy="51.5" r="2.2" fill="#0f172a" />
+              <circle cx="61.8" cy="51.5" r="2.2" fill="#0f172a" />
+              <path d="M44 62Q47 65 50 61Q53 65 56 62" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" fill="none" />
+            </g>
+          )}
+          {state === 'listening' && (
+            <g>
+              <circle cx="39" cy="50" r="5.2" fill="#fff" />
+              <circle cx="61" cy="50" r="5.2" fill="#fff" />
+              <circle cx="39" cy="50" r="2.2" fill="#0f172a" />
+              <circle cx="61" cy="50" r="2.2" fill="#0f172a" />
+              <rect x="43" y="60" width="3" height="8" rx="1.5" fill="#fff" className="chute-eq-1" />
+              <rect x="48.5" y="58" width="3" height="12" rx="1.5" fill="#fff" className="chute-eq-2" />
+              <rect x="54" y="60" width="3" height="8" rx="1.5" fill="#fff" className="chute-eq-3" />
+            </g>
+          )}
+          {state === 'thinking' && (
+            <g>
+              <path d="M34 52Q39 48 44 52" stroke="#fff" strokeWidth="2.8" strokeLinecap="round" fill="none" />
+              <path d="M56 52Q61 48 66 52" stroke="#fff" strokeWidth="2.8" strokeLinecap="round" fill="none" />
+              <circle cx="50" cy="63" r="3" fill="#fff" />
+            </g>
+          )}
+          {state === 'acting' && (
+            <g>
+              <path d="M34 48L44 52L34 56" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+              <path d="M66 48L56 52L66 56" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+              <path d="M43 62Q50 68 57 62" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+            </g>
+          )}
+          {state === 'question' && (
+            <g>
+              <circle cx="39" cy="51" r="5" fill="#fff" />
+              <circle cx="61" cy="51" r="5" fill="#fff" />
+              <circle cx="39" cy="51" r="2.2" fill="#0f172a" />
+              <circle cx="61" cy="51" r="2.2" fill="#0f172a" />
+              <circle cx="50" cy="64" r="3.4" fill="#fef3c7" />
+              <g transform="translate(78,24)">
+                <circle r="10.5" fill="#f59e0b" stroke="#0f172a" strokeWidth="2.2" />
+                <text y="4" textAnchor="middle" fill="#0f172a" fontSize="13" fontWeight="900">?</text>
+              </g>
+            </g>
+          )}
+        </>
+      );
+    }
+
+    // 5. Liquid Aurora (Zen minimal breathing droplet)
+    if (style === 'zen-drop') {
+      return (
+        <>
+          <defs>
+            <radialGradient id={`z-grad-${uid}`} cx="38%" cy="32%" r="68%">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.85" />
+              <stop offset="30%" stopColor={meta.gradA} />
+              <stop offset="85%" stopColor={meta.gradB} />
+              <stop offset="100%" stopColor={meta.gradC} />
+            </radialGradient>
+          </defs>
+          <circle cx="50" cy="50" r="42" fill="none" stroke={meta.ringColor} strokeWidth="1.5" opacity="0.35" />
+          <circle cx="50" cy="50" r="35" fill="none" stroke={meta.ringColor} strokeWidth="1.8" opacity="0.6" className={spinCls} strokeDasharray={state === 'thinking' ? '10 10' : 'none'} />
+          <path
+            d="M50 18C64 36 74 47 74 58C74 71.2 63.2 82 50 82C36.8 82 26 71.2 26 58C26 47 36 36 50 18Z"
+            fill={`url(#z-grad-${uid})`}
+            stroke="#ffffff"
+            strokeOpacity="0.35"
+            strokeWidth="1.5"
+          />
+          {state === 'question' && (
+            <text x="50" y="66" textAnchor="middle" fill="#0f172a" fontSize="22" fontWeight="900">
+              ?
+            </text>
+          )}
+          {state === 'listening' && (
+            <g>
+              <rect x="41" y="54" width="3" height="10" rx="1.5" fill="#0f172a" className="chute-eq-1" />
+              <rect x="48.5" y="50" width="3" height="16" rx="1.5" fill="#0f172a" className="chute-eq-2" />
+              <rect x="56" y="54" width="3" height="10" rx="1.5" fill="#0f172a" className="chute-eq-3" />
+            </g>
+          )}
+        </>
+      );
+    }
+
+    // 6. Astro Buddy (Glossy cartoon sphere with expressive eyes)
+    return (
+      <>
         <defs>
-          <radialGradient id={`orb-body-${uid}`} cx="35%" cy="28%" r="70%">
+          <radialGradient id={`a-body-${uid}`} cx="35%" cy="28%" r="70%">
             <stop offset="0%" stopColor={meta.gradA} />
             <stop offset="58%" stopColor={meta.gradB} />
             <stop offset="100%" stopColor={meta.gradC} />
           </radialGradient>
-          <linearGradient id={`orb-ring-${uid}`} x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.9" />
-            <stop offset="50%" stopColor={meta.ringColor} stopOpacity="0.95" />
-            <stop offset="100%" stopColor="#a855f7" stopOpacity="0.85" />
-          </linearGradient>
         </defs>
-
-        {/* Orbital Ring (spins during thinking/acting) */}
-        <g className={state === 'thinking' ? 'chute-orb-spin-slow' : state === 'acting' ? 'chute-orb-spin-fast' : ''}>
+        <g className={spinCls}>
           <circle
             cx="50"
             cy="50"
             r="43"
             fill="none"
-            stroke={`url(#orb-ring-${uid})`}
+            stroke={meta.ringColor}
             strokeWidth={state === 'idle' ? '2.2' : '3'}
             strokeDasharray={state === 'thinking' ? '14 8 4 8' : state === 'acting' ? '22 10' : 'none'}
             strokeLinecap="round"
@@ -164,105 +400,111 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
             </>
           )}
         </g>
-
-        {/* Cartoonish Glossy Sphere Body */}
-        <circle cx="50" cy="50" r="34" fill={`url(#orb-body-${uid})`} stroke="#ffffff" strokeOpacity="0.22" strokeWidth="1.5" />
-
-        {/* Cute glossy highlight */}
+        <circle cx="50" cy="50" r="34" fill={`url(#a-body-${uid})`} stroke="#ffffff" strokeOpacity="0.22" strokeWidth="1.5" />
         <ellipse cx="38" cy="33" rx="12" ry="6.5" transform="rotate(-24 38 33)" fill="#ffffff" opacity="0.26" />
-
-        {/* Expressive Cartoon Face */}
         {state === 'idle' && (
           <g className="chute-orb-blink" style={{ transformOrigin: '50px 49px' }}>
             <ellipse cx="40" cy="49" rx="4.2" ry="5.5" fill="#f8fafc" />
             <ellipse cx="60" cy="49" rx="4.2" ry="5.5" fill="#f8fafc" />
             <circle cx="41.2" cy="47.5" r="1.6" fill="#0f172a" />
             <circle cx="61.2" cy="47.5" r="1.6" fill="#0f172a" />
-            {/* Friendly subtle smile */}
-            <path d="M43 60Q50 65.5 57 60" stroke="#f8fafc" strokeWidth="2.6" strokeLinecap="round" fill="none" opacity="0.9" />
+            <path d="M43 60Q50 65.5 57 60" stroke="#f8fafc" strokeWidth="2.6" strokeLinecap="round" fill="none" />
           </g>
         )}
-
         {state === 'listening' && (
           <g>
-            {/* Wide attentive eyes */}
             <circle cx="40" cy="47" r="5.5" fill="#ffffff" />
             <circle cx="60" cy="47" r="5.5" fill="#ffffff" />
             <circle cx="40" cy="47" r="2.3" fill="#0f172a" />
             <circle cx="60" cy="47" r="2.3" fill="#0f172a" />
-            {/* Animated voice equalizer mouth */}
             <rect x="41" y="57" width="3" height="7" rx="1.5" fill="#fff" className="chute-eq-1" />
             <rect x="46" y="55" width="3" height="11" rx="1.5" fill="#fff" className="chute-eq-2" />
             <rect x="51" y="55" width="3" height="11" rx="1.5" fill="#fff" className="chute-eq-3" />
             <rect x="56" y="57" width="3" height="7" rx="1.5" fill="#fff" className="chute-eq-1" />
           </g>
         )}
-
         {state === 'thinking' && (
           <g>
-            {/* Glancing-up cartoon eyes */}
             <ellipse cx="40" cy="48" rx="4.5" ry="5" fill="#f8fafc" />
             <ellipse cx="60" cy="48" rx="4.5" ry="5" fill="#f8fafc" />
             <circle cx="42" cy="45.5" r="2" fill="#0f172a" />
             <circle cx="62" cy="45.5" r="2" fill="#0f172a" />
-            {/* Thinking wavy mouth */}
             <path d="M43 61Q47 58.5 50 61T57 61" stroke="#f8fafc" strokeWidth="2.4" strokeLinecap="round" fill="none" />
           </g>
         )}
-
         {state === 'acting' && (
           <g>
-            {/* Focused determined eyes */}
             <path d="M35 45L45 48L35 51" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
             <path d="M65 45L55 48L65 51" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-            {/* Confident grin */}
             <path d="M42 58.5Q50 66 58 58.5" stroke="#ffffff" strokeWidth="2.8" strokeLinecap="round" fill="none" />
           </g>
         )}
-
         {state === 'question' && (
           <g>
-            {/* Curious eyes + raised eyebrow */}
             <path d="M35 41Q40 37 45 41" stroke="#fef3c7" strokeWidth="2.4" strokeLinecap="round" fill="none" />
             <path d="M55 39Q60 35 65 39" stroke="#fef3c7" strokeWidth="2.4" strokeLinecap="round" fill="none" />
             <circle cx="40" cy="48" r="5" fill="#ffffff" />
             <circle cx="60" cy="48" r="5" fill="#ffffff" />
             <circle cx="41" cy="47.5" r="2.2" fill="#0f172a" />
             <circle cx="61" cy="47.5" r="2.2" fill="#0f172a" />
-            {/* Cute 'o' curious mouth */}
             <circle cx="50" cy="61" r="3.4" fill="#fef3c7" />
+            <g transform="translate(75, 19)">
+              <circle r="11" fill="#f59e0b" stroke="#0f172a" strokeWidth="2.4" />
+              <text y="4.5" textAnchor="middle" fill="#0f172a" fontSize="13" fontWeight="900">?</text>
+            </g>
           </g>
         )}
+      </>
+    );
+  };
 
-        {/* Mode / Question Status Pip */}
-        {state === 'question' ? (
-          <g transform="translate(73, 18)">
-            <circle cx="0" cy="0" r="12" fill="#f59e0b" stroke="#0f172a" strokeWidth="2.5" />
-            <text
-              x="0"
-              y="4.5"
-              textAnchor="middle"
-              fill="#0f172a"
-              fontSize="14"
-              fontWeight="900"
-              fontFamily="Inter, Segoe UI, sans-serif"
-            >
-              ?
-            </text>
-          </g>
-        ) : (
+  if (preview) {
+    return (
+      <div className="relative w-14 h-14 flex items-center justify-center">
+        <svg
+          viewBox="0 0 100 100"
+          className={`w-12 h-12 ${floatCls}`}
+          style={{ filter: `drop-shadow(0 4px 10px ${meta.glow})` }}
+        >
+          {renderSvgBody()}
+        </svg>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`${meta.label} — Click to expand Chute HUD`}
+      aria-label={`Chute Orb (${meta.label}) — Click to expand HUD`}
+      className="no-drag group relative w-[86px] h-[86px] flex items-center justify-center focus:outline-none chute-orb-enter cursor-pointer select-none"
+    >
+      {(state === 'listening' || state === 'question') && (
+        <span
+          className="absolute inset-2 rounded-full border-2 chute-orb-sonar"
+          style={{ borderColor: meta.ringColor }}
+        />
+      )}
+
+      <svg
+        viewBox="0 0 100 100"
+        className={`w-[80px] h-[80px] transition-transform duration-300 group-hover:scale-105 ${floatCls}`}
+        style={{ filter: `drop-shadow(0 8px 18px ${meta.glow})` }}
+      >
+        {renderSvgBody()}
+        {state !== 'question' && (
           <circle
-            cx="77"
-            cy="77"
-            r="6.5"
+            cx="80"
+            cy="80"
+            r="6"
             fill={dryRun ? '#fbbf24' : '#34d399'}
             stroke="#020617"
-            strokeWidth="2.5"
+            strokeWidth="2.4"
           />
         )}
       </svg>
 
-      {/* Subtle hover status pill */}
       <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-slate-950/90 border border-slate-700/80 text-[9px] font-semibold tracking-wide text-slate-200 whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity">
         {meta.label}
       </span>

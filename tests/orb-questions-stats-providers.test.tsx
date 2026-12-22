@@ -6,7 +6,7 @@ import { SecretVault } from '../src/main/security/vault';
 import { AIProviderRegistry } from '../src/main/ai/providers';
 import { SessionOrchestrator } from '../src/main/engine/orchestrator';
 import { DryRunDriver } from '../src/main/os/dryrun';
-import { ChuteOrb, resolveOrbState } from '../src/renderer/components/ChuteOrb';
+import { ChuteOrb, ORB_STYLES, resolveOrbState } from '../src/renderer/components/ChuteOrb';
 import { QuestionCard } from '../src/renderer/components/QuestionCard';
 import { AgentQuestion, SessionStreamEvent } from '../src/shared/types';
 
@@ -145,10 +145,16 @@ describe('New Providers, Nerd Stats, Animated Orb & Interactive Questions', () =
     expect(resolveOrbState('acting', false, false)).toBe('acting');
     expect(resolveOrbState('thinking', false, true)).toBe('question');
 
-    const { rerender } = render(<ChuteOrb status="thinking" />);
+    const { rerender } = render(<ChuteOrb status="thinking" style="chute-pilot" />);
     expect(screen.getByRole('button', { name: /Thinking/i })).toBeInTheDocument();
 
-    rerender(<ChuteOrb status="question" hasQuestion />);
+    expect(ORB_STYLES.length).toBe(6);
+    for (const style of ORB_STYLES) {
+      rerender(<ChuteOrb status="acting" style={style.id} />);
+      expect(screen.getByRole('button', { name: /Working/i })).toBeInTheDocument();
+    }
+
+    rerender(<ChuteOrb status="question" style="cyber-cat" hasQuestion />);
     expect(screen.getByRole('button', { name: /Needs Input/i })).toBeInTheDocument();
 
     const onAnswer = vi.fn(async () => {});

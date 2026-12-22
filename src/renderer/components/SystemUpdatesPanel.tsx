@@ -9,7 +9,8 @@ import {
   CheckCircle2,
   ShieldCheck,
 } from 'lucide-react';
-import { AppSettings, SystemIntegrationStatus, UpdateState } from '../../shared/types';
+import { AppSettings, OrbStyleId, SessionStatus, SystemIntegrationStatus, UpdateState } from '../../shared/types';
+import { ChuteOrb, ORB_STYLES } from './ChuteOrb';
 
 interface SystemUpdatesPanelProps {
   settings: AppSettings;
@@ -36,6 +37,7 @@ export const SystemUpdatesPanel: React.FC<SystemUpdatesPanelProps> = ({
 }) => {
   const [busyShortcuts, setBusyShortcuts] = useState(false);
   const [shortcutMsg, setShortcutMsg] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<SessionStatus>('thinking');
 
   const handleInstallShortcuts = async () => {
     setBusyShortcuts(true);
@@ -53,6 +55,67 @@ export const SystemUpdatesPanel: React.FC<SystemUpdatesPanelProps> = ({
 
   return (
     <div className="space-y-2.5 text-xs">
+      {/* Selectable Animated Orb Avatar */}
+      <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-semibold text-slate-200 flex items-center gap-1.5">
+            Animated Orb Avatar (Minimized Mode)
+          </div>
+          <div className="flex items-center gap-1 text-[10px]">
+            {(
+              [
+                ['idle', 'Idle'],
+                ['listening', 'Listen'],
+                ['thinking', 'Think'],
+                ['acting', 'Work'],
+                ['question', 'Ask ?'],
+              ] as Array<[SessionStatus, string]>
+            ).map(([st, lbl]) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setPreviewState(st)}
+                className={`px-1.5 py-0.5 rounded font-medium ${
+                  previewState === st
+                    ? 'bg-sky-500/25 text-sky-200 border border-sky-400/40'
+                    : 'bg-slate-950/80 text-slate-400 hover:text-slate-200 border border-slate-800'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5">
+          {ORB_STYLES.map((opt) => {
+            const selected = (settings.orbStyle || 'chute-pilot') === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => void onUpdateSettings({ orbStyle: opt.id as OrbStyleId })}
+                className={`flex flex-col items-center gap-1 p-2 rounded-xl border text-center transition-all ${
+                  selected
+                    ? 'bg-sky-500/15 border-sky-400/60 ring-1 ring-sky-400/30'
+                    : 'bg-slate-950/75 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <ChuteOrb
+                  status={previewState}
+                  style={opt.id}
+                  hasQuestion={previewState === 'question'}
+                  isListeningVoice={previewState === 'listening'}
+                  preview
+                />
+                <div className="text-[11px] font-semibold text-slate-100 leading-tight">{opt.name}</div>
+                <div className="text-[9px] text-slate-400 leading-tight">{opt.tagline}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Automatic Updates */}
       <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2">
         <div className="flex items-center justify-between gap-2">

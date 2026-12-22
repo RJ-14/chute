@@ -32,6 +32,7 @@ const CHANNELS = {
   MODE_CYCLE: 'chute:mode:cycle',
   SETTINGS_GET: 'chute:settings:get',
   SETTINGS_UPDATE: 'chute:settings:update',
+  SETTINGS_UPDATED: 'chute:settings:updated',
   PROVIDER_LIST: 'chute:provider:list',
   PROVIDER_CONFIGURE: 'chute:provider:configure',
   FAILOVER_GET: 'chute:failover:get',
@@ -198,6 +199,11 @@ const api: ChuteBridgeAPI = {
     const listener = (_: unknown, payload: UpdateState) => cb(payload);
     ipcRenderer.on(CHANNELS.UPDATER_STATUS, listener);
     return () => ipcRenderer.removeListener(CHANNELS.UPDATER_STATUS, listener);
+  },
+  onSettingsUpdated: (cb: (settings: AppSettings) => void) => {
+    const listener = (_: unknown, payload: AppSettings) => cb(payload);
+    ipcRenderer.on(CHANNELS.SETTINGS_UPDATED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.SETTINGS_UPDATED, listener);
   },
 };
 

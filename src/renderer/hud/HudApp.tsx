@@ -75,6 +75,7 @@ export const HudApp: React.FC = () => {
     applyStreamEvent,
     applyLocalModelProgress,
     applyUpdateStatus,
+    applySettings,
     installUpdateNow,
   } = useChuteStore();
 
@@ -89,12 +90,14 @@ export const HudApp: React.FC = () => {
     const unsubSession = window.chute?.onSessionEvent((ev) => applyStreamEvent(ev));
     const unsubProgress = window.chute?.onLocalModelProgress((p) => applyLocalModelProgress(p));
     const unsubUpdater = window.chute?.onUpdateStatus?.((u) => applyUpdateStatus(u));
+    const unsubSettings = window.chute?.onSettingsUpdated?.((s) => applySettings(s));
     return () => {
       unsubSession?.();
       unsubProgress?.();
       unsubUpdater?.();
+      unsubSettings?.();
     };
-  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus]);
+  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings]);
 
   // Dynamically size the Electron HUD window to fit exact rendered content height
   useEffect(() => {
@@ -204,6 +207,7 @@ export const HudApp: React.FC = () => {
       <div className="w-full h-screen flex flex-col items-end justify-start p-2 gap-2">
         <ChuteOrb
           status={status}
+          style={settings.orbStyle || 'chute-pilot'}
           isListeningVoice={isListeningVoice}
           hasQuestion={Boolean(pendingQuestion)}
           dryRun={settings.dryRun}
@@ -405,7 +409,7 @@ export const HudApp: React.FC = () => {
             </button>
             <button
               type="button"
-              title="Dock to Side Screen Indicator"
+              title="Minimize to Animated Orb"
               onClick={() => setHudLevel('edge-pill')}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
             >

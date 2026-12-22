@@ -278,6 +278,14 @@ export interface OverlayAnnotation {
 
 export type HudDisplayLevel = 'full' | 'compact' | 'edge-pill';
 
+export type OrbStyleId =
+  | 'chute-pilot'
+  | 'astro-buddy'
+  | 'plasma-core'
+  | 'pixel-bot'
+  | 'cyber-cat'
+  | 'zen-drop';
+
 export type TtsProviderId = 'edge-neural' | 'local-kokoro' | 'system-natural' | 'openai-tts';
 
 export interface TtsVoiceOption {
@@ -404,6 +412,7 @@ export interface AppSettings {
   voiceFeedback: boolean;
   liveCaptionsEnabled: boolean;
   hudLevel: HudDisplayLevel;
+  orbStyle: OrbStyleId;
   ttsProvider: TtsProviderId;
   ttsVoice: string;
   ttsRate: number;
