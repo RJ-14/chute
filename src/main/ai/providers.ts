@@ -415,18 +415,21 @@ Respond ONLY with valid JSON matching this schema:
     { "type": "type", "text": "hello", "pressEnter": true },
     { "type": "hotkey", "keys": ["ctrl", "l"] },
     { "type": "clipboard_write", "text": "long text to paste" },
-    { "type": "save_document", "filename": "summary.md", "content": "# Summary\\n...", "format": "md" },
+    { "type": "save_document", "filename": "summary.md", "content": "# Summary\\n...", "format": "md", "openAfterSave": false },
+    { "type": "open_file", "path": "summary.md", "label": "Open saved summary" },
     { "type": "remember", "content": "User prefers 7-day analytics window", "category": "preference", "appScope": "chrome" },
     { "type": "scroll", "x": 500, "y": 500, "deltaY": 240 },
-    { "type": "wait", "ms": 500 },
+    { "type": "wait", "ms": 300 },
     { "type": "speak", "text": "Done!" },
     { "type": "ask_user", "question": "Should I send this email now?", "context": "Ready to click Send in Gmail", "kind": "confirm", "suggestions": ["Yes, send it", "No, leave as draft"] },
     { "type": "mcp_call", "serverId": "server-id", "toolName": "tool_name", "arguments": { "key": "value" }, "label": "Call MCP tool" }
   ]
 }
 Rules:
+- Be FAST: keep "wait" <= 500ms (avoid long 2000-3000ms waits) and batch obvious sequential actions in one step when safe.
+- To open a saved document (or when the user confirms "Yes, open it"), emit { "type": "open_file", "path": "<filename.md>" } (bare filenames resolve inside ~/Documents/Chute/).
 - IMPORTANT BROWSER RULE: If the user asks to inspect, analyze, or act inside their "active", "open", or "existing" browser window (or any already-logged-in web app like Google Analytics, Matomo, Gmail, GitHub, etc.), DO NOT call Playwright MCP "browser_*" tools — Playwright opens a separate blank unauthenticated browser (about:blank). Instead, use "focus_window" on the user's real open browser (e.g. chrome, msedge, firefox) and use visual/OS A11y actions to read or click inside their logged-in window.
-- If CONNECTED MCP TOOLS are provided and a tool can genuinely inspect or control the target app/process/service (e.g. Filesystem, Fetch, or Playwright for public/new-session URLs — always calling browser_navigate first, never stopping on about:blank), prefer "mcp_call" with the exact "serverId", "toolName", and "arguments". Always include every required parameter marked with "*" in the tool's args(...) list using the exact parameter name and type.
+- If CONNECTED MCP TOOLS are provided and a tool can genuinely inspect or control the target app/process/service (e.g. Filesystem, Fetch, or Playwright for public/new-session URLs — always calling browser_navigate first, never stopping on about:blank), prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" JSON key. Always include every required parameter marked with "*" in arguments(...) using the exact parameter name and type.
 - If you are unsure about an ambiguous choice, need confirmation before a risky/irreversible action (deleting, sending, purchasing, overwriting), or need a quick follow-up decision, emit an "ask_user" action with a short "question", "kind" ("confirm" | "choice" | "input"), and 2-3 clickable "suggestions", and set "done": false so execution pauses for the user's reply.
 - If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
 - If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
@@ -475,28 +478,27 @@ function buildUserContext(req: PlanRequest): string {
   }
   if (req.mcpTools && req.mcpTools.length > 0) {
     const formatSchema = (schema?: Record<string, unknown>): string => {
-      if (!schema || typeof schema !== 'object') return 'args({})';
-      const props = (schema.properties || {}) as Record<string, { type?: string; description?: string; enum?: unknown[] }>;
+      if (!schema || typeof schema !== 'object') return 'arguments({})';
+      const props = (schema.properties || {}) as Record<string, { type?: string; enum?: unknown[] }>;
       const reqList = Array.isArray(schema.required) ? new Set(schema.required.map(String)) : new Set<string>();
       const entries = Object.entries(props);
-      if (entries.length === 0) return 'args({})';
-      const formatted = entries.map(([k, v]) => {
+      if (entries.length === 0) return 'arguments({})';
+      const formatted = entries.slice(0, 8).map(([k, v]) => {
         const star = reqList.has(k) ? '*' : '?';
-        const typ = Array.isArray(v?.enum) ? v.enum.map(String).join('|') : v?.type || 'any';
-        const desc = v?.description ? ` (${v.description.slice(0, 48)})` : '';
-        return `${k}${star}:${typ}${desc}`;
+        const typ = Array.isArray(v?.enum) ? v.enum.slice(0, 4).map(String).join('|') : v?.type || 'any';
+        return `${k}${star}:${typ}`;
       });
-      return `args({ ${formatted.join(', ')} })`;
+      return `arguments({${formatted.join(', ')}})`;
     };
 
     const toolLines = req.mcpTools
-      .slice(0, 40)
+      .slice(0, 28)
       .map(
         (t) =>
-          `- serverId="${t.serverId}" (${t.serverName}) | toolName="${t.name}" | ${formatSchema(t.inputSchema)} — ${(t.description || 'MCP tool').slice(0, 100)}`,
+          `- [${t.serverId}] ${t.name} ${formatSchema(t.inputSchema)} — ${(t.description || '').slice(0, 64)}`,
       )
       .join('\n');
-    parts.push(`CONNECTED MCP TOOLS (call via "mcp_call"; "*" = REQUIRED argument):\n${toolLines}`);
+    parts.push(`CONNECTED MCP TOOLS (use "mcp_call" with serverId in [...], toolName, and "arguments"; "*"=required):\n${toolLines}`);
   }
   if (req.memories && req.memories.length > 0) {
     parts.push(
@@ -515,15 +517,16 @@ function buildUserContext(req: PlanRequest): string {
     );
   }
   if (req.a11y && req.a11y.nodes.length > 0) {
-    const compact = req.a11y.nodes.slice(0, 45).map((n) => ({
-      id: n.id,
-      role: n.role,
-      name: n.name,
-      bounds: n.bounds,
-    }));
+    const compact = req.a11y.nodes.slice(0, 32).map((n) => [
+      n.id,
+      n.role,
+      n.name.slice(0, 48),
+      Math.round(n.bounds.x + n.bounds.width / 2),
+      Math.round(n.bounds.y + n.bounds.height / 2),
+    ]);
     parts.push(
       `Active Window: "${req.a11y.windowTitle}" (${req.a11y.processName})`,
-      `Accessibility Elements: ${JSON.stringify(compact)}`,
+      `UI Nodes [id,role,name,cx,cy]: ${JSON.stringify(compact)}`,
     );
   }
   return parts.join('\n');

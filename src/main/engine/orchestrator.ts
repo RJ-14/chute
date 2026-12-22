@@ -26,6 +26,7 @@ export interface OrchestratorHooks {
   onSessionEvent?: (event: SessionStreamEvent) => void;
   onOverlayUpdate?: (state: OverlayState) => void;
   captureScreenshotBase64?: () => Promise<string | undefined>;
+  openFile?: (filePath: string) => Promise<string | void>;
   documentsDir?: string;
 }
 
@@ -82,6 +83,15 @@ export class SessionOrchestrator {
       timestamp: Date.now(),
     });
     return true;
+  }
+
+  private resolveDocumentPath(filePath: string): string {
+    const baseDir = this.hooks.documentsDir || path.join(os.homedir(), 'Documents', 'Chute');
+    const trimmed = filePath.trim();
+    if (path.isAbsolute(trimmed)) return trimmed;
+    const inBase = path.join(baseDir, path.basename(trimmed));
+    if (fs.existsSync(inBase)) return inBase;
+    return path.join(baseDir, trimmed);
   }
 
   private saveDocumentToDisk(filename: string, content: string, format?: 'md' | 'txt' | 'json'): string {
@@ -458,6 +468,10 @@ export class SessionOrchestrator {
             if (!dryRun) {
               const savedPath = this.saveDocumentToDisk(action.filename, action.content, action.format);
               savedFiles.push(savedPath);
+              previousSteps.push(`[Saved document]: ${savedPath}`);
+              if (action.openAfterSave && this.hooks.openFile) {
+                await this.hooks.openFile(savedPath);
+              }
               if (settings.verbosity !== 'minimal') {
                 emit({
                   interactionId: assistantInteraction.id,
@@ -466,16 +480,30 @@ export class SessionOrchestrator {
                 });
               }
             }
+          } else if (action.type === 'open_file') {
+            const targetPath = this.resolveDocumentPath(action.path);
+            if (!dryRun) {
+              if (!fs.existsSync(targetPath)) {
+                previousSteps.push(`[open_file failed]: File not found at ${targetPath}`);
+              } else if (this.hooks.openFile) {
+                await this.hooks.openFile(targetPath);
+                previousSteps.push(`[Opened file]: ${targetPath}`);
+              }
+            }
           } else if (action.type === 'remember') {
             this.store.addMemory(action.content, action.category ?? 'fact', action.appScope);
           } else if (action.type === 'mcp_call') {
             if (!this.mcpClient) {
               throw new Error('MCP client manager is not initialized');
             }
+            const mcpArgs =
+              action.arguments ??
+              (action as unknown as { args?: Record<string, unknown> }).args ??
+              {};
             const mcpRes = await this.mcpClient.callTool(
               action.serverId,
               action.toolName,
-              action.arguments,
+              mcpArgs,
             );
             const snippet = (mcpRes.content || mcpRes.error || '').slice(0, 800);
             if (!mcpRes.ok) {
@@ -541,6 +569,17 @@ export class SessionOrchestrator {
               previousSteps.push(`[Asked user: "${q.question}"] -> User replied: "${userReply}"`);
               this.liveSteeringQueue.push(`User answered "${q.question}": ${userReply}`);
             }
+          } else if (action.type === 'wait') {
+            const cappedMs = Math.min(1000, Math.max(50, action.ms));
+            await new Promise((r) => setTimeout(r, cappedMs));
+          } else if (
+            action.type === 'focus_window' &&
+            a11ySnapshot &&
+            a11ySnapshot.processName.toLowerCase().includes(action.appName.toLowerCase()) &&
+            (!action.titleContains ||
+              a11ySnapshot.windowTitle.toLowerCase().includes(action.titleContains.toLowerCase()))
+          ) {
+            // Already focused on the requested window — skip redundant OS focus call
           } else if (!dryRun) {
             await this.osDriver.execute(action);
           }
@@ -611,7 +650,7 @@ export class SessionOrchestrator {
 
           // Let UI settle before fresh verification capture
           if (plan.actions.length > 0) {
-            await new Promise((r) => setTimeout(r, 350));
+            await new Promise((r) => setTimeout(r, 180));
           }
           if (signal.aborted) throw new Error('Interrupted');
 
@@ -672,7 +711,7 @@ export class SessionOrchestrator {
         }
 
         // Wait briefly for OS / browser UI to update before observing next step
-        await new Promise((r) => setTimeout(r, 400));
+        await new Promise((r) => setTimeout(r, 180));
       }
 
       const baseAnswer = lastPlanAnswer || lastPlanSummary;

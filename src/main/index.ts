@@ -716,6 +716,9 @@ async function bootstrap(): Promise<void> {
     providers,
     {
       captureScreenshotBase64: capturePrimaryScreenBase64,
+      openFile: async (filePath: string) => {
+        await shell.openPath(filePath);
+      },
       documentsDir: path.join(app.getPath('documents'), 'Chute'),
       onSessionEvent: (event) => {
         hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, event);

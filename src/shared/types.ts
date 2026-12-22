@@ -133,7 +133,8 @@ export type ComputerAction =
   | { type: 'focus_window'; appName: string; titleContains?: string }
   | { type: 'open_url'; url: string; browser?: string }
   | { type: 'clipboard_write'; text: string }
-  | { type: 'save_document'; filename: string; content: string; format?: 'md' | 'txt' | 'json' }
+  | { type: 'save_document'; filename: string; content: string; format?: 'md' | 'txt' | 'json'; openAfterSave?: boolean }
+  | { type: 'open_file'; path: string; label?: string }
   | { type: 'remember'; content: string; category?: MemoryCategory; appScope?: string }
   | { type: 'annotate'; bounds: BoundingBox; label: string; color?: string }
   | { type: 'highlight_element'; elementId: string; label?: string }
