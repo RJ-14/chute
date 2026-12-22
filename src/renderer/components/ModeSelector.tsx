@@ -44,7 +44,7 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({ activeMode, metrics,
             aria-checked={isActive}
             title={`${def.name}: ${def.tagline} (${def.shortcut})`}
             onClick={() => onSelect(modeId)}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border whitespace-nowrap shrink-0 transition-all duration-150 ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border whitespace-nowrap shrink-0 transition-all duration-150 ${
               isActive
                 ? MODE_ACCENTS[modeId]
                 : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'

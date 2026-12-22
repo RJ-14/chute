@@ -69,7 +69,7 @@ async function capturePrimaryScreenBase64(): Promise<string | undefined> {
 
 function createHudWindow(): void {
   const display = screen.getPrimaryDisplay();
-  const width = 820;
+  const width = 880;
   const height = 196;
   const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2);
   const y = display.workArea.y + 24;
@@ -422,7 +422,7 @@ function registerIpcHandlers(): void {
           height: h,
         };
       } else {
-        const w = 820;
+        const w = 880;
         const h = 168;
         target = {
           x: Math.round(wa.x + (wa.width - w) / 2),

@@ -273,16 +273,16 @@ export const HudApp: React.FC = () => {
 
   return (
     <div ref={containerRef} className="p-2 w-full flex flex-col justify-start">
-      <div className="rounded-2xl bg-slate-950/95 backdrop-blur-2xl border border-white/10 ring-1 ring-sky-500/10 shadow-[0_22px_60px_rgba(0,0,0,0.72)] px-3.5 py-2.5 flex flex-col">
+      <div className="rounded-2xl overflow-hidden bg-slate-950/95 backdrop-blur-2xl border border-white/10 ring-1 ring-sky-500/10 shadow-[0_22px_60px_rgba(0,0,0,0.72)] px-3.5 py-2.5 flex flex-col">
         {/* Top Bar: Drag Handle + Brand + Mode Selector + Action Icons */}
-        <div className="drag-region flex items-center justify-between gap-2 pb-2">
+        <div className="drag-region flex items-center justify-between gap-2 pb-2 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-sky-400 via-indigo-500 to-violet-500 flex items-center justify-center shadow-[0_0_16px_rgba(56,189,248,0.45)] ring-1 ring-white/20">
               <Sparkles className="w-3.5 h-3.5 text-white" />
             </div>
             <div className="flex items-baseline gap-1.5">
               <span className="text-xs font-bold tracking-[0.12em] text-slate-50 whitespace-nowrap">CHUTE</span>
-              <span className="text-[9px] font-mono text-slate-500 whitespace-nowrap">v0.1</span>
+              <span className="text-[9px] font-mono text-slate-500 whitespace-nowrap">v0.2</span>
             </div>
             <button
               type="button"
