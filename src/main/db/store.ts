@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   liveCaptionsEnabled: true,
   hudLevel: 'full',
   orbStyle: 'chute-pilot',
+  autoOrbMode: true,
   ttsProvider: 'edge-neural',
   ttsVoice: 'en-US-AvaMultilingualNeural',
   ttsRate: 1.05,

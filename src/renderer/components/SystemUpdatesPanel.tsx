@@ -87,6 +87,23 @@ export const SystemUpdatesPanel: React.FC<SystemUpdatesPanelProps> = ({
           </div>
         </div>
 
+        <label className="flex items-center justify-between gap-2 bg-slate-950/70 px-2.5 py-2 rounded-lg border border-slate-800/80 cursor-pointer">
+          <div>
+            <div className="text-[11px] font-medium text-slate-200">
+              Auto-morph HUD to Orb while working
+            </div>
+            <div className="text-[10px] text-slate-400">
+              Stays minimized as the top-right Orb until clicked or an error requires the full HUD.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.autoOrbMode !== false}
+            onChange={(e) => void onUpdateSettings({ autoOrbMode: e.target.checked })}
+            className="accent-sky-400 w-4 h-4 shrink-0"
+          />
+        </label>
+
         <div className="grid grid-cols-3 gap-1.5">
           {ORB_STYLES.map((opt) => {
             const selected = (settings.orbStyle || 'chute-pilot') === opt.id;

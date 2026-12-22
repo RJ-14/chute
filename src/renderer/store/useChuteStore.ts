@@ -139,6 +139,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   liveCaptionsEnabled: true,
   hudLevel: 'full',
   orbStyle: 'chute-pilot',
+  autoOrbMode: true,
   ttsProvider: 'edge-neural',
   ttsVoice: 'en-US-AvaMultilingualNeural',
   ttsRate: 1.05,
@@ -546,6 +547,12 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       return;
     }
 
+    // Auto-morph HUD to top-right Animated Orb as soon as Chute starts working
+    if (settings.autoOrbMode && settings.hudLevel !== 'edge-pill') {
+      set({ expandedPanel: 'none' });
+      void get().setHudLevel('edge-pill');
+    }
+
     const res = await api.sendCommand({
       sessionId: activeSessionId,
       prompt: trimmed,
@@ -572,6 +579,11 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       sessions,
       nerdStats,
     });
+
+    // If an error occurred while minimized in Orb mode, auto-expand back to Full HUD so the user sees it
+    if (res.status === 'error' && get().settings.hudLevel === 'edge-pill') {
+      void get().setHudLevel('full');
+    }
 
     if (settings.voiceFeedback && res.status === 'completed') {
       void playSpeech(res.answerText || res.summary, {
@@ -752,6 +764,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   applyStreamEvent: (event) => {
+    const shouldExpandOnError =
+      event.status === 'error' && get().settings.hudLevel === 'edge-pill';
     set((state) => ({
       status: event.status,
       statusMessage: event.message ?? state.statusMessage,
@@ -769,5 +783,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
         ? [...state.recentActions.slice(-7), event.action]
         : state.recentActions,
     }));
+    if (shouldExpandOnError) {
+      void get().setHudLevel('full');
+    }
   },
 }));

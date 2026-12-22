@@ -8,6 +8,7 @@ import { SessionOrchestrator } from '../src/main/engine/orchestrator';
 import { DryRunDriver } from '../src/main/os/dryrun';
 import { ChuteOrb, ORB_STYLES, resolveOrbState } from '../src/renderer/components/ChuteOrb';
 import { QuestionCard } from '../src/renderer/components/QuestionCard';
+import { useChuteStore } from '../src/renderer/store/useChuteStore';
 import { AgentQuestion, SessionStreamEvent } from '../src/shared/types';
 
 describe('New Providers, Nerd Stats, Animated Orb & Interactive Questions', () => {
@@ -171,5 +172,31 @@ describe('New Providers, Nerd Stats, Animated Orb & Interactive Questions', () =
 
     fireEvent.keyDown(window, { key: 'y' });
     expect(onAnswer).toHaveBeenCalledWith('q-1', 'Yes, proceed');
+  });
+
+  it('auto-morphs to Orb mode on command and expands back to Full HUD on error', () => {
+    useChuteStore.setState((s) => ({
+      settings: { ...s.settings, hudLevel: 'edge-pill', autoOrbMode: true },
+    }));
+
+    // Normal completion stays in Orb mode
+    useChuteStore.getState().applyStreamEvent({
+      sessionId: 's-1',
+      mode: 'hybrid',
+      status: 'idle',
+      message: 'Done',
+      timestamp: Date.now(),
+    });
+    expect(useChuteStore.getState().settings.hudLevel).toBe('edge-pill');
+
+    // Error event automatically expands back to Full HUD
+    useChuteStore.getState().applyStreamEvent({
+      sessionId: 's-1',
+      mode: 'hybrid',
+      status: 'error',
+      message: 'Upstream provider failed',
+      timestamp: Date.now(),
+    });
+    expect(useChuteStore.getState().settings.hudLevel).toBe('full');
   });
 });

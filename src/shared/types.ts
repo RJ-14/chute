@@ -415,6 +415,7 @@ export interface AppSettings {
   liveCaptionsEnabled: boolean;
   hudLevel: HudDisplayLevel;
   orbStyle: OrbStyleId;
+  autoOrbMode: boolean;
   ttsProvider: TtsProviderId;
   ttsVoice: string;
   ttsRate: number;
