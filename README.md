@@ -11,13 +11,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-a78bfa?style=flat-square)](#-download--releases)
 
-[Download](#-download--releases) · [Screenshots](#-screenshots) · [Features](#-features) · [Build From Source](#-building-from-source) · [Architecture](docs/architecture.md) · [Security](SECURITY.md)
+[Website](https://chute.omnisyncfi.nl) · [Download](#-download--releases) · [Screenshots](#-screenshots) · [Features](#-features) · [Skill Hub](https://skills.chute.omnisyncfi.nl/api/skills) · [Build From Source](#-building-from-source) · [Security](SECURITY.md)
 
 </div>
 
 > [!WARNING]
 > **Highly Experimental Software — Use at Your Own Risk.**
-> Chute is an early-stage, experimental open-source project (`v0.1.0-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
+> Chute is an early-stage, experimental open-source project (`v0.2.0-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
 
 ---
 
@@ -60,7 +60,7 @@ Switch execution methods instantaneously from the floating HUD or with **`Ctrl/C
 - Runs multi-step **Observe → Plan → Act → Re-Observe** cycles (up to 12 configurable steps).
 - A **separate Supervisor/Verifier model** automatically checks the updated screen whenever the primary model claims to be done — if your goal isn't achieved yet, it steers the primary model with concrete next instructions until the outcome is verified (`✓ Verified`).
 
-### 🔁 User-Definable Free-Model Failover Chain
+### 🔁 User-Definable Pro & Free-Model Failover Chain
 Automatically falls over from most competent to least competent on rate limits (`429`), errors, or missing keys:
 1. **Google Gemini 3 Flash** *(Free Tier — Vision + Fast)*
 2. **Groq GPT-OSS 120B** *(Free Tier — Ultra-Fast)*
@@ -69,18 +69,23 @@ Automatically falls over from most competent to least competent on rate limits (
 5. **Local Ollama** *(100% Free & Offline — includes built-in model downloader & activator)*
 6. **Chute Instant Heuristic** *(Zero-dependency offline fallback)*
 
-One-click **`Get Key ↗`** buttons inside Settings open each provider's exact API key page, and keys are encrypted in your OS keychain (`safeStorage`).
+Also supports **Pro & Frontier subscriptions** out of the box: **Google Gemini 3.1 Pro**, **OpenAI Pro (`gpt-4o`)**, **Anthropic Claude Pro (`claude-sonnet-4`)**, **DeepSeek**, **xAI Grok**, **Mistral**, **Perplexity**, **Together AI**, and **Custom OpenAI-Compatible** endpoints (LiteLLM / vLLM / Azure / Pro proxies). One-click **`Get Key ↗`** buttons inside Settings open each provider's exact API key page, and keys are encrypted in your OS keychain (`safeStorage`).
 
-### 💬 Stylish Live Captions & Realistic TTS
-- Direct textual answers (e.g., analytics visits, dashboard summaries) appear in a frosted-glass **Live Captions** pill at the bottom of your screen.
+### 🎯 App Learning, Skills System & Cloudflare D1 Skill Hub
+- **Built-in Starter Skills**: Ships with ready-to-use UI & shortcut skills for **Logic Pro (macOS)**, **Final Cut Pro (macOS)**, **Browser & Simple Games** (with `drag` and sustained `key_hold` actions), and **Web Reader & Document Saver**.
+- **Learn Active App**: Click **Learn & Save Skill** under **Settings → Skills** to inspect any open desktop app's UI tree & screen and synthesize a reusable skill automatically.
+- **Community Skill Hub (`https://skills.chute.omnisyncfi.nl`)**: Export/Import portable Skill JSON, share learned skills to the Cloudflare Workers + D1 community hub, and browse/1-click install community skills right inside Chute.
+
+### 🧭 Live Mid-Flight Steering, Save-to-Document & Persistent Memory
+- **Steer Without Interrupting Flow**: While Chute is actively running, type a nudge into the HUD bar — press **Enter / `Steer`** to apply it smoothly on the next cycle without killing the flow, or click **`Pivot`** to redirect immediately.
+- **Read Screen & Save to Document**: Ask Chute to visit a site, summarize what's visible, and write clean `.md`, `.txt`, or `.json` files straight to `~/Documents/Chute/` (`save_document` + `clipboard_write`).
+- **Persistent Memory**: SQLite-backed memory (`preference`, `fact`, `app-note`, `workflow`) editable in **Settings → Memory** and automatically injected into every session.
+
+### 💬 Stylish Live Captions, Realistic TTS, Verbosity & Full History
+- Direct textual answers (e.g., analytics visits, dashboard summaries, saved file paths) appear in a frosted-glass **Live Captions** pill at the bottom of your screen.
 - Configurable realistic TTS with **Edge Neural Voices** (free cloud, multilingual English & Dutch), **Kokoro / Piper Local TTS** (free offline), **OS Natural Voices**, and **OpenAI TTS**.
-
-### 🪶 3-Level Collapsible HUD, Memory, Live Steering & Skill Hub
-- **Full HUD** → **Compact Bar** (`560×74px`) → **Side Screen Indicator** (`44×104px` glowing edge pill — click anytime to uncollapse).
-- **Live Mid-Flight Steering**: Steer Chute while it is actively working (`Steer` queues without interrupting flow; `Pivot` redirects immediately).
-- **Pro & Frontier AI Providers**: Supports Gemini 3.1 Pro, OpenAI GPT-4o, Anthropic Claude Sonnet 4, DeepSeek, xAI Grok, Mistral, Perplexity, Together AI, and Custom OpenAI-compatible endpoints alongside free tiers & local Ollama.
-- **App Learning & Community Skill Hub**: Built-in skills for **Logic Pro**, **Final Cut Pro**, **Browser Games** (`drag`, `key_hold`), and **Web-to-Document Saver** (`save_document` to `Documents/Chute`), plus one-click **Learn Active App**, Export/Import JSON, and live sharing at [skills.chute.omnisyncfi.nl](https://skills.chute.omnisyncfi.nl/api/skills).
-- **Persistent Memory, Verbosity Levels & Full History Trace**: Expand any past session to inspect its full prompt, answer, latency, and executed action timeline, with one-click **Rerun** and **Edit**.
+- **3-Level Collapsible HUD**: **Full HUD** (`880px`) → **Compact Bar** (`560×74px`) → **Side Screen Indicator** (`44×104px` glowing edge pill — click anytime to uncollapse).
+- **Verbosity Levels & Full History Trace**: Switch between `Minimal`, `Normal`, and `Detailed Trace`, and expand any past session in **History → Trace** to inspect every prompt, answer, latency, and executed action — with one-click **Rerun**, **Edit**, and **Delete**.
 
 ---
 
