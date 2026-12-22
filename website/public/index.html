@@ -703,7 +703,11 @@
           </div>
           <div class="dl-card">
             <h3>macOS (Apple Silicon)</h3>
-            <p>macOS 13+. Unsigned community alpha — grant Accessibility &amp; Screen Recording permissions.</p>
+            <p>
+              macOS 13+. Unsigned community alpha — macOS may flag it as damaged/broken on first launch. If so, run
+              <code>xattr -cr /Applications/Chute.app</code> in Terminal, then grant Accessibility &amp; Screen
+              Recording permissions.
+            </p>
             <a
               href="https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-arm64.dmg"
               class="btn btn-primary"

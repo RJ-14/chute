@@ -88,8 +88,14 @@ Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically 
 | Platform | Artifacts | Requirements / Notes |
 |---|---|---|
 | **Windows** | `Chute-*-win-x64.exe` (NSIS Installer & Portable) | Windows 10/11 (x64). Uses native Win32 `EnumWindows` + `UIAutomation`. |
-| **macOS** | `Chute-*-mac-*.dmg` / `.zip` | macOS 13+. Grant **Accessibility** & **Screen Recording** permissions in System Settings. |
+| **macOS** | `Chute-*-mac-*.dmg` / `.zip` | macOS 13+. Unsigned build (see Gatekeeper note below). Grant **Accessibility** & **Screen Recording** permissions in System Settings. |
 | **Linux** | `Chute-*-linux-x86_64.AppImage` / `.deb` | X11 (`xdotool`) or Wayland (`ydotool`) + optional `python3-pyatspi` for Accessibility Trees. |
+
+> [!TIP]
+> **macOS Gatekeeper ("App is damaged and can't be opened"):** Because this is an unsigned experimental alpha build, macOS may flag `Chute.app` as damaged/broken on first launch. After dragging Chute to `/Applications`, clear the quarantine flag in Terminal:
+> ```bash
+> xattr -cr /Applications/Chute.app
+> ```
 
 ---
 
