@@ -1,6 +1,6 @@
 {
   "name": "chute",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Cross-platform (Windows, macOS, Linux) real-time computer-use assistant engineered for speed of thought with live mode switching, free-model failover, and autonomous goal verification",
   "main": "dist-main/main/index.js",
   "homepage": "https://chute.omnisyncfi.nl",
@@ -39,6 +39,7 @@
     "package:dir": "pnpm build && electron-builder --dir"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

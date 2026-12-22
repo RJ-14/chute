@@ -31,6 +31,9 @@ import { LocalModelManager } from './ai/localModels';
 import { TTSService } from './ai/tts';
 import { SkillManager } from './skills/manager';
 import { SessionOrchestrator } from './engine/orchestrator';
+import { TelemetryService } from './analytics/telemetry';
+import { AutoUpdaterService } from './updater/autoUpdater';
+import { SystemIntegrationService } from './system/systemIntegration';
 
 let hudWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
@@ -42,6 +45,9 @@ let localModels: LocalModelManager;
 let ttsService: TTSService;
 let skillManager: SkillManager;
 let orchestrator: SessionOrchestrator;
+let telemetry: TelemetryService;
+let updater: AutoUpdaterService;
+let systemIntegration: SystemIntegrationService;
 
 const isDev = !app.isPackaged;
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
@@ -54,14 +60,18 @@ function getRendererEntry(fileName: string): string {
   return path.join(__dirname, '..', '..', 'dist-renderer', fileName);
 }
 
-function getAppIcon(): Electron.NativeImage | undefined {
+function getAppIconFilePath(): string | undefined {
   const fileName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
   const candidates = [
     path.join(__dirname, '..', '..', 'build', fileName),
     path.join(app.getAppPath(), 'build', fileName),
     path.join(process.resourcesPath, 'build', fileName),
   ];
-  const found = candidates.find((p) => fs.existsSync(p));
+  return candidates.find((p) => fs.existsSync(p));
+}
+
+function getAppIcon(): Electron.NativeImage | undefined {
+  const found = getAppIconFilePath();
   if (!found) return undefined;
   const img = nativeImage.createFromPath(found);
   return img.isEmpty() ? undefined : img;
@@ -217,7 +227,15 @@ function registerShortcuts(): void {
 
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.SESSION_SEND, async (_ev, req: SendCommandRequest) => {
-    return orchestrator.runCommand(req);
+    const res = await orchestrator.runCommand(req);
+    void telemetry?.trackSessionCompleted({
+      mode: req.mode || store.getSettings().activeMode,
+      provider: res.usedProviderId,
+      verified: res.verified,
+      actionsCount: res.actionsCount,
+      dryRun: req.dryRun ?? store.getSettings().dryRun,
+    });
+    return res;
   });
 
   ipcMain.handle(
@@ -247,6 +265,9 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (_ev, patch: Partial<AppSettings>) => {
     const updated = store.updateSettings(patch);
+    if (typeof patch.launchAtStartup === 'boolean') {
+      systemIntegration?.setLaunchAtStartup(patch.launchAtStartup);
+    }
     registerShortcuts();
     return updated;
   });
@@ -501,6 +522,45 @@ function registerIpcHandlers(): void {
       return { ok: false, error: 'Invalid URL' };
     }
   });
+
+  ipcMain.handle(IPC_CHANNELS.UPDATER_GET_STATE, async () => {
+    return updater.getState();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.UPDATER_CHECK, async () => {
+    return updater.checkForUpdates();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.UPDATER_DOWNLOAD, async () => {
+    return updater.downloadUpdate();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.UPDATER_INSTALL, async () => {
+    return updater.quitAndInstall();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SYSTEM_INTEGRATION_STATUS, async () => {
+    return systemIntegration.getStatus();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SYSTEM_SET_STARTUP, async (_ev, enabled: boolean) => {
+    const result = systemIntegration.setLaunchAtStartup(Boolean(enabled));
+    if (result.ok) {
+      store.updateSettings({ launchAtStartup: result.enabled });
+    }
+    return result;
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SYSTEM_INSTALL_SHORTCUTS,
+    async (_ev, options?: { createStartMenu?: boolean; createDesktop?: boolean }) => {
+      const result = await systemIntegration.installSystemShortcuts(options);
+      if (result.ok) {
+        void telemetry.consumeInstallerSummaryIfPresent();
+      }
+      return result;
+    },
+  );
 }
 
 async function bootstrap(): Promise<void> {
@@ -518,6 +578,34 @@ async function bootstrap(): Promise<void> {
   providers = new AIProviderRegistry(vault, store);
   localModels = new LocalModelManager(store, providers);
   ttsService = new TTSService(store, vault);
+  telemetry = new TelemetryService(store, {
+    appVersion: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    isPackaged: app.isPackaged,
+    userDataDir: userData,
+  });
+  systemIntegration = new SystemIntegrationService({
+    appVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    userDataDir: userData,
+    iconPath: getAppIconFilePath(),
+    loginAdapter: {
+      getOpenAtLogin: () => app.getLoginItemSettings().openAtLogin,
+      setOpenAtLogin: (enabled: boolean) =>
+        app.setLoginItemSettings({ openAtLogin: enabled, args: ['--autostart'] }),
+    },
+  });
+  updater = new AutoUpdaterService({
+    currentVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+    store,
+    telemetry,
+    onStateChange: (state) => {
+      hudWindow?.webContents.send(IPC_CHANNELS.UPDATER_STATUS, state);
+    },
+  });
   skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
   orchestrator = new SessionOrchestrator(
     store,
@@ -540,6 +628,8 @@ async function bootstrap(): Promise<void> {
   createOverlayWindow();
   createHudWindow();
   registerShortcuts();
+  updater.startBackgroundSchedule();
+  void telemetry.trackStartupAndInstallerSummary(systemIntegration.getLaunchAtStartup());
 }
 
 if (process.platform === 'win32') {
@@ -549,6 +639,7 @@ if (process.platform === 'win32') {
 app.whenReady().then(bootstrap);
 
 app.on('will-quit', () => {
+  updater?.stopBackgroundSchedule();
   globalShortcut.unregisterAll();
   osDriver?.dispose();
   store?.close();

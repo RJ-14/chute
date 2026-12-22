@@ -11,6 +11,7 @@ import {
   Volume2,
   BookOpen,
   Brain,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useChuteStore } from '../store/useChuteStore';
 import { EXECUTION_MODES } from '../../shared/modes';
@@ -20,8 +21,9 @@ import { LocalModelsPanel } from './LocalModelsPanel';
 import { VoiceTtsPanel } from './VoiceTtsPanel';
 import { SkillsLibraryPanel } from './SkillsLibraryPanel';
 import { MemoryPanel } from './MemoryPanel';
+import { SystemUpdatesPanel } from './SystemUpdatesPanel';
 
-type SettingsTab = 'failover' | 'skills' | 'memory' | 'local' | 'providers' | 'voice' | 'telemetry';
+type SettingsTab = 'failover' | 'skills' | 'memory' | 'local' | 'providers' | 'voice' | 'system' | 'telemetry';
 
 export const SettingsDrawer: React.FC = () => {
   const {
@@ -39,7 +41,15 @@ export const SettingsDrawer: React.FC = () => {
     downloadProgress,
     capabilities,
     metrics,
+    updateState,
+    systemStatus,
     updateSettings,
+    checkForUpdates,
+    downloadUpdate,
+    installUpdateNow,
+    refreshSystemStatus,
+    setLaunchAtStartup,
+    installSystemShortcuts,
     configureProvider,
     setFailoverChain,
     resetFailoverChain,
@@ -107,6 +117,7 @@ export const SettingsDrawer: React.FC = () => {
     { id: 'local', label: 'Local AI', icon: <HardDrive className="w-3 h-3" /> },
     { id: 'providers', label: 'Keys', icon: <KeyRound className="w-3 h-3" /> },
     { id: 'voice', label: 'Voice', icon: <Volume2 className="w-3 h-3" /> },
+    { id: 'system', label: 'System', icon: <SlidersHorizontal className="w-3 h-3" /> },
     { id: 'telemetry', label: 'Stats', icon: <Activity className="w-3 h-3" /> },
   ];
 
@@ -121,6 +132,7 @@ export const SettingsDrawer: React.FC = () => {
             onClick={() => {
               setTab(t.id);
               if (t.id === 'local') refreshLocalModels();
+              if (t.id === 'system') refreshSystemStatus();
             }}
             className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-medium transition-colors ${
               tab === t.id
@@ -402,6 +414,20 @@ export const SettingsDrawer: React.FC = () => {
             voices={ttsVoices}
             onUpdateSettings={(patch) => updateSettings(patch)}
             onTestVoice={(provider, voice, rate) => testVoice(provider, voice, rate)}
+          />
+        )}
+
+        {tab === 'system' && (
+          <SystemUpdatesPanel
+            settings={settings}
+            updateState={updateState}
+            systemStatus={systemStatus}
+            onUpdateSettings={updateSettings}
+            onCheckUpdates={checkForUpdates}
+            onDownloadUpdate={downloadUpdate}
+            onInstallUpdate={installUpdateNow}
+            onSetLaunchAtStartup={setLaunchAtStartup}
+            onInstallShortcuts={installSystemShortcuts}
           />
         )}
 

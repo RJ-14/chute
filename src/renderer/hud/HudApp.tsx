@@ -50,6 +50,7 @@ export const HudApp: React.FC = () => {
     a11ySnapshot,
     expandedPanel,
     isListeningVoice,
+    updateState,
     hydrate,
     setMode,
     setHudLevel,
@@ -65,6 +66,8 @@ export const HudApp: React.FC = () => {
     setListeningVoice,
     applyStreamEvent,
     applyLocalModelProgress,
+    applyUpdateStatus,
+    installUpdateNow,
   } = useChuteStore();
 
   const [input, setInput] = useState('');
@@ -77,11 +80,13 @@ export const HudApp: React.FC = () => {
     hydrate();
     const unsubSession = window.chute?.onSessionEvent((ev) => applyStreamEvent(ev));
     const unsubProgress = window.chute?.onLocalModelProgress((p) => applyLocalModelProgress(p));
+    const unsubUpdater = window.chute?.onUpdateStatus?.((u) => applyUpdateStatus(u));
     return () => {
       unsubSession?.();
       unsubProgress?.();
+      unsubUpdater?.();
     };
-  }, [hydrate, applyStreamEvent, applyLocalModelProgress]);
+  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus]);
 
   // Dynamically size the Electron HUD window to fit exact rendered content height
   useEffect(() => {
@@ -296,6 +301,16 @@ export const HudApp: React.FC = () => {
             >
               {settings.dryRun ? 'DRY-RUN' : 'LIVE'}
             </button>
+            {updateState?.status === 'downloaded' && (
+              <button
+                type="button"
+                onClick={() => installUpdateNow()}
+                title={`Restart to install Chute v${updateState.availableVersion || 'next'}`}
+                className="no-drag text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/40 whitespace-nowrap"
+              >
+                Update v{updateState.availableVersion}
+              </button>
+            )}
           </div>
 
           <ModeSelector

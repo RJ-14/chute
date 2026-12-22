@@ -21,9 +21,11 @@ import {
   SessionStreamEvent,
   SkillCategory,
   StoredActionRecord,
+  SystemIntegrationStatus,
   TtsProviderId,
   TtsSynthesizeResult,
   TtsVoiceOption,
+  UpdateState,
 } from './types';
 
 export const IPC_CHANNELS = {
@@ -76,6 +78,14 @@ export const IPC_CHANNELS = {
   TTS_SYNTHESIZE: 'chute:tts:synthesize',
   OVERLAY_SET_CAPTION: 'chute:overlay:set-caption',
   SYSTEM_OPEN_EXTERNAL: 'chute:system:open-external',
+  UPDATER_STATUS: 'chute:updater:status',
+  UPDATER_GET_STATE: 'chute:updater:get-state',
+  UPDATER_CHECK: 'chute:updater:check',
+  UPDATER_DOWNLOAD: 'chute:updater:download',
+  UPDATER_INSTALL: 'chute:updater:install',
+  SYSTEM_INTEGRATION_STATUS: 'chute:system:integration-status',
+  SYSTEM_SET_STARTUP: 'chute:system:set-startup',
+  SYSTEM_INSTALL_SHORTCUTS: 'chute:system:install-shortcuts',
 } as const;
 
 export interface SendCommandRequest {
@@ -161,9 +171,20 @@ export interface ChuteBridgeAPI {
   synthesizeSpeech: (req: { text: string; provider?: TtsProviderId; voice?: string; rate?: number }) => Promise<TtsSynthesizeResult>;
   setCaption: (text: string | null, subtitle?: string) => Promise<{ ok: boolean }>;
   openExternal: (url: string) => Promise<{ ok: boolean; error?: string }>;
+  getUpdateState: () => Promise<UpdateState>;
+  checkForUpdates: () => Promise<UpdateState>;
+  downloadUpdate: () => Promise<UpdateState>;
+  installUpdateNow: () => Promise<{ ok: boolean }>;
+  getSystemIntegrationStatus: () => Promise<SystemIntegrationStatus>;
+  setLaunchAtStartup: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
+  installSystemShortcuts: (options?: {
+    createStartMenu?: boolean;
+    createDesktop?: boolean;
+  }) => Promise<{ ok: boolean; status: SystemIntegrationStatus; message: string }>;
   onSessionEvent: (cb: (event: SessionStreamEvent) => void) => () => void;
   onOverlayUpdate: (cb: (state: OverlayState) => void) => () => void;
   onLocalModelProgress: (cb: (progress: LocalModelDownloadProgress) => void) => () => void;
+  onUpdateStatus: (cb: (state: UpdateState) => void) => () => void;
 }
 
 declare global {

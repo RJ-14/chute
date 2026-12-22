@@ -38,6 +38,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
   modeCycleHotkey: 'CommandOrControl+Shift+M',
+  autoUpdateEnabled: true,
+  analyticsEnabled: true,
+  launchAtStartup: false,
 };
 
 let sqlJsPromise: Promise<SqlJsStatic> | null = null;

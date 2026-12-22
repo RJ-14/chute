@@ -16,6 +16,7 @@ import type {
   SessionStreamEvent,
   SkillCategory,
   TtsProviderId,
+  UpdateState,
 } from '../shared/types';
 
 // Keep runtime channel strings self-contained so Electron sandboxed preload
@@ -70,6 +71,14 @@ const CHANNELS = {
   TTS_SYNTHESIZE: 'chute:tts:synthesize',
   OVERLAY_SET_CAPTION: 'chute:overlay:set-caption',
   SYSTEM_OPEN_EXTERNAL: 'chute:system:open-external',
+  UPDATER_STATUS: 'chute:updater:status',
+  UPDATER_GET_STATE: 'chute:updater:get-state',
+  UPDATER_CHECK: 'chute:updater:check',
+  UPDATER_DOWNLOAD: 'chute:updater:download',
+  UPDATER_INSTALL: 'chute:updater:install',
+  SYSTEM_INTEGRATION_STATUS: 'chute:system:integration-status',
+  SYSTEM_SET_STARTUP: 'chute:system:set-startup',
+  SYSTEM_INSTALL_SHORTCUTS: 'chute:system:install-shortcuts',
 } as const;
 
 const api: ChuteBridgeAPI = {
@@ -135,6 +144,14 @@ const api: ChuteBridgeAPI = {
   setCaption: (text: string | null, subtitle?: string) =>
     ipcRenderer.invoke(CHANNELS.OVERLAY_SET_CAPTION, text, subtitle),
   openExternal: (url: string) => ipcRenderer.invoke(CHANNELS.SYSTEM_OPEN_EXTERNAL, url),
+  getUpdateState: () => ipcRenderer.invoke(CHANNELS.UPDATER_GET_STATE),
+  checkForUpdates: () => ipcRenderer.invoke(CHANNELS.UPDATER_CHECK),
+  downloadUpdate: () => ipcRenderer.invoke(CHANNELS.UPDATER_DOWNLOAD),
+  installUpdateNow: () => ipcRenderer.invoke(CHANNELS.UPDATER_INSTALL),
+  getSystemIntegrationStatus: () => ipcRenderer.invoke(CHANNELS.SYSTEM_INTEGRATION_STATUS),
+  setLaunchAtStartup: (enabled: boolean) => ipcRenderer.invoke(CHANNELS.SYSTEM_SET_STARTUP, enabled),
+  installSystemShortcuts: (options?: { createStartMenu?: boolean; createDesktop?: boolean }) =>
+    ipcRenderer.invoke(CHANNELS.SYSTEM_INSTALL_SHORTCUTS, options),
   onSessionEvent: (cb: (event: SessionStreamEvent) => void) => {
     const listener = (_: unknown, payload: SessionStreamEvent) => cb(payload);
     ipcRenderer.on(CHANNELS.SESSION_EVENT, listener);
@@ -149,6 +166,11 @@ const api: ChuteBridgeAPI = {
     const listener = (_: unknown, payload: LocalModelDownloadProgress) => cb(payload);
     ipcRenderer.on(CHANNELS.LOCAL_MODELS_PROGRESS, listener);
     return () => ipcRenderer.removeListener(CHANNELS.LOCAL_MODELS_PROGRESS, listener);
+  },
+  onUpdateStatus: (cb: (state: UpdateState) => void) => {
+    const listener = (_: unknown, payload: UpdateState) => cb(payload);
+    ipcRenderer.on(CHANNELS.UPDATER_STATUS, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.UPDATER_STATUS, listener);
   },
 };
 

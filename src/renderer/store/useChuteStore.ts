@@ -22,8 +22,10 @@ import {
   SessionStreamEvent,
   SkillCategory,
   StoredActionRecord,
+  SystemIntegrationStatus,
   TtsProviderId,
   TtsVoiceOption,
+  UpdateState,
 } from '../../shared/types';
 import { nextExecutionMode } from '../../shared/modes';
 import { playSpeech, stopSpeechPlayback } from '../audio/ttsPlayer';
@@ -57,6 +59,8 @@ interface ChuteUIState {
   a11ySnapshot: A11ySnapshot | null;
   expandedPanel: 'none' | 'settings' | 'history' | 'inspector';
   isListeningVoice: boolean;
+  updateState: UpdateState | null;
+  systemStatus: SystemIntegrationStatus | null;
 
   hydrate: () => Promise<void>;
   setMode: (mode: ExecutionModeId) => Promise<void>;
@@ -93,6 +97,13 @@ interface ChuteUIState {
   setExpandedPanel: (panel: 'none' | 'settings' | 'history' | 'inspector') => void;
   setListeningVoice: (listening: boolean) => void;
   applyStreamEvent: (event: SessionStreamEvent) => void;
+  applyUpdateStatus: (state: UpdateState) => void;
+  checkForUpdates: () => Promise<void>;
+  downloadUpdate: () => Promise<void>;
+  installUpdateNow: () => Promise<void>;
+  refreshSystemStatus: () => Promise<void>;
+  setLaunchAtStartup: (enabled: boolean) => Promise<void>;
+  installSystemShortcuts: () => Promise<void>;
 }
 
 const FALLBACK_SETTINGS: AppSettings = {
@@ -116,6 +127,9 @@ const FALLBACK_SETTINGS: AppSettings = {
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
   modeCycleHotkey: 'CommandOrControl+Shift+M',
+  autoUpdateEnabled: true,
+  analyticsEnabled: true,
+  launchAtStartup: false,
 };
 
 export const useChuteStore = create<ChuteUIState>((set, get) => ({
@@ -158,6 +172,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   a11ySnapshot: null,
   expandedPanel: 'none',
   isListeningVoice: false,
+  updateState: null,
+  systemStatus: null,
 
   hydrate: async () => {
     const api = window.chute;
@@ -174,6 +190,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       capabilities,
       metrics,
       sessions,
+      updateState,
+      systemStatus,
     ] = await Promise.all([
       api.getSettings(),
       api.listProviders(),
@@ -186,6 +204,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       api.getOSCapabilities(),
       api.getMetricsSummary(),
       api.listSessions(40),
+      api.getUpdateState ? api.getUpdateState() : Promise.resolve(null),
+      api.getSystemIntegrationStatus ? api.getSystemIntegrationStatus() : Promise.resolve(null),
     ]);
     set({
       settings,
@@ -199,6 +219,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       capabilities,
       metrics,
       sessions,
+      updateState,
+      systemStatus,
     });
   },
 
@@ -559,6 +581,64 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   setListeningVoice: (listening) => set({ isListeningVoice: listening }),
+
+  applyUpdateStatus: (updateState) => set({ updateState }),
+
+  checkForUpdates: async () => {
+    const api = window.chute;
+    if (!api?.checkForUpdates) return;
+    const updateState = await api.checkForUpdates();
+    set({ updateState });
+  },
+
+  downloadUpdate: async () => {
+    const api = window.chute;
+    if (!api?.downloadUpdate) return;
+    const updateState = await api.downloadUpdate();
+    set({ updateState });
+  },
+
+  installUpdateNow: async () => {
+    const api = window.chute;
+    if (!api?.installUpdateNow) return;
+    await api.installUpdateNow();
+  },
+
+  refreshSystemStatus: async () => {
+    const api = window.chute;
+    if (!api?.getSystemIntegrationStatus) return;
+    const systemStatus = await api.getSystemIntegrationStatus();
+    set({ systemStatus });
+  },
+
+  setLaunchAtStartup: async (enabled) => {
+    const api = window.chute;
+    if (!api?.setLaunchAtStartup) {
+      set((s) => ({ settings: { ...s.settings, launchAtStartup: enabled } }));
+      return;
+    }
+    const res = await api.setLaunchAtStartup(enabled);
+    const systemStatus = await api.getSystemIntegrationStatus();
+    set((s) => ({
+      settings: { ...s.settings, launchAtStartup: res.enabled },
+      systemStatus,
+      statusMessage: res.ok
+        ? res.enabled
+          ? 'Chute will now start automatically with your OS.'
+          : 'Disabled launch at OS startup.'
+        : res.error || 'Could not update startup setting.',
+    }));
+  },
+
+  installSystemShortcuts: async () => {
+    const api = window.chute;
+    if (!api?.installSystemShortcuts) return;
+    const res = await api.installSystemShortcuts({ createStartMenu: true, createDesktop: true });
+    set({
+      systemStatus: res.status,
+      statusMessage: res.message,
+    });
+  },
 
   applyStreamEvent: (event) => {
     set((state) => ({

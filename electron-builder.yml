@@ -10,6 +10,11 @@ files:
   - build/icon.png
   - package.json
 asar: true
+publish:
+  - provider: github
+    owner: RJ-14
+    repo: chute
+    releaseType: release
 win:
   icon: build/icon.ico
   target:
@@ -18,7 +23,14 @@ win:
   artifactName: "${productName}-${version}-win-${arch}.${ext}"
 nsis:
   oneClick: false
+  perMachine: false
   allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Chute
+  menuCategory: Chute
+  runAfterFinish: true
+  include: build/installer.nsh
 mac:
   icon: build/icon.icns
   category: public.app-category.productivity

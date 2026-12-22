@@ -285,6 +285,49 @@ export interface AppSettings {
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;
+  autoUpdateEnabled: boolean;
+  analyticsEnabled: boolean;
+  launchAtStartup: boolean;
+}
+
+export type UpdateStatusKind =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'up-to-date'
+  | 'error'
+  | 'dev-mode';
+
+export interface UpdateState {
+  status: UpdateStatusKind;
+  currentVersion: string;
+  availableVersion?: string;
+  releaseNotes?: string;
+  percent?: number;
+  message?: string;
+  checkedAt?: number;
+}
+
+export interface InstallSummaryInfo {
+  installedAt: string;
+  version: string;
+  installerType: 'nsis' | 'in-app-shortcut' | 'dmg' | 'linux-desktop' | 'portable';
+  startMenuShortcut: boolean;
+  desktopShortcut: boolean;
+  arch: string;
+  platform: string;
+}
+
+export interface SystemIntegrationStatus {
+  platform: OSPlatform;
+  appVersion: string;
+  isPackaged: boolean;
+  launchAtStartup: boolean;
+  startMenuInstalled: boolean;
+  desktopShortcutInstalled: boolean;
+  installSummary?: InstallSummaryInfo;
 }
 
 export interface StoredActionRecord {
