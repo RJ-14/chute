@@ -1,6 +1,6 @@
 {
   "name": "chute",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Cross-platform (Windows, macOS, Linux) real-time computer-use assistant engineered for speed of thought with live mode switching, free-model failover, and autonomous goal verification",
   "main": "dist-main/main/index.js",
   "homepage": "https://chute.omnisyncfi.nl",

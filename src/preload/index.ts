@@ -6,12 +6,15 @@ import type {
 } from '../shared/ipc';
 import type {
   AppSettings,
+  ChuteSkill,
   ExecutionModeId,
   FailoverChainEntry,
   HudDisplayLevel,
   LocalModelDownloadProgress,
+  MemoryCategory,
   OverlayState,
   SessionStreamEvent,
+  SkillCategory,
   TtsProviderId,
 } from '../shared/types';
 
@@ -19,6 +22,7 @@ import type {
 // (sandbox: true) never performs relative require() calls at runtime.
 const CHANNELS = {
   SESSION_SEND: 'chute:session:send',
+  SESSION_STEER: 'chute:session:steer',
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   MODE_SET: 'chute:mode:set',
@@ -30,6 +34,19 @@ const CHANNELS = {
   FAILOVER_GET: 'chute:failover:get',
   FAILOVER_SET: 'chute:failover:set',
   FAILOVER_RESET: 'chute:failover:reset',
+  MEMORY_LIST: 'chute:memory:list',
+  MEMORY_ADD: 'chute:memory:add',
+  MEMORY_DELETE: 'chute:memory:delete',
+  SKILLS_LIST: 'chute:skills:list',
+  SKILLS_SAVE: 'chute:skills:save',
+  SKILLS_DELETE: 'chute:skills:delete',
+  SKILLS_TOGGLE: 'chute:skills:toggle',
+  SKILLS_LEARN: 'chute:skills:learn',
+  SKILLS_EXPORT: 'chute:skills:export',
+  SKILLS_IMPORT: 'chute:skills:import',
+  SKILLS_HUB_SEARCH: 'chute:skills:hub-search',
+  SKILLS_HUB_PUBLISH: 'chute:skills:hub-publish',
+  SKILLS_HUB_INSTALL: 'chute:skills:hub-install',
   LOCAL_MODELS_STATUS: 'chute:local-models:status',
   LOCAL_MODELS_CATALOG: 'chute:local-models:catalog',
   LOCAL_MODELS_DOWNLOAD: 'chute:local-models:download',
@@ -43,6 +60,8 @@ const CHANNELS = {
   OVERLAY_CLEAR: 'chute:overlay:clear',
   HISTORY_SESSIONS: 'chute:history:sessions',
   HISTORY_INTERACTIONS: 'chute:history:interactions',
+  HISTORY_ACTIONS: 'chute:history:actions',
+  HISTORY_DELETE_SESSION: 'chute:history:delete-session',
   METRICS_SUMMARY: 'chute:metrics:summary',
   WINDOW_RESIZE_HUD: 'chute:window:resize-hud',
   WINDOW_SET_HUD_LEVEL: 'chute:window:set-hud-level',
@@ -55,6 +74,8 @@ const CHANNELS = {
 
 const api: ChuteBridgeAPI = {
   sendCommand: (req: SendCommandRequest) => ipcRenderer.invoke(CHANNELS.SESSION_SEND, req),
+  steerSession: (instruction: string, interruptCurrent?: boolean) =>
+    ipcRenderer.invoke(CHANNELS.SESSION_STEER, instruction, interruptCurrent),
   interrupt: () => ipcRenderer.invoke(CHANNELS.SESSION_INTERRUPT),
   setMode: (mode: ExecutionModeId) => ipcRenderer.invoke(CHANNELS.MODE_SET, mode),
   cycleMode: () => ipcRenderer.invoke(CHANNELS.MODE_CYCLE),
@@ -68,6 +89,23 @@ const api: ChuteBridgeAPI = {
   setFailoverChain: (chain: FailoverChainEntry[]) =>
     ipcRenderer.invoke(CHANNELS.FAILOVER_SET, chain),
   resetFailoverChain: () => ipcRenderer.invoke(CHANNELS.FAILOVER_RESET),
+  listMemories: () => ipcRenderer.invoke(CHANNELS.MEMORY_LIST),
+  addMemory: (req: { content: string; category?: MemoryCategory; appScope?: string }) =>
+    ipcRenderer.invoke(CHANNELS.MEMORY_ADD, req),
+  deleteMemory: (id: string) => ipcRenderer.invoke(CHANNELS.MEMORY_DELETE, id),
+  listSkills: () => ipcRenderer.invoke(CHANNELS.SKILLS_LIST),
+  saveSkill: (skill: Partial<ChuteSkill> & { name: string; appName: string; instructions: string }) =>
+    ipcRenderer.invoke(CHANNELS.SKILLS_SAVE, skill),
+  deleteSkill: (id: string) => ipcRenderer.invoke(CHANNELS.SKILLS_DELETE, id),
+  toggleSkill: (id: string, enabled: boolean) => ipcRenderer.invoke(CHANNELS.SKILLS_TOGGLE, id, enabled),
+  learnAppSkill: (req?: { appName?: string; goalHint?: string }) =>
+    ipcRenderer.invoke(CHANNELS.SKILLS_LEARN, req),
+  exportSkillJson: (id: string) => ipcRenderer.invoke(CHANNELS.SKILLS_EXPORT, id),
+  importSkillJson: (jsonText: string) => ipcRenderer.invoke(CHANNELS.SKILLS_IMPORT, jsonText),
+  searchSkillHub: (req?: { query?: string; category?: SkillCategory | 'all' }) =>
+    ipcRenderer.invoke(CHANNELS.SKILLS_HUB_SEARCH, req),
+  publishSkillToHub: (id: string) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_PUBLISH, id),
+  installHubSkill: (skill: ChuteSkill) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_INSTALL, skill),
   getLocalModelStatus: () => ipcRenderer.invoke(CHANNELS.LOCAL_MODELS_STATUS),
   getLocalModelCatalog: () => ipcRenderer.invoke(CHANNELS.LOCAL_MODELS_CATALOG),
   downloadLocalModel: (tag: string) => ipcRenderer.invoke(CHANNELS.LOCAL_MODELS_DOWNLOAD, tag),
@@ -81,6 +119,10 @@ const api: ChuteBridgeAPI = {
   listSessions: (limit?: number) => ipcRenderer.invoke(CHANNELS.HISTORY_SESSIONS, limit),
   listInteractions: (sessionId: string) =>
     ipcRenderer.invoke(CHANNELS.HISTORY_INTERACTIONS, sessionId),
+  listActionsForSession: (sessionId: string) =>
+    ipcRenderer.invoke(CHANNELS.HISTORY_ACTIONS, sessionId),
+  deleteSession: (sessionId: string) =>
+    ipcRenderer.invoke(CHANNELS.HISTORY_DELETE_SESSION, sessionId),
   getMetricsSummary: () => ipcRenderer.invoke(CHANNELS.METRICS_SUMMARY),
   resizeHud: (expandedOrHeight: boolean | number) =>
     ipcRenderer.invoke(CHANNELS.WINDOW_RESIZE_HUD, expandedOrHeight),

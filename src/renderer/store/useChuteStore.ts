@@ -2,13 +2,17 @@ import { create } from 'zustand';
 import {
   A11ySnapshot,
   AppSettings,
+  ChuteSkill,
   ExecutedActionRecord,
   ExecutionModeId,
   FailoverChainEntry,
   HudDisplayLevel,
+  InteractionRecord,
   LocalModelCatalogItem,
   LocalModelDownloadProgress,
   LocalModelRuntimeStatus,
+  MemoryCategory,
+  MemoryItem,
   ModeLatencySummary,
   OSCapabilities,
   ProviderConfig,
@@ -16,6 +20,8 @@ import {
   SessionRecord,
   SessionStatus,
   SessionStreamEvent,
+  SkillCategory,
+  StoredActionRecord,
   TtsProviderId,
   TtsVoiceOption,
 } from '../../shared/types';
@@ -26,6 +32,11 @@ interface ChuteUIState {
   settings: AppSettings;
   providers: ProviderConfig[];
   failoverChain: FailoverChainEntry[];
+  memories: MemoryItem[];
+  skills: ChuteSkill[];
+  hubSkills: ChuteSkill[];
+  hubLoading: boolean;
+  learningApp: boolean;
   ttsVoices: TtsVoiceOption[];
   localModelStatus: LocalModelRuntimeStatus | null;
   localModelCatalog: LocalModelCatalogItem[];
@@ -33,6 +44,7 @@ interface ChuteUIState {
   capabilities: OSCapabilities | null;
   metrics: ModeLatencySummary[];
   sessions: SessionRecord[];
+  sessionDetails: Record<string, { interactions: InteractionRecord[]; actions: StoredActionRecord[] }>;
   activeSessionId?: string;
   status: SessionStatus;
   statusMessage: string;
@@ -55,6 +67,18 @@ interface ChuteUIState {
   configureProvider: (id: ProviderId, apiKey?: string, model?: string, baseUrl?: string) => Promise<void>;
   setFailoverChain: (chain: FailoverChainEntry[]) => Promise<void>;
   resetFailoverChain: () => Promise<void>;
+  addMemory: (content: string, category: MemoryCategory, appScope?: string) => Promise<void>;
+  deleteMemory: (id: string) => Promise<void>;
+  toggleSkill: (id: string, enabled: boolean) => Promise<void>;
+  deleteSkill: (id: string) => Promise<void>;
+  learnAppSkill: (appName?: string, goalHint?: string) => Promise<void>;
+  exportSkillJson: (id: string) => Promise<string>;
+  importSkillJson: (jsonText: string) => Promise<void>;
+  searchSkillHub: (query?: string, category?: SkillCategory | 'all') => Promise<void>;
+  publishSkillToHub: (id: string) => Promise<void>;
+  installHubSkill: (skill: ChuteSkill) => Promise<void>;
+  loadSessionDetails: (sessionId: string) => Promise<void>;
+  deleteSession: (sessionId: string) => Promise<void>;
   refreshLocalModels: () => Promise<void>;
   downloadLocalModel: (tag: string) => Promise<void>;
   cancelLocalModelDownload: (tag: string) => Promise<void>;
@@ -62,6 +86,7 @@ interface ChuteUIState {
   useLocalModel: (tag: string) => Promise<void>;
   applyLocalModelProgress: (progress: LocalModelDownloadProgress) => void;
   sendCommand: (prompt: string) => Promise<void>;
+  steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<void>;
   interrupt: () => Promise<void>;
   clearOverlay: () => Promise<void>;
   inspectA11y: () => Promise<void>;
@@ -77,6 +102,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   verifierEnabled: true,
   verifierProvider: 'auto',
   maxAgentSteps: 12,
+  verbosity: 'normal',
+  skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
   dryRun: true,
   guardrailsEnabled: true,
   voiceFeedback: true,
@@ -106,6 +133,11 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     },
   ],
   failoverChain: [],
+  memories: [],
+  skills: [],
+  hubSkills: [],
+  hubLoading: false,
+  learningApp: false,
   ttsVoices: [],
   localModelStatus: null,
   localModelCatalog: [],
@@ -113,6 +145,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   capabilities: null,
   metrics: [],
   sessions: [],
+  sessionDetails: {},
   activeSessionId: undefined,
   status: 'idle',
   statusMessage: 'Ready at the speed of thought. Speak or type a command.',
@@ -129,22 +162,37 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   hydrate: async () => {
     const api = window.chute;
     if (!api) return;
-    const [settings, providers, failoverChain, ttsVoices, localModelStatus, localModelCatalog, capabilities, metrics, sessions] =
-      await Promise.all([
-        api.getSettings(),
-        api.listProviders(),
-        api.getFailoverChain(),
-        api.listTtsVoices(),
-        api.getLocalModelStatus(),
-        api.getLocalModelCatalog(),
-        api.getOSCapabilities(),
-        api.getMetricsSummary(),
-        api.listSessions(15),
-      ]);
+    const [
+      settings,
+      providers,
+      failoverChain,
+      memories,
+      skills,
+      ttsVoices,
+      localModelStatus,
+      localModelCatalog,
+      capabilities,
+      metrics,
+      sessions,
+    ] = await Promise.all([
+      api.getSettings(),
+      api.listProviders(),
+      api.getFailoverChain(),
+      api.listMemories(),
+      api.listSkills(),
+      api.listTtsVoices(),
+      api.getLocalModelStatus(),
+      api.getLocalModelCatalog(),
+      api.getOSCapabilities(),
+      api.getMetricsSummary(),
+      api.listSessions(40),
+    ]);
     set({
       settings,
       providers,
       failoverChain,
+      memories,
+      skills,
       ttsVoices,
       localModelStatus,
       localModelCatalog,
@@ -239,6 +287,128 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     if (!api) return;
     const reset = await api.resetFailoverChain();
     set({ failoverChain: reset, statusMessage: 'Reset failover chain to default free model ladder.' });
+  },
+
+  addMemory: async (content, category, appScope) => {
+    const api = window.chute;
+    if (!api) return;
+    await api.addMemory({ content, category, appScope });
+    const memories = await api.listMemories();
+    set({ memories, statusMessage: 'Saved to persistent memory.' });
+  },
+
+  deleteMemory: async (id) => {
+    const api = window.chute;
+    if (!api) return;
+    await api.deleteMemory(id);
+    const memories = await api.listMemories();
+    set({ memories });
+  },
+
+  toggleSkill: async (id, enabled) => {
+    const api = window.chute;
+    if (!api) return;
+    await api.toggleSkill(id, enabled);
+    const skills = await api.listSkills();
+    set({ skills });
+  },
+
+  deleteSkill: async (id) => {
+    const api = window.chute;
+    if (!api) return;
+    await api.deleteSkill(id);
+    const skills = await api.listSkills();
+    set({ skills, statusMessage: 'Deleted skill.' });
+  },
+
+  learnAppSkill: async (appName, goalHint) => {
+    const api = window.chute;
+    if (!api) return;
+    set({ learningApp: true, statusMessage: `Learning UI & controls for ${appName || 'active app'}...` });
+    try {
+      const learned = await api.learnAppSkill({ appName, goalHint });
+      const skills = await api.listSkills();
+      set({ skills, learningApp: false, statusMessage: `Learned & saved skill "${learned.name}".` });
+    } catch (err) {
+      set({
+        learningApp: false,
+        statusMessage: err instanceof Error ? err.message : 'Failed to learn app.',
+      });
+    }
+  },
+
+  exportSkillJson: async (id) => {
+    const api = window.chute;
+    if (!api) return '';
+    return api.exportSkillJson(id);
+  },
+
+  importSkillJson: async (jsonText) => {
+    const api = window.chute;
+    if (!api) return;
+    const imported = await api.importSkillJson(jsonText);
+    const skills = await api.listSkills();
+    set({ skills, statusMessage: `Imported skill "${imported.name}".` });
+  },
+
+  searchSkillHub: async (query, category) => {
+    const api = window.chute;
+    if (!api) return;
+    set({ hubLoading: true });
+    const res = await api.searchSkillHub({ query, category });
+    set({
+      hubSkills: res.skills,
+      hubLoading: false,
+      statusMessage: res.ok
+        ? `Loaded ${res.skills.length} community skill(s) from Skill Hub.`
+        : res.error || 'Could not reach Skill Hub.',
+    });
+  },
+
+  publishSkillToHub: async (id) => {
+    const api = window.chute;
+    if (!api) return;
+    const res = await api.publishSkillToHub(id);
+    set({
+      statusMessage: res.ok
+        ? `Shared "${res.skill?.name}" to the Community Skill Hub!`
+        : res.error || 'Failed to publish skill.',
+    });
+  },
+
+  installHubSkill: async (skill) => {
+    const api = window.chute;
+    if (!api) return;
+    const installed = await api.installHubSkill(skill);
+    const skills = await api.listSkills();
+    set({ skills, statusMessage: `Installed community skill "${installed.name}".` });
+  },
+
+  loadSessionDetails: async (sessionId) => {
+    const api = window.chute;
+    if (!api) return;
+    const [interactions, actions] = await Promise.all([
+      api.listInteractions(sessionId),
+      api.listActionsForSession(sessionId),
+    ]);
+    set((s) => ({
+      sessionDetails: { ...s.sessionDetails, [sessionId]: { interactions, actions } },
+    }));
+  },
+
+  deleteSession: async (sessionId) => {
+    const api = window.chute;
+    if (!api) return;
+    await api.deleteSession(sessionId);
+    const sessions = await api.listSessions(40);
+    set({ sessions });
+  },
+
+  steerSession: async (instruction, interruptCurrent = false) => {
+    const api = window.chute;
+    const clean = instruction.trim();
+    if (!clean || !api) return;
+    await api.steerSession(clean, interruptCurrent);
   },
 
   refreshLocalModels: async () => {

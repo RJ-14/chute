@@ -1,19 +1,38 @@
 import React, { useState } from 'react';
-import { ShieldCheck, KeyRound, Activity, Cpu, Check, Layers, HardDrive, ExternalLink, Volume2 } from 'lucide-react';
+import {
+  ShieldCheck,
+  KeyRound,
+  Activity,
+  Cpu,
+  Check,
+  Layers,
+  HardDrive,
+  ExternalLink,
+  Volume2,
+  BookOpen,
+  Brain,
+} from 'lucide-react';
 import { useChuteStore } from '../store/useChuteStore';
 import { EXECUTION_MODES } from '../../shared/modes';
-import { ProviderId } from '../../shared/types';
+import { ProviderId, VerbosityLevel } from '../../shared/types';
 import { FailoverChainPanel } from './FailoverChainPanel';
 import { LocalModelsPanel } from './LocalModelsPanel';
 import { VoiceTtsPanel } from './VoiceTtsPanel';
+import { SkillsLibraryPanel } from './SkillsLibraryPanel';
+import { MemoryPanel } from './MemoryPanel';
 
-type SettingsTab = 'failover' | 'local' | 'providers' | 'voice' | 'telemetry';
+type SettingsTab = 'failover' | 'skills' | 'memory' | 'local' | 'providers' | 'voice' | 'telemetry';
 
 export const SettingsDrawer: React.FC = () => {
   const {
     settings,
     providers,
     failoverChain,
+    memories,
+    skills,
+    hubSkills,
+    hubLoading,
+    learningApp,
     ttsVoices,
     localModelStatus,
     localModelCatalog,
@@ -24,6 +43,16 @@ export const SettingsDrawer: React.FC = () => {
     configureProvider,
     setFailoverChain,
     resetFailoverChain,
+    addMemory,
+    deleteMemory,
+    toggleSkill,
+    deleteSkill,
+    learnAppSkill,
+    exportSkillJson,
+    importSkillJson,
+    searchSkillHub,
+    publishSkillToHub,
+    installHubSkill,
     refreshLocalModels,
     downloadLocalModel,
     cancelLocalModelDownload,
@@ -72,11 +101,13 @@ export const SettingsDrawer: React.FC = () => {
   };
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
-    { id: 'failover', label: 'Failover', icon: <Layers className="w-3.5 h-3.5" /> },
-    { id: 'local', label: 'Local AI', icon: <HardDrive className="w-3.5 h-3.5" /> },
-    { id: 'providers', label: 'Keys', icon: <KeyRound className="w-3.5 h-3.5" /> },
-    { id: 'voice', label: 'Voice & Captions', icon: <Volume2 className="w-3.5 h-3.5" /> },
-    { id: 'telemetry', label: 'Telemetry', icon: <Activity className="w-3.5 h-3.5" /> },
+    { id: 'failover', label: 'Failover', icon: <Layers className="w-3 h-3" /> },
+    { id: 'skills', label: 'Skills', icon: <BookOpen className="w-3 h-3" /> },
+    { id: 'memory', label: 'Memory', icon: <Brain className="w-3 h-3" /> },
+    { id: 'local', label: 'Local AI', icon: <HardDrive className="w-3 h-3" /> },
+    { id: 'providers', label: 'Keys', icon: <KeyRound className="w-3 h-3" /> },
+    { id: 'voice', label: 'Voice', icon: <Volume2 className="w-3 h-3" /> },
+    { id: 'telemetry', label: 'Stats', icon: <Activity className="w-3 h-3" /> },
   ];
 
   return (
@@ -119,6 +150,31 @@ export const SettingsDrawer: React.FC = () => {
             onUpdateChain={(chain) => setFailoverChain(chain)}
             onResetChain={() => resetFailoverChain()}
             onGetKey={(providerId, url) => handleJumpToGetKey(providerId, url)}
+          />
+        )}
+
+        {tab === 'skills' && (
+          <SkillsLibraryPanel
+            skills={skills}
+            hubSkills={hubSkills}
+            hubLoading={hubLoading}
+            learningApp={learningApp}
+            onToggleSkill={(id, enabled) => toggleSkill(id, enabled)}
+            onDeleteSkill={(id) => deleteSkill(id)}
+            onLearnApp={(appName, goalHint) => learnAppSkill(appName, goalHint)}
+            onExportSkill={(id) => exportSkillJson(id)}
+            onImportSkill={(json) => importSkillJson(json)}
+            onSearchHub={(q, cat) => searchSkillHub(q, cat)}
+            onPublishToHub={(id) => publishSkillToHub(id)}
+            onInstallHubSkill={(sk) => installHubSkill(sk)}
+          />
+        )}
+
+        {tab === 'memory' && (
+          <MemoryPanel
+            memories={memories}
+            onAdd={(c, cat, scope) => addMemory(c, cat, scope)}
+            onDelete={(id) => deleteMemory(id)}
           />
         )}
 
@@ -301,6 +357,19 @@ export const SettingsDrawer: React.FC = () => {
                     </label>
                   </div>
                 )}
+                <label className="flex items-center justify-between cursor-pointer text-slate-300">
+                  <span>Verbosity Level</span>
+                  <select
+                    aria-label="Verbosity Level"
+                    value={settings.verbosity}
+                    onChange={(e) => updateSettings({ verbosity: e.target.value as VerbosityLevel })}
+                    className="bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-[11px] text-slate-100"
+                  >
+                    <option value="minimal">Minimal</option>
+                    <option value="normal">Normal</option>
+                    <option value="detailed">Detailed Trace</option>
+                  </select>
+                </label>
                 <label className="flex items-center justify-between cursor-pointer text-slate-300">
                   <span>Dry-Run Preview (no real clicks)</span>
                   <input

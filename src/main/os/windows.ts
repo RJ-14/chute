@@ -125,6 +125,33 @@ function Handle-ChuteCommand($cmd) {
         [System.Windows.Forms.SendKeys]::SendWait([string]$cmd.sendKeys)
         return @{ id = $id; ok = $true }
       }
+      'drag' {
+        $steps = 12
+        $dur = if ($cmd.durationMs) { [Math]::Max(80, [Math]::Min(1500, [int]$cmd.durationMs)) } else { 220 }
+        $stepMs = [Math]::Max(8, [int]($dur / $steps))
+        [ChuteWin32]::SetCursorPos([int]$cmd.fromX, [int]$cmd.fromY) | Out-Null
+        [ChuteWin32]::mouse_event([ChuteWin32]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+        for ($si = 1; $si -le $steps; $si++) {
+          $nx = [int]($cmd.fromX + (($cmd.toX - $cmd.fromX) * $si / $steps))
+          $ny = [int]($cmd.fromY + (($cmd.toY - $cmd.fromY) * $si / $steps))
+          [ChuteWin32]::SetCursorPos($nx, $ny) | Out-Null
+          Start-Sleep -Milliseconds $stepMs
+        }
+        [ChuteWin32]::mouse_event([ChuteWin32]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+        return @{ id = $id; ok = $true }
+      }
+      'key_hold' {
+        $vk = [byte]$cmd.vk
+        $dur = [Math]::Max(50, [Math]::Min(2500, [int]$cmd.durationMs))
+        [ChuteWin32]::keybd_event($vk, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds $dur
+        [ChuteWin32]::keybd_event($vk, 0, [ChuteWin32]::KEYUP, [UIntPtr]::Zero)
+        return @{ id = $id; ok = $true }
+      }
+      'clipboard_write' {
+        Set-Clipboard -Value ([string]$cmd.text)
+        return @{ id = $id; ok = $true }
+      }
       'focus_window' {
         $appQ = ([string]$cmd.appName).ToLower()
         $titleQ = ([string]$cmd.titleContains).ToLower()
@@ -262,6 +289,29 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
   }
 }
 `;
+
+function toVirtualKeyCode(key: string): number {
+  const k = key.toLowerCase().trim();
+  const map: Record<string, number> = {
+    arrowup: 0x26,
+    up: 0x26,
+    arrowdown: 0x28,
+    down: 0x28,
+    arrowleft: 0x25,
+    left: 0x25,
+    arrowright: 0x27,
+    right: 0x27,
+    space: 0x20,
+    ' ': 0x20,
+    enter: 0x0d,
+    shift: 0x10,
+    ctrl: 0x11,
+    alt: 0x12,
+  };
+  if (map[k]) return map[k];
+  if (k.length === 1) return k.toUpperCase().charCodeAt(0);
+  return 0x20;
+}
 
 function toSendKeys(keys: string[]): string {
   const modifiers: string[] = [];
@@ -428,6 +478,26 @@ export class WindowsDriver implements OSDriver {
         break;
       case 'hotkey':
         await this.send({ op: 'hotkey', sendKeys: toSendKeys(action.keys) });
+        break;
+      case 'drag':
+        await this.send({
+          op: 'drag',
+          fromX: action.fromX,
+          fromY: action.fromY,
+          toX: action.toX,
+          toY: action.toY,
+          durationMs: action.durationMs ?? 220,
+        });
+        break;
+      case 'key_hold':
+        await this.send({
+          op: 'key_hold',
+          vk: toVirtualKeyCode(action.key),
+          durationMs: action.durationMs,
+        });
+        break;
+      case 'clipboard_write':
+        await this.send({ op: 'clipboard_write', text: action.text });
         break;
       case 'focus_window':
         await this.send({

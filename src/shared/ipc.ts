@@ -1,6 +1,7 @@
 import {
   A11ySnapshot,
   AppSettings,
+  ChuteSkill,
   ExecutionModeId,
   FailoverAttempt,
   FailoverChainEntry,
@@ -9,6 +10,8 @@ import {
   LocalModelCatalogItem,
   LocalModelDownloadProgress,
   LocalModelRuntimeStatus,
+  MemoryCategory,
+  MemoryItem,
   ModeLatencySummary,
   OSCapabilities,
   OverlayState,
@@ -16,6 +19,8 @@ import {
   ProviderId,
   SessionRecord,
   SessionStreamEvent,
+  SkillCategory,
+  StoredActionRecord,
   TtsProviderId,
   TtsSynthesizeResult,
   TtsVoiceOption,
@@ -23,6 +28,7 @@ import {
 
 export const IPC_CHANNELS = {
   SESSION_SEND: 'chute:session:send',
+  SESSION_STEER: 'chute:session:steer',
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   MODE_SET: 'chute:mode:set',
@@ -34,6 +40,19 @@ export const IPC_CHANNELS = {
   FAILOVER_GET: 'chute:failover:get',
   FAILOVER_SET: 'chute:failover:set',
   FAILOVER_RESET: 'chute:failover:reset',
+  MEMORY_LIST: 'chute:memory:list',
+  MEMORY_ADD: 'chute:memory:add',
+  MEMORY_DELETE: 'chute:memory:delete',
+  SKILLS_LIST: 'chute:skills:list',
+  SKILLS_SAVE: 'chute:skills:save',
+  SKILLS_DELETE: 'chute:skills:delete',
+  SKILLS_TOGGLE: 'chute:skills:toggle',
+  SKILLS_LEARN: 'chute:skills:learn',
+  SKILLS_EXPORT: 'chute:skills:export',
+  SKILLS_IMPORT: 'chute:skills:import',
+  SKILLS_HUB_SEARCH: 'chute:skills:hub-search',
+  SKILLS_HUB_PUBLISH: 'chute:skills:hub-publish',
+  SKILLS_HUB_INSTALL: 'chute:skills:hub-install',
   LOCAL_MODELS_STATUS: 'chute:local-models:status',
   LOCAL_MODELS_CATALOG: 'chute:local-models:catalog',
   LOCAL_MODELS_DOWNLOAD: 'chute:local-models:download',
@@ -47,6 +66,8 @@ export const IPC_CHANNELS = {
   OVERLAY_CLEAR: 'chute:overlay:clear',
   HISTORY_SESSIONS: 'chute:history:sessions',
   HISTORY_INTERACTIONS: 'chute:history:interactions',
+  HISTORY_ACTIONS: 'chute:history:actions',
+  HISTORY_DELETE_SESSION: 'chute:history:delete-session',
   METRICS_SUMMARY: 'chute:metrics:summary',
   WINDOW_RESIZE_HUD: 'chute:window:resize-hud',
   WINDOW_SET_HUD_LEVEL: 'chute:window:set-hud-level',
@@ -74,6 +95,7 @@ export interface SendCommandResponse {
   ttfaMs: number;
   totalMs: number;
   actionsCount: number;
+  savedFiles?: string[];
   usedProviderId?: ProviderId;
   usedModel?: string;
   usedModelLabel?: string;
@@ -94,6 +116,7 @@ export interface ConfigureProviderRequest {
 
 export interface ChuteBridgeAPI {
   sendCommand: (req: SendCommandRequest) => Promise<SendCommandResponse>;
+  steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<{ ok: boolean; queued: boolean }>;
   interrupt: () => Promise<{ ok: boolean }>;
   setMode: (mode: ExecutionModeId) => Promise<AppSettings>;
   cycleMode: () => Promise<AppSettings>;
@@ -104,6 +127,19 @@ export interface ChuteBridgeAPI {
   getFailoverChain: () => Promise<FailoverChainEntry[]>;
   setFailoverChain: (chain: FailoverChainEntry[]) => Promise<FailoverChainEntry[]>;
   resetFailoverChain: () => Promise<FailoverChainEntry[]>;
+  listMemories: () => Promise<MemoryItem[]>;
+  addMemory: (req: { content: string; category?: MemoryCategory; appScope?: string }) => Promise<MemoryItem>;
+  deleteMemory: (id: string) => Promise<{ ok: boolean }>;
+  listSkills: () => Promise<ChuteSkill[]>;
+  saveSkill: (skill: Partial<ChuteSkill> & { name: string; appName: string; instructions: string }) => Promise<ChuteSkill>;
+  deleteSkill: (id: string) => Promise<{ ok: boolean }>;
+  toggleSkill: (id: string, enabled: boolean) => Promise<ChuteSkill | null>;
+  learnAppSkill: (req?: { appName?: string; goalHint?: string }) => Promise<ChuteSkill>;
+  exportSkillJson: (id: string) => Promise<string>;
+  importSkillJson: (jsonText: string) => Promise<ChuteSkill>;
+  searchSkillHub: (req?: { query?: string; category?: SkillCategory | 'all' }) => Promise<{ ok: boolean; skills: ChuteSkill[]; error?: string }>;
+  publishSkillToHub: (id: string) => Promise<{ ok: boolean; skill?: ChuteSkill; error?: string }>;
+  installHubSkill: (skill: ChuteSkill) => Promise<ChuteSkill>;
   getLocalModelStatus: () => Promise<LocalModelRuntimeStatus>;
   getLocalModelCatalog: () => Promise<LocalModelCatalogItem[]>;
   downloadLocalModel: (tag: string) => Promise<{ ok: boolean; error?: string }>;
@@ -115,6 +151,8 @@ export interface ChuteBridgeAPI {
   clearOverlay: () => Promise<{ ok: boolean }>;
   listSessions: (limit?: number) => Promise<SessionRecord[]>;
   listInteractions: (sessionId: string) => Promise<InteractionRecord[]>;
+  listActionsForSession: (sessionId: string) => Promise<StoredActionRecord[]>;
+  deleteSession: (sessionId: string) => Promise<{ ok: boolean }>;
   getMetricsSummary: () => Promise<ModeLatencySummary[]>;
   resizeHud: (expandedOrHeight: boolean | number) => Promise<void>;
   setHudLevel: (level: HudDisplayLevel) => Promise<AppSettings>;

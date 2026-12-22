@@ -158,6 +158,34 @@ export class MacOSDriver implements OSDriver {
         await execFileAsync('open', args);
         break;
       }
+      case 'drag': {
+        await runJxa(`
+          ObjC.import('CoreGraphics');
+          const p1 = $.CGPointMake(${Math.round(action.fromX)}, ${Math.round(action.fromY)});
+          const p2 = $.CGPointMake(${Math.round(action.toX)}, ${Math.round(action.toY)});
+          $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, p1, $.kCGMouseButtonLeft));
+          $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDragged, p2, $.kCGMouseButtonLeft));
+          $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, p2, $.kCGMouseButtonLeft));
+        `);
+        break;
+      }
+      case 'key_hold': {
+        await runJxa(`
+          const se = Application('System Events');
+          se.keyDown(${JSON.stringify(action.key)});
+          delay(${Math.max(0.05, Math.min(2.5, action.durationMs / 1000))});
+          se.keyUp(${JSON.stringify(action.key)});
+        `);
+        break;
+      }
+      case 'clipboard_write': {
+        await runJxa(`
+          const app = Application.currentApplication();
+          app.includeStandardAdditions = true;
+          app.setTheClipboardTo(${JSON.stringify(action.text)});
+        `);
+        break;
+      }
       case 'wait':
         await new Promise((r) => setTimeout(r, action.ms));
         break;

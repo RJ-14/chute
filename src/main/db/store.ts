@@ -4,13 +4,18 @@ import crypto from 'node:crypto';
 import initSqlJs, { Database, SqlJsStatic } from 'sql.js';
 import {
   AppSettings,
+  ChuteSkill,
   ComputerAction,
   ExecutionModeId,
   InteractionRecord,
+  MemoryCategory,
+  MemoryItem,
   ModeLatencySummary,
   ProviderId,
   SessionRecord,
+  StoredActionRecord,
 } from '../../shared/types';
+import { BUILTIN_SKILLS } from '../skills/builtins';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   activeMode: 'hybrid',
@@ -19,6 +24,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   verifierEnabled: true,
   verifierProvider: 'auto',
   maxAgentSteps: 12,
+  verbosity: 'normal',
+  skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
   dryRun: true,
   guardrailsEnabled: true,
   voiceFeedback: true,
@@ -116,14 +123,77 @@ export class LocalStore {
         updated_at INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS memories (
+        id TEXT PRIMARY KEY,
+        category TEXT NOT NULL,
+        content TEXT NOT NULL,
+        app_scope TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS skills (
+        id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL,
+        name TEXT NOT NULL,
+        app_name TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        category TEXT NOT NULL,
+        description TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        shortcuts_json TEXT NOT NULL,
+        ui_hints_json TEXT,
+        author TEXT NOT NULL,
+        version TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        source TEXT NOT NULL DEFAULT 'builtin',
+        downloads INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_interactions_session_created
         ON interactions(session_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_actions_interaction
         ON actions(interaction_id, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_metrics_mode_created
         ON metrics(mode, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_memories_updated
+        ON memories(updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_skills_app
+        ON skills(app_name, enabled);
     `);
+    this.seedBuiltinSkills();
     this.persist();
+  }
+
+  private seedBuiltinSkills(): void {
+    for (const skill of BUILTIN_SKILLS) {
+      this.db.run(
+        `INSERT OR IGNORE INTO skills
+          (id, slug, name, app_name, platform, category, description, instructions, shortcuts_json, ui_hints_json, author, version, enabled, source, downloads, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          skill.id,
+          skill.slug,
+          skill.name,
+          skill.appName,
+          skill.platform,
+          skill.category,
+          skill.description,
+          skill.instructions,
+          JSON.stringify(skill.shortcuts),
+          JSON.stringify(skill.uiHints ?? []),
+          skill.author,
+          skill.version,
+          skill.enabled ? 1 : 0,
+          skill.source,
+          skill.downloads ?? 0,
+          skill.createdAt,
+          skill.updatedAt,
+        ],
+      );
+    }
   }
 
   private persist(): void {
@@ -328,6 +398,228 @@ export class LocalStore {
     );
     this.persist();
     return id;
+  }
+
+  listActionsForSession(sessionId: string): StoredActionRecord[] {
+    const stmt = this.db.prepare(`
+      SELECT a.id, a.interaction_id, a.type, a.payload_json, a.status, a.duration_ms, a.error, a.created_at
+      FROM actions a
+      INNER JOIN interactions i ON i.id = a.interaction_id
+      WHERE i.session_id = ?
+      ORDER BY a.created_at ASC
+    `);
+    stmt.bind([sessionId]);
+    const rows: StoredActionRecord[] = [];
+    while (stmt.step()) {
+      const r = stmt.getAsObject() as Record<string, unknown>;
+      let payload: ComputerAction = { type: 'wait', ms: 0 };
+      try {
+        payload = JSON.parse(String(r.payload_json)) as ComputerAction;
+      } catch {
+        // Ignore malformed payload
+      }
+      rows.push({
+        id: String(r.id),
+        interactionId: String(r.interaction_id),
+        type: String(r.type),
+        payload,
+        status: String(r.status),
+        durationMs: Number(r.duration_ms),
+        error: r.error ? String(r.error) : undefined,
+        createdAt: Number(r.created_at),
+      });
+    }
+    stmt.free();
+    return rows;
+  }
+
+  deleteSession(sessionId: string): void {
+    this.db.run('DELETE FROM actions WHERE interaction_id IN (SELECT id FROM interactions WHERE session_id = ?)', [
+      sessionId,
+    ]);
+    this.db.run('DELETE FROM interactions WHERE session_id = ?', [sessionId]);
+    this.db.run('DELETE FROM sessions WHERE id = ?', [sessionId]);
+    this.persist();
+  }
+
+  // ---- Persistent Memory System ----
+
+  listMemories(limit = 50): MemoryItem[] {
+    const stmt = this.db.prepare(
+      'SELECT id, category, content, app_scope, created_at, updated_at FROM memories ORDER BY updated_at DESC LIMIT ?',
+    );
+    stmt.bind([limit]);
+    const rows: MemoryItem[] = [];
+    while (stmt.step()) {
+      const r = stmt.getAsObject() as Record<string, unknown>;
+      rows.push({
+        id: String(r.id),
+        category: r.category as MemoryCategory,
+        content: String(r.content),
+        appScope: r.app_scope ? String(r.app_scope) : undefined,
+        createdAt: Number(r.created_at),
+        updatedAt: Number(r.updated_at),
+      });
+    }
+    stmt.free();
+    return rows;
+  }
+
+  addMemory(content: string, category: MemoryCategory = 'fact', appScope?: string): MemoryItem {
+    const clean = content.trim().slice(0, 600);
+    // Avoid exact duplicates
+    const existing = this.listMemories(100).find(
+      (m) => m.content.toLowerCase() === clean.toLowerCase(),
+    );
+    if (existing) return existing;
+
+    const now = Date.now();
+    const item: MemoryItem = {
+      id: crypto.randomUUID(),
+      category,
+      content: clean,
+      appScope: appScope?.trim() || undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.db.run(
+      `INSERT INTO memories (id, category, content, app_scope, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [item.id, item.category, item.content, item.appScope ?? null, item.createdAt, item.updatedAt],
+    );
+    this.persist();
+    return item;
+  }
+
+  deleteMemory(id: string): void {
+    this.db.run('DELETE FROM memories WHERE id = ?', [id]);
+    this.persist();
+  }
+
+  // ---- App Skills Library ----
+
+  listSkills(): ChuteSkill[] {
+    const stmt = this.db.prepare(
+      `SELECT id, slug, name, app_name, platform, category, description, instructions,
+              shortcuts_json, ui_hints_json, author, version, enabled, source, downloads,
+              created_at, updated_at
+       FROM skills ORDER BY enabled DESC, updated_at DESC`,
+    );
+    const rows: ChuteSkill[] = [];
+    while (stmt.step()) {
+      const r = stmt.getAsObject() as Record<string, unknown>;
+      rows.push({
+        id: String(r.id),
+        slug: String(r.slug),
+        name: String(r.name),
+        appName: String(r.app_name),
+        platform: r.platform as ChuteSkill['platform'],
+        category: r.category as ChuteSkill['category'],
+        description: String(r.description),
+        instructions: String(r.instructions),
+        shortcuts: JSON.parse(String(r.shortcuts_json || '[]')),
+        uiHints: JSON.parse(String(r.ui_hints_json || '[]')),
+        author: String(r.author),
+        version: String(r.version),
+        enabled: Number(r.enabled) === 1,
+        source: r.source as ChuteSkill['source'],
+        downloads: Number(r.downloads || 0),
+        createdAt: Number(r.created_at),
+        updatedAt: Number(r.updated_at),
+      });
+    }
+    stmt.free();
+    return rows;
+  }
+
+  saveSkill(input: Partial<ChuteSkill> & { name: string; appName: string; instructions: string }): ChuteSkill {
+    const now = Date.now();
+    const id = input.id || crypto.randomUUID();
+    const slug =
+      input.slug ||
+      input.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') ||
+      id.slice(0, 8);
+
+    const skill: ChuteSkill = {
+      id,
+      slug,
+      name: input.name.trim(),
+      appName: input.appName.trim(),
+      platform: input.platform || 'all',
+      category: input.category || 'productivity',
+      description: input.description?.trim() || `Skill for controlling ${input.appName}`,
+      instructions: input.instructions.trim(),
+      shortcuts: input.shortcuts ?? [],
+      uiHints: input.uiHints ?? [],
+      author: input.author?.trim() || 'Local User',
+      version: input.version || '1.0.0',
+      enabled: input.enabled ?? true,
+      source: input.source || 'learned',
+      downloads: input.downloads ?? 0,
+      createdAt: input.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    this.db.run(
+      `INSERT INTO skills
+        (id, slug, name, app_name, platform, category, description, instructions, shortcuts_json, ui_hints_json, author, version, enabled, source, downloads, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+        slug = excluded.slug,
+        name = excluded.name,
+        app_name = excluded.app_name,
+        platform = excluded.platform,
+        category = excluded.category,
+        description = excluded.description,
+        instructions = excluded.instructions,
+        shortcuts_json = excluded.shortcuts_json,
+        ui_hints_json = excluded.ui_hints_json,
+        author = excluded.author,
+        version = excluded.version,
+        enabled = excluded.enabled,
+        source = excluded.source,
+        downloads = excluded.downloads,
+        updated_at = excluded.updated_at`,
+      [
+        skill.id,
+        skill.slug,
+        skill.name,
+        skill.appName,
+        skill.platform,
+        skill.category,
+        skill.description,
+        skill.instructions,
+        JSON.stringify(skill.shortcuts),
+        JSON.stringify(skill.uiHints ?? []),
+        skill.author,
+        skill.version,
+        skill.enabled ? 1 : 0,
+        skill.source,
+        skill.downloads ?? 0,
+        skill.createdAt,
+        skill.updatedAt,
+      ],
+    );
+    this.persist();
+    return skill;
+  }
+
+  toggleSkill(id: string, enabled: boolean): ChuteSkill | null {
+    this.db.run('UPDATE skills SET enabled = ?, updated_at = ? WHERE id = ?', [
+      enabled ? 1 : 0,
+      Date.now(),
+      id,
+    ]);
+    this.persist();
+    return this.listSkills().find((s) => s.id === id) ?? null;
+  }
+
+  deleteSkill(id: string): void {
+    this.db.run('DELETE FROM skills WHERE id = ?', [id]);
+    this.persist();
   }
 
   recordMetric(

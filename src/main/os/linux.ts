@@ -137,6 +137,38 @@ export class LinuxDriver implements OSDriver {
         await execFileAsync(cmd, [action.url]).catch(() => execFileAsync('xdg-open', [action.url]));
         break;
       }
+      case 'drag': {
+        if (!this.isWayland) {
+          await execFileAsync('xdotool', [
+            'mousemove',
+            String(Math.round(action.fromX)),
+            String(Math.round(action.fromY)),
+            'mousedown',
+            '1',
+            'mousemove',
+            '--sync',
+            String(Math.round(action.toX)),
+            String(Math.round(action.toY)),
+            'mouseup',
+            '1',
+          ]);
+        }
+        break;
+      }
+      case 'key_hold': {
+        if (!this.isWayland) {
+          await execFileAsync('xdotool', ['keydown', action.key]);
+          await new Promise((r) => setTimeout(r, Math.max(50, Math.min(2500, action.durationMs))));
+          await execFileAsync('xdotool', ['keyup', action.key]);
+        }
+        break;
+      }
+      case 'clipboard_write': {
+        await execFileAsync('sh', ['-c', `printf %s ${JSON.stringify(action.text)} | xclip -selection clipboard`]).catch(
+          () => {},
+        );
+        break;
+      }
       case 'wait':
         await new Promise((r) => setTimeout(r, action.ms));
         break;

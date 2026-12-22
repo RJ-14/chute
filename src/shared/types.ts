@@ -2,13 +2,60 @@ export type ExecutionModeId = 'hybrid' | 'live-stream' | 'fast-path';
 
 export type ProviderId =
   | 'gemini-live'
+  | 'gemini-pro'
   | 'groq-free'
   | 'openrouter-free'
   | 'github-free'
   | 'openai-realtime'
   | 'anthropic'
+  | 'deepseek'
+  | 'xai-grok'
+  | 'mistral'
+  | 'perplexity'
+  | 'together'
+  | 'custom-openai'
   | 'ollama-local'
   | 'demo-instant';
+
+export type VerbosityLevel = 'minimal' | 'normal' | 'detailed';
+
+export type MemoryCategory = 'preference' | 'fact' | 'app-note' | 'workflow';
+
+export interface MemoryItem {
+  id: string;
+  category: MemoryCategory;
+  content: string;
+  appScope?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SkillCategory = 'creative' | 'browser' | 'game' | 'productivity' | 'dev' | 'other';
+
+export interface SkillShortcut {
+  keys: string;
+  action: string;
+}
+
+export interface ChuteSkill {
+  id: string;
+  slug: string;
+  name: string;
+  appName: string;
+  platform: 'all' | OSPlatform;
+  category: SkillCategory;
+  description: string;
+  instructions: string;
+  shortcuts: SkillShortcut[];
+  uiHints?: string[];
+  author: string;
+  version: string;
+  enabled: boolean;
+  source: 'builtin' | 'learned' | 'community' | 'imported';
+  downloads?: number;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export type SessionStatus =
   | 'idle'
@@ -71,11 +118,16 @@ export interface A11ySnapshot {
 export type ComputerAction =
   | { type: 'move'; x: number; y: number; label?: string }
   | { type: 'click'; x: number; y: number; button?: 'left' | 'right' | 'double'; elementId?: string; label?: string }
+  | { type: 'drag'; fromX: number; fromY: number; toX: number; toY: number; durationMs?: number; label?: string }
+  | { type: 'key_hold'; key: string; durationMs: number }
   | { type: 'type'; text: string; pressEnter?: boolean }
   | { type: 'hotkey'; keys: string[] }
   | { type: 'scroll'; x: number; y: number; deltaY: number }
   | { type: 'focus_window'; appName: string; titleContains?: string }
   | { type: 'open_url'; url: string; browser?: string }
+  | { type: 'clipboard_write'; text: string }
+  | { type: 'save_document'; filename: string; content: string; format?: 'md' | 'txt' | 'json' }
+  | { type: 'remember'; content: string; category?: MemoryCategory; appScope?: string }
   | { type: 'annotate'; bounds: BoundingBox; label: string; color?: string }
   | { type: 'highlight_element'; elementId: string; label?: string }
   | { type: 'wait'; ms: number }
@@ -219,6 +271,8 @@ export interface AppSettings {
   verifierEnabled: boolean;
   verifierProvider: ProviderId | 'auto';
   maxAgentSteps: number;
+  verbosity: VerbosityLevel;
+  skillHubUrl: string;
   dryRun: boolean;
   guardrailsEnabled: boolean;
   voiceFeedback: boolean;
@@ -231,6 +285,17 @@ export interface AppSettings {
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;
+}
+
+export interface StoredActionRecord {
+  id: string;
+  interactionId: string;
+  type: string;
+  payload: ComputerAction;
+  status: string;
+  durationMs: number;
+  error?: string;
+  createdAt: number;
 }
 
 export interface SessionRecord {

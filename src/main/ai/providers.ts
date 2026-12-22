@@ -1,9 +1,11 @@
 import {
   A11ySnapshot,
+  ChuteSkill,
   ComputerAction,
   ExecutionModeId,
   FailoverAttempt,
   FailoverChainEntry,
+  MemoryItem,
   ProviderConfig,
   ProviderId,
 } from '../../shared/types';
@@ -18,6 +20,9 @@ export interface PlanRequest {
   stepNumber?: number;
   previousSteps?: string[];
   verifierFeedback?: string;
+  liveSteering?: string[];
+  memories?: MemoryItem[];
+  activeSkills?: ChuteSkill[];
   signal: AbortSignal;
 }
 
@@ -145,11 +150,11 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'openai-realtime',
-    name: 'OpenAI (GPT-4o / Realtime)',
-    defaultModel: 'gpt-4o-mini',
+    name: 'OpenAI Pro (GPT-4o / o4-mini)',
+    defaultModel: 'gpt-4o',
     defaultBaseUrl: 'https://api.openai.com/v1',
     apiKeyUrl: 'https://platform.openai.com/api-keys',
-    keyHint: 'Create a key in OpenAI Platform (pay-as-you-go).',
+    keyHint: 'OpenAI API key — supports GPT-4o, GPT-4.1, and o4-mini.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -157,14 +162,97 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'anthropic',
-    name: 'Anthropic Claude (Computer Use)',
-    defaultModel: 'claude-3-7-sonnet-latest',
+    name: 'Anthropic Claude Pro (Sonnet 4 / Opus 4)',
+    defaultModel: 'claude-sonnet-4-20250514',
     defaultBaseUrl: 'https://api.anthropic.com/v1',
     apiKeyUrl: 'https://console.anthropic.com/settings/keys',
-    keyHint: 'Create a key in Anthropic Console (pay-as-you-go).',
+    keyHint: 'Anthropic Console key — top-tier computer use & reasoning.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
+    id: 'gemini-pro',
+    name: 'Google Gemini Pro (3.1 Pro Preview)',
+    defaultModel: 'gemini-3.1-pro-preview',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    apiKeyUrl: 'https://aistudio.google.com/apikey',
+    keyHint: 'Google AI Studio Pro / Paid tier — maximum multimodal reasoning.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek (V3 / R1)',
+    defaultModel: 'deepseek-chat',
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
+    apiKeyUrl: 'https://platform.deepseek.com/api_keys',
+    keyHint: 'DeepSeek API key — ultra-low-cost frontier reasoning.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
+    supportsFastPath: true,
+  },
+  {
+    id: 'xai-grok',
+    name: 'xAI Grok (Grok 3 / Vision)',
+    defaultModel: 'grok-3',
+    defaultBaseUrl: 'https://api.x.ai/v1',
+    apiKeyUrl: 'https://console.x.ai/',
+    keyHint: 'xAI Console key — fast Grok 3 & vision models.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral AI (Mistral Large / Pixtral)',
+    defaultModel: 'mistral-large-latest',
+    defaultBaseUrl: 'https://api.mistral.ai/v1',
+    apiKeyUrl: 'https://console.mistral.ai/api-keys/',
+    keyHint: 'Mistral La Plateforme API key (free experimentation & Pro tiers).',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
+    id: 'perplexity',
+    name: 'Perplexity (Sonar Pro)',
+    defaultModel: 'sonar-pro',
+    defaultBaseUrl: 'https://api.perplexity.ai',
+    apiKeyUrl: 'https://www.perplexity.ai/settings/api',
+    keyHint: 'Perplexity API key — live web-grounded answers & research.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: false,
+    supportsFastPath: true,
+  },
+  {
+    id: 'together',
+    name: 'Together AI (Llama 4 / Qwen)',
+    defaultModel: 'meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8',
+    defaultBaseUrl: 'https://api.together.xyz/v1',
+    apiKeyUrl: 'https://api.together.xyz/settings/api-keys',
+    keyHint: 'Together AI key — fast hosted open-weight frontier models.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
+    id: 'custom-openai',
+    name: 'Custom OpenAI-Compatible (Pro Proxy / LiteLLM)',
+    defaultModel: 'gpt-4o',
+    defaultBaseUrl: 'http://localhost:4000/v1',
+    keyHint: 'Any OpenAI-compatible endpoint (LiteLLM, Azure, vLLM, LM Studio, or Pro proxy).',
+    isFreeTier: false,
+    requiresApiKey: false,
+    supportsLiveAudioVideo: true,
     supportsFastPath: true,
   },
 ];
@@ -237,26 +325,31 @@ Infer the user's true goal and either answer their question directly from the sc
 Respond ONLY with valid JSON matching this schema:
 {
   "summary": "short status or spoken summary",
-  "answer": "optional clear textual answer to display in Live Captions (e.g. exact analytics numbers, visits, or findings from the screen)",
+  "answer": "optional clear textual answer to display in Live Captions (e.g. exact analytics numbers, summaries, or saved file path)",
   "done": true,
   "actions": [
     { "type": "focus_window", "appName": "chrome", "titleContains": "optional" },
     { "type": "open_url", "url": "https://analytics.google.com", "browser": "chrome" },
     { "type": "annotate", "bounds": { "x": 100, "y": 100, "width": 120, "height": 36 }, "label": "Target", "color": "#38bdf8" },
     { "type": "click", "x": 160, "y": 118, "button": "left", "elementId": "optional-id", "label": "Target" },
+    { "type": "drag", "fromX": 200, "fromY": 400, "toX": 520, "toY": 400, "durationMs": 250, "label": "Scrub timeline" },
+    { "type": "key_hold", "key": "ArrowRight", "durationMs": 300 },
     { "type": "type", "text": "hello", "pressEnter": true },
     { "type": "hotkey", "keys": ["ctrl", "l"] },
+    { "type": "clipboard_write", "text": "long text to paste" },
+    { "type": "save_document", "filename": "summary.md", "content": "# Summary\\n...", "format": "md" },
+    { "type": "remember", "content": "User prefers 7-day analytics window", "category": "preference", "appScope": "chrome" },
     { "type": "scroll", "x": 500, "y": 500, "deltaY": 240 },
     { "type": "wait", "ms": 500 },
     { "type": "speak", "text": "Done!" }
   ]
 }
 Rules:
-- If the user asks a question about what is on screen (e.g., how many visits a page had, analytics metrics, text on screen), read the screenshot and Accessibility Tree and put a clear, concise answer in "answer" (and "summary").
-- If the user mentions an open app (e.g., Chrome, VS Code, Slack), use "focus_window" or "open_url" first.
-- If the task requires multiple stages (e.g., open a site -> wait for load -> read analytics numbers), execute the current stage and set "done": false so you get a fresh screen & Accessibility Tree on the next step.
-- Set "done": true once the goal is achieved or you have answered the user's question.
-- Prefer exact coordinates from the provided Accessibility Tree when clicking UI elements.`;
+- If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
+- If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
+- If Live User Steering instructions are present, prioritize them immediately without losing track of the main goal.
+- If the user reveals a durable preference or recurring fact, you may emit a "remember" action.
+- Set "done": false when more stages are needed after the UI updates; set "done": true once achieved.`;
 
 const VERIFIER_SYSTEM_PROMPT = `You are Chute's independent Supervisor/Verifier model.
 Your job is to inspect the CURRENT screen/Accessibility Tree and judge strictly whether the user's goal has ACTUALLY been achieved.
@@ -278,8 +371,32 @@ function buildUserContext(req: PlanRequest): string {
     `Step: ${req.stepNumber ?? 1}`,
     `User Goal: ${req.prompt}`,
   ];
+  if (req.liveSteering && req.liveSteering.length > 0) {
+    parts.push(
+      `LIVE USER STEERING (FOLLOW IMMEDIATELY):\n${req.liveSteering.map((s) => `- ${s}`).join('\n')}`,
+    );
+  }
   if (req.verifierFeedback) {
     parts.push(`SUPERVISOR VERIFIER STEERING (IMPORTANT - FOLLOW THIS TO FINISH THE TASK):\n${req.verifierFeedback}`);
+  }
+  if (req.activeSkills && req.activeSkills.length > 0) {
+    const skillText = req.activeSkills
+      .map(
+        (sk) =>
+          `[${sk.name} (${sk.appName})]: ${sk.instructions}${
+            sk.shortcuts.length ? ` | Shortcuts: ${sk.shortcuts.map((s) => `${s.keys}=${s.action}`).join(', ')}` : ''
+          }`,
+      )
+      .join('\n');
+    parts.push(`ACTIVE APP SKILLS:\n${skillText}`);
+  }
+  if (req.memories && req.memories.length > 0) {
+    parts.push(
+      `USER MEMORY & PREFERENCES:\n${req.memories
+        .slice(0, 12)
+        .map((m) => `- (${m.category}${m.appScope ? `/${m.appScope}` : ''}) ${m.content}`)
+        .join('\n')}`,
+    );
   }
   if (req.previousSteps && req.previousSteps.length > 0) {
     parts.push(`Completed Previous Steps:\n${req.previousSteps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
@@ -693,6 +810,49 @@ export class AIProviderRegistry {
     return this.planSingle(providerId, req, cfg?.model, cfg?.baseUrl);
   }
 
+  async synthesizeSkillJson(
+    prompt: string,
+    screenshotBase64: string | undefined,
+    autoFailover: boolean,
+    preferredProviderId: ProviderId,
+  ): Promise<Record<string, unknown> | null> {
+    const providerMap = new Map(this.listProviders().map((p) => [p.id, p]));
+    const candidates = autoFailover
+      ? this.getFailoverChain()
+          .filter((e) => e.enabled && e.providerId !== 'demo-instant')
+          .map((e) => ({
+            providerId: e.providerId,
+            model: e.model,
+            baseUrl: e.baseUrl || providerMap.get(e.providerId)?.baseUrl,
+          }))
+      : [
+          {
+            providerId: preferredProviderId,
+            model: providerMap.get(preferredProviderId)?.model,
+            baseUrl: providerMap.get(preferredProviderId)?.baseUrl,
+          },
+        ];
+
+    const controller = new AbortController();
+    for (const c of candidates) {
+      const cfg = providerMap.get(c.providerId);
+      if (!cfg || (cfg.requiresApiKey && !cfg.hasApiKey)) continue;
+      try {
+        const raw = await this.callModelRaw(
+          c.providerId,
+          'You are an expert UI analyst. Synthesize a concise, structured Chute App Skill JSON from the provided UI tree and optional screenshot. Return ONLY valid JSON.',
+          prompt,
+          { model: c.model, baseUrl: c.baseUrl, screenshotBase64, signal: controller.signal },
+        );
+        const match = raw.match(/\{[\s\S]*\}/);
+        if (match) return JSON.parse(match[0]) as Record<string, unknown>;
+      } catch {
+        // Try next candidate
+      }
+    }
+    return null;
+  }
+
   /**
    * Separate Supervisor/Verifier model that checks whether the current screen/output
    * genuinely satisfies the user's goal, and if not returns concrete steering instructions.
@@ -822,7 +982,7 @@ export class AIProviderRegistry {
 
     const includeImage = Boolean(opts.screenshotBase64) && cfg.supportsLiveAudioVideo;
 
-    if (providerId === 'gemini-live') {
+    if (providerId === 'gemini-live' || providerId === 'gemini-pro') {
       const parts: Array<Record<string, unknown>> = [{ text: `${systemPrompt}\n\n${userPrompt}` }];
       if (includeImage && opts.screenshotBase64) {
         parts.push({ inline_data: { mime_type: 'image/jpeg', data: opts.screenshotBase64 } });
@@ -930,7 +1090,7 @@ export class AIProviderRegistry {
     const userContext = buildUserContext(req);
     const includeImage = req.mode !== 'fast-path' && Boolean(req.screenshotBase64) && cfg.supportsLiveAudioVideo;
 
-    if (providerId === 'gemini-live') {
+    if (providerId === 'gemini-live' || providerId === 'gemini-pro') {
       const parts: Array<Record<string, unknown>> = [{ text: `${SYSTEM_PROMPT}\n\n${userContext}` }];
       if (includeImage && req.screenshotBase64) {
         parts.push({

@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   A11ySnapshot,
   ComputerAction,
@@ -13,24 +16,31 @@ import { SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
 import { LocalStore } from '../db/store';
 import { OSDriver } from '../os/driver';
 import { AIProviderRegistry } from '../ai/providers';
+import { SkillManager } from '../skills/manager';
 import { evaluateGuardrail } from '../security/guardrails';
 
 export interface OrchestratorHooks {
   onSessionEvent?: (event: SessionStreamEvent) => void;
   onOverlayUpdate?: (state: OverlayState) => void;
   captureScreenshotBase64?: () => Promise<string | undefined>;
+  documentsDir?: string;
 }
 
 export class SessionOrchestrator {
   private currentAbort: AbortController | null = null;
+  private stepAbort: AbortController | null = null;
+  private liveSteeringQueue: string[] = [];
   private overlayState: OverlayState;
+  private skills?: SkillManager;
 
   constructor(
     private store: LocalStore,
     private osDriver: OSDriver,
     private providers: AIProviderRegistry,
     private hooks: OrchestratorHooks = {},
+    skills?: SkillManager,
   ) {
+    this.skills = skills;
     this.overlayState = {
       active: false,
       mode: 'hybrid',
@@ -38,6 +48,42 @@ export class SessionOrchestrator {
       cursor: { visible: false, x: 0, y: 0, clicking: false },
       annotations: [],
     };
+  }
+
+  /**
+   * Mid-flight user steering: queues an instruction into the active agent loop.
+   * When interruptCurrent is false, Chute finishes the current atomic action and applies the
+   * steering immediately on the next cycle without killing flow.
+   * When interruptCurrent is true, aborts the current in-flight model step immediately and pivots.
+   */
+  queueSteering(instruction: string, interruptCurrent = false): boolean {
+    const clean = instruction.trim();
+    if (!clean || !this.currentAbort) return false;
+    this.liveSteeringQueue.push(clean);
+    if (interruptCurrent && this.stepAbort) {
+      this.stepAbort.abort(new Error('Live user steer pivot'));
+    }
+    this.hooks.onSessionEvent?.({
+      sessionId: 'active',
+      mode: this.store.getSettings().activeMode,
+      status: 'thinking',
+      message: interruptCurrent ? `Pivoting immediately: "${clean}"` : `Queued steering: "${clean}"`,
+      timestamp: Date.now(),
+    });
+    return true;
+  }
+
+  private saveDocumentToDisk(filename: string, content: string, format?: 'md' | 'txt' | 'json'): string {
+    const baseDir = this.hooks.documentsDir || path.join(os.homedir(), 'Documents', 'Chute');
+    if (!fs.existsSync(baseDir)) {
+      fs.mkdirSync(baseDir, { recursive: true });
+    }
+    const ext = format || (path.extname(filename).replace('.', '') as 'md' | 'txt' | 'json') || 'md';
+    const rawBase = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const finalName = rawBase.endsWith(`.${ext}`) ? rawBase : `${rawBase}.${ext}`;
+    const fullPath = path.join(baseDir, finalName);
+    fs.writeFileSync(fullPath, content, 'utf8');
+    return fullPath;
   }
 
   getOverlayState(): OverlayState {
@@ -133,6 +179,8 @@ export class SessionOrchestrator {
     try {
       const MAX_STEPS = Math.max(1, Math.min(20, settings.maxAgentSteps || 12));
       const previousSteps: string[] = [];
+      const savedFiles: string[] = [];
+      this.liveSteeringQueue = [];
       let verifierFeedback: string | undefined;
       let verified = false;
       let verifierModelLabel: string | undefined;
@@ -153,6 +201,14 @@ export class SessionOrchestrator {
       for (let step = 1; step <= MAX_STEPS; step++) {
         if (signal.aborted) throw new Error('Interrupted');
         stepsExecuted = step;
+
+        const stepController = new AbortController();
+        this.stepAbort = stepController;
+        const onRunAbort = () => stepController.abort(new Error('Interrupted'));
+        signal.addEventListener('abort', onRunAbort, { once: true });
+
+        // Drain any live user steering notes queued without interrupting flow
+        const liveSteering = this.liveSteeringQueue.splice(0, this.liveSteeringQueue.length);
 
         // Phase 1: Mode-aware speculative context capture
         let a11ySnapshot: A11ySnapshot | undefined;
@@ -177,36 +233,62 @@ export class SessionOrchestrator {
         await Promise.all(tasks);
         if (signal.aborted) throw new Error('Interrupted');
 
-        emit({
-          status: 'thinking',
-          message:
-            verifierFeedback
-              ? `Step ${step}: Acting on verifier steering...`
-              : step > 1
-                ? `Step ${step}: Observing updated screen...`
-                : a11ySnapshot
-                  ? `Indexed ${a11ySnapshot.nodes.length} UI elements (${a11ySnapshot.captureDurationMs}ms)`
-                  : 'Streaming visual context to model...',
-          a11yCount: a11ySnapshot?.nodes.length ?? 0,
-        });
+        const activeSkills = this.skills
+          ? this.skills.findRelevantSkills(req.prompt, a11ySnapshot?.windowTitle, a11ySnapshot?.processName)
+          : [];
+        const memories = this.store.listMemories(12);
+
+        if (settings.verbosity !== 'minimal' || step === 1) {
+          emit({
+            status: 'thinking',
+            message:
+              liveSteering.length > 0
+                ? `Step ${step}: Applying live user steering ("${liveSteering[0]}")...`
+                : verifierFeedback
+                  ? `Step ${step}: Acting on verifier steering...`
+                  : step > 1
+                    ? `Step ${step}: Observing updated screen...`
+                    : a11ySnapshot
+                      ? `Indexed ${a11ySnapshot.nodes.length} UI elements (${a11ySnapshot.captureDurationMs}ms)${
+                          activeSkills.length ? ` · ${activeSkills.length} skill(s)` : ''
+                        }`
+                      : 'Streaming visual context to model...',
+            a11yCount: a11ySnapshot?.nodes.length ?? 0,
+          });
+        }
 
         // Phase 2: Plan actions with failover chain or single active provider
-        const plan = await this.providers.planWithFailover(
-          {
-            prompt: req.prompt,
-            mode,
-            a11y: a11ySnapshot,
-            screenshotBase64,
-            stepNumber: step,
-            previousSteps,
-            verifierFeedback,
-            signal,
-          },
-          {
-            autoFailover: settings.autoFailover,
-            preferredProviderId: settings.activeProvider,
-          },
-        );
+        let plan;
+        try {
+          plan = await this.providers.planWithFailover(
+            {
+              prompt: req.prompt,
+              mode,
+              a11y: a11ySnapshot,
+              screenshotBase64,
+              stepNumber: step,
+              previousSteps,
+              verifierFeedback,
+              liveSteering,
+              memories,
+              activeSkills,
+              signal: stepController.signal,
+            },
+            {
+              autoFailover: settings.autoFailover,
+              preferredProviderId: settings.activeProvider,
+            },
+          );
+        } catch (stepErr) {
+          signal.removeEventListener('abort', onRunAbort);
+          // If only the step was aborted by live user steer pivot, immediately continue to next step!
+          if (!signal.aborted && stepController.signal.aborted && this.liveSteeringQueue.length > 0) {
+            continue;
+          }
+          throw stepErr;
+        }
+        signal.removeEventListener('abort', onRunAbort);
+        this.stepAbort = null;
         verifierFeedback = undefined;
 
         if (signal.aborted) throw new Error('Interrupted');
@@ -285,7 +367,21 @@ export class SessionOrchestrator {
             });
           }
 
-          if (!dryRun) {
+          if (action.type === 'save_document') {
+            if (!dryRun) {
+              const savedPath = this.saveDocumentToDisk(action.filename, action.content, action.format);
+              savedFiles.push(savedPath);
+              if (settings.verbosity !== 'minimal') {
+                emit({
+                  interactionId: assistantInteraction.id,
+                  status: 'acting',
+                  message: `Saved document: ${savedPath}`,
+                });
+              }
+            }
+          } else if (action.type === 'remember') {
+            this.store.addMemory(action.content, action.category ?? 'fact', action.appScope);
+          } else if (!dryRun) {
             await this.osDriver.execute(action);
           }
 
@@ -309,6 +405,11 @@ export class SessionOrchestrator {
         }
 
         previousSteps.push(`${plan.summary} (${plan.actions.map((a) => a.type).join(', ') || 'no actions'})`);
+
+        // If user queued live steering mid-step, keep looping so the agent applies it!
+        if (this.liveSteeringQueue.length > 0 && !dryRun && step < MAX_STEPS) {
+          continue;
+        }
 
         // In Dry-Run mode we only simulate 1 step
         if (dryRun) {
@@ -390,7 +491,11 @@ export class SessionOrchestrator {
         await new Promise((r) => setTimeout(r, 400));
       }
 
-      const finalAnswer = lastPlanAnswer || lastPlanSummary;
+      const baseAnswer = lastPlanAnswer || lastPlanSummary;
+      const finalAnswer =
+        savedFiles.length > 0
+          ? `${baseAnswer} (Saved to: ${savedFiles[savedFiles.length - 1]})`
+          : baseAnswer;
       const finalSummary =
         dryRun && totalExecutedCount > 0
           ? `${finalAnswer} (Dry-Run preview — click DRY-RUN in top bar for Live Control)`
@@ -453,6 +558,7 @@ export class SessionOrchestrator {
         ttfaMs: firstTtfaMs,
         totalMs,
         actionsCount: totalExecutedCount,
+        savedFiles: savedFiles.length > 0 ? savedFiles : undefined,
         stepsExecuted,
         usedProviderId: lastUsedProviderId,
         usedModel: lastUsedModel,

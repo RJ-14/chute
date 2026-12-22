@@ -10,7 +10,16 @@ import {
   shell,
 } from 'electron';
 import { IPC_CHANNELS, ConfigureProviderRequest, SendCommandRequest } from '../shared/ipc';
-import { AppSettings, ExecutionModeId, FailoverChainEntry, HudDisplayLevel, TtsProviderId } from '../shared/types';
+import {
+  AppSettings,
+  ChuteSkill,
+  ExecutionModeId,
+  FailoverChainEntry,
+  HudDisplayLevel,
+  MemoryCategory,
+  SkillCategory,
+  TtsProviderId,
+} from '../shared/types';
 import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
@@ -18,6 +27,7 @@ import { createOSDriver, OSDriver } from './os/driver';
 import { AIProviderRegistry } from './ai/providers';
 import { LocalModelManager } from './ai/localModels';
 import { TTSService } from './ai/tts';
+import { SkillManager } from './skills/manager';
 import { SessionOrchestrator } from './engine/orchestrator';
 
 let hudWindow: BrowserWindow | null = null;
@@ -28,6 +38,7 @@ let osDriver: OSDriver;
 let providers: AIProviderRegistry;
 let localModels: LocalModelManager;
 let ttsService: TTSService;
+let skillManager: SkillManager;
 let orchestrator: SessionOrchestrator;
 
 const isDev = !app.isPackaged;
@@ -181,6 +192,14 @@ function registerIpcHandlers(): void {
     return orchestrator.runCommand(req);
   });
 
+  ipcMain.handle(
+    IPC_CHANNELS.SESSION_STEER,
+    async (_ev, instruction: string, interruptCurrent?: boolean) => {
+      const queued = orchestrator.queueSteering(instruction, Boolean(interruptCurrent));
+      return { ok: queued, queued };
+    },
+  );
+
   ipcMain.handle(IPC_CHANNELS.SESSION_INTERRUPT, async () => {
     return { ok: orchestrator.interrupt() };
   });
@@ -273,6 +292,78 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.HISTORY_INTERACTIONS, async (_ev, sessionId: string) => {
     return store.listInteractions(sessionId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.HISTORY_ACTIONS, async (_ev, sessionId: string) => {
+    return store.listActionsForSession(sessionId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.HISTORY_DELETE_SESSION, async (_ev, sessionId: string) => {
+    store.deleteSession(sessionId);
+    return { ok: true };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MEMORY_LIST, async () => {
+    return store.listMemories(60);
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.MEMORY_ADD,
+    async (_ev, req: { content: string; category?: MemoryCategory; appScope?: string }) => {
+      return store.addMemory(req.content, req.category ?? 'fact', req.appScope);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.MEMORY_DELETE, async (_ev, id: string) => {
+    store.deleteMemory(id);
+    return { ok: true };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_LIST, async () => {
+    return skillManager.listSkills();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SKILLS_SAVE,
+    async (_ev, skill: Partial<ChuteSkill> & { name: string; appName: string; instructions: string }) => {
+      return skillManager.saveSkill(skill);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_DELETE, async (_ev, id: string) => {
+    skillManager.deleteSkill(id);
+    return { ok: true };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_TOGGLE, async (_ev, id: string, enabled: boolean) => {
+    return skillManager.toggleSkill(id, enabled);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_LEARN, async (_ev, req?: { appName?: string; goalHint?: string }) => {
+    return skillManager.learnActiveApp(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_EXPORT, async (_ev, id: string) => {
+    return skillManager.exportSkillJson(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_IMPORT, async (_ev, jsonText: string) => {
+    return skillManager.importSkillJson(jsonText);
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SKILLS_HUB_SEARCH,
+    async (_ev, req?: { query?: string; category?: SkillCategory | 'all' }) => {
+      return skillManager.searchHub(req);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_HUB_PUBLISH, async (_ev, id: string) => {
+    return skillManager.publishToHub(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_HUB_INSTALL, async (_ev, skill: ChuteSkill) => {
+    return skillManager.installFromHub(skill);
   });
 
   ipcMain.handle(IPC_CHANNELS.METRICS_SUMMARY, async () => {
@@ -394,15 +485,23 @@ async function bootstrap(): Promise<void> {
   providers = new AIProviderRegistry(vault, store);
   localModels = new LocalModelManager(store, providers);
   ttsService = new TTSService(store, vault);
-  orchestrator = new SessionOrchestrator(store, osDriver, providers, {
-    captureScreenshotBase64: capturePrimaryScreenBase64,
-    onSessionEvent: (event) => {
-      hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, event);
+  skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
+  orchestrator = new SessionOrchestrator(
+    store,
+    osDriver,
+    providers,
+    {
+      captureScreenshotBase64: capturePrimaryScreenBase64,
+      documentsDir: path.join(app.getPath('documents'), 'Chute'),
+      onSessionEvent: (event) => {
+        hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, event);
+      },
+      onOverlayUpdate: (state) => {
+        overlayWindow?.webContents.send(IPC_CHANNELS.OVERLAY_UPDATE, state);
+      },
     },
-    onOverlayUpdate: (state) => {
-      overlayWindow?.webContents.send(IPC_CHANNELS.OVERLAY_UPDATE, state);
-    },
-  });
+    skillManager,
+  );
 
   registerIpcHandlers();
   createOverlayWindow();

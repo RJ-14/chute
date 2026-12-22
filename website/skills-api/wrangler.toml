@@ -1,0 +1,11 @@
+name = "chute-skills-hub"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+routes = [
+  { pattern = "skills.chute.omnisyncfi.nl", custom_domain = true }
+]
+
+[[d1_databases]]
+binding = "SKILLS_DB"
+database_name = "chute-skills-db"
+database_id = "6504bdd1-5f29-419c-bcb9-6d0f0f5d30d5"
