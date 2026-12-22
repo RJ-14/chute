@@ -24,6 +24,7 @@ import type {
 const CHANNELS = {
   SESSION_SEND: 'chute:session:send',
   SESSION_STEER: 'chute:session:steer',
+  SESSION_ANSWER_QUESTION: 'chute:session:answer-question',
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   MODE_SET: 'chute:mode:set',
@@ -64,6 +65,7 @@ const CHANNELS = {
   HISTORY_ACTIONS: 'chute:history:actions',
   HISTORY_DELETE_SESSION: 'chute:history:delete-session',
   METRICS_SUMMARY: 'chute:metrics:summary',
+  METRICS_NERD_STATS: 'chute:metrics:nerd-stats',
   WINDOW_RESIZE_HUD: 'chute:window:resize-hud',
   WINDOW_SET_HUD_LEVEL: 'chute:window:set-hud-level',
   WINDOW_TOGGLE_HIDE: 'chute:window:toggle-hide',
@@ -85,6 +87,8 @@ const api: ChuteBridgeAPI = {
   sendCommand: (req: SendCommandRequest) => ipcRenderer.invoke(CHANNELS.SESSION_SEND, req),
   steerSession: (instruction: string, interruptCurrent?: boolean) =>
     ipcRenderer.invoke(CHANNELS.SESSION_STEER, instruction, interruptCurrent),
+  answerQuestion: (questionId: string, answer: string) =>
+    ipcRenderer.invoke(CHANNELS.SESSION_ANSWER_QUESTION, questionId, answer),
   interrupt: () => ipcRenderer.invoke(CHANNELS.SESSION_INTERRUPT),
   setMode: (mode: ExecutionModeId) => ipcRenderer.invoke(CHANNELS.MODE_SET, mode),
   cycleMode: () => ipcRenderer.invoke(CHANNELS.MODE_CYCLE),
@@ -133,6 +137,7 @@ const api: ChuteBridgeAPI = {
   deleteSession: (sessionId: string) =>
     ipcRenderer.invoke(CHANNELS.HISTORY_DELETE_SESSION, sessionId),
   getMetricsSummary: () => ipcRenderer.invoke(CHANNELS.METRICS_SUMMARY),
+  getNerdStats: (limit?: number) => ipcRenderer.invoke(CHANNELS.METRICS_NERD_STATS, limit),
   resizeHud: (expandedOrHeight: boolean | number) =>
     ipcRenderer.invoke(CHANNELS.WINDOW_RESIZE_HUD, expandedOrHeight),
   setHudLevel: (level: HudDisplayLevel) =>

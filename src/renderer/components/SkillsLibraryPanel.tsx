@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Globe,
@@ -50,9 +50,11 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
   const [importJson, setImportJson] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [publishedId, setPublishedId] = useState<string | null>(null);
+  const hubAutoFetchedRef = useRef(false);
 
   useEffect(() => {
-    if (subTab === 'hub' && hubSkills.length === 0) {
+    if (subTab === 'hub' && !hubAutoFetchedRef.current && hubSkills.length === 0) {
+      hubAutoFetchedRef.current = true;
       void onSearchHub('', 'all');
     }
   }, [subTab, hubSkills.length, onSearchHub]);

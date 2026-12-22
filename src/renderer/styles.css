@@ -26,6 +26,156 @@
   animation: cursorRipple 420ms ease-out forwards;
 }
 
+/* Chute Animated Orb & Transition Animations */
+@keyframes chuteOrbFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes chuteOrbBounce {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  40% {
+    transform: translateY(-6px) scale(1.04);
+  }
+  60% {
+    transform: translateY(-2px) scale(0.98);
+  }
+}
+
+@keyframes chuteOrbSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes chuteOrbSonar {
+  0% {
+    transform: scale(0.88);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.32);
+    opacity: 0;
+  }
+}
+
+@keyframes chuteOrbBlink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes chuteEqBounce {
+  0%, 100% {
+    transform: scaleY(0.55);
+  }
+  50% {
+    transform: scaleY(1.15);
+  }
+}
+
+@keyframes chuteOrbEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) translateY(-10px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.06) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes chuteHudEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.94) translateY(-8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes chuteQuestionFade {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.chute-orb-float {
+  animation: chuteOrbFloat 3.2s ease-in-out infinite;
+}
+
+.chute-orb-bounce {
+  animation: chuteOrbBounce 1.5s ease-in-out infinite;
+}
+
+.chute-orb-spin-slow {
+  transform-origin: 50px 50px;
+  animation: chuteOrbSpin 5.5s linear infinite;
+}
+
+.chute-orb-spin-fast {
+  transform-origin: 50px 50px;
+  animation: chuteOrbSpin 1.8s linear infinite;
+}
+
+.chute-orb-sonar {
+  animation: chuteOrbSonar 1.5s ease-out infinite;
+}
+
+.chute-orb-blink {
+  animation: chuteOrbBlink 4.6s ease-in-out infinite;
+}
+
+.chute-eq-1 {
+  transform-origin: center;
+  animation: chuteEqBounce 0.65s ease-in-out infinite;
+}
+
+.chute-eq-2 {
+  transform-origin: center;
+  animation: chuteEqBounce 0.55s ease-in-out infinite 0.12s;
+}
+
+.chute-eq-3 {
+  transform-origin: center;
+  animation: chuteEqBounce 0.6s ease-in-out infinite 0.24s;
+}
+
+.chute-orb-enter {
+  animation: chuteOrbEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.chute-hud-enter {
+  animation: chuteHudEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.chute-question-fade {
+  animation: chuteQuestionFade 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 /* Custom slim scrollbar for expanded drawer */
 ::-webkit-scrollbar {
   width: 6px;

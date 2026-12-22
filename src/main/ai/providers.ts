@@ -54,6 +54,10 @@ export interface PlanResponse {
   actions: ComputerAction[];
   done?: boolean;
   tokensEst: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  tokensEstimated?: boolean;
 }
 
 export interface FailoverPlanResult extends PlanResponse {
@@ -245,6 +249,78 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     supportsFastPath: true,
   },
   {
+    id: 'cerebras',
+    name: 'Cerebras Inference (Free Tier — 2,000+ tok/s)',
+    defaultModel: 'llama-3.3-70b',
+    defaultBaseUrl: 'https://api.cerebras.ai/v1',
+    apiKeyUrl: 'https://cloud.cerebras.ai/platform',
+    keyHint: 'Free wafer-scale API tier — arguably the fastest LLM inference on Earth.',
+    isFreeTier: true,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: false,
+    supportsFastPath: true,
+  },
+  {
+    id: 'sambanova',
+    name: 'SambaNova Cloud (Free Tier — Ultra-Fast RDU)',
+    defaultModel: 'Meta-Llama-3.3-70B-Instruct',
+    defaultBaseUrl: 'https://api.sambanova.ai/v1',
+    apiKeyUrl: 'https://cloud.sambanova.ai/apis',
+    keyHint: 'Free tier on custom RDU silicon — ultra-low latency Llama & Qwen.',
+    isFreeTier: true,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: false,
+    supportsFastPath: true,
+  },
+  {
+    id: 'fireworks',
+    name: 'Fireworks AI (Serverless Qwen2.5-VL / DeepSeek)',
+    defaultModel: 'accounts/fireworks/models/qwen2p5-vl-32b-instruct',
+    defaultBaseUrl: 'https://api.fireworks.ai/inference/v1',
+    apiKeyUrl: 'https://fireworks.ai/account/api-keys',
+    keyHint: 'Fast serverless vision & reasoning models with generous starter credits.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
+    id: 'hyperbolic',
+    name: 'Hyperbolic (Decentralized GPU — Qwen2.5-VL 72B)',
+    defaultModel: 'Qwen/Qwen2.5-VL-72B-Instruct',
+    defaultBaseUrl: 'https://api.hyperbolic.xyz/v1',
+    apiKeyUrl: 'https://app.hyperbolic.xyz/settings',
+    keyHint: 'Lesser-known decentralized GPU cloud — strong 72B vision at low cost.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
+    id: 'novita',
+    name: 'Novita AI (Fast Vision & Open-Weight Cloud)',
+    defaultModel: 'qwen/qwen2.5-vl-72b-instruct',
+    defaultBaseUrl: 'https://api.novita.ai/v3/openai',
+    apiKeyUrl: 'https://novita.ai/settings/key-management',
+    keyHint: 'Indie low-cost OpenAI-compatible API with fast vision & Llama/Qwen models.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
+    id: 'deepinfra',
+    name: 'DeepInfra (Serverless Qwen / Llama / Vision)',
+    defaultModel: 'Qwen/Qwen2.5-VL-32B-Instruct',
+    defaultBaseUrl: 'https://api.deepinfra.com/v1/openai',
+    apiKeyUrl: 'https://deepinfra.com/dash/api_keys',
+    keyHint: 'No-frills pay-per-token serverless inference for open-weight vision models.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
     id: 'custom-openai',
     name: 'Custom OpenAI-Compatible (Pro Proxy / LiteLLM)',
     defaultModel: 'gpt-4o',
@@ -341,10 +417,12 @@ Respond ONLY with valid JSON matching this schema:
     { "type": "remember", "content": "User prefers 7-day analytics window", "category": "preference", "appScope": "chrome" },
     { "type": "scroll", "x": 500, "y": 500, "deltaY": 240 },
     { "type": "wait", "ms": 500 },
-    { "type": "speak", "text": "Done!" }
+    { "type": "speak", "text": "Done!" },
+    { "type": "ask_user", "question": "Should I send this email now?", "context": "Ready to click Send in Gmail", "kind": "confirm", "suggestions": ["Yes, send it", "No, leave as draft"] }
   ]
 }
 Rules:
+- If you are unsure about an ambiguous choice, need confirmation before a risky/irreversible action (deleting, sending, purchasing, overwriting), or need a quick follow-up decision, emit an "ask_user" action with a short "question", "kind" ("confirm" | "choice" | "input"), and 2-3 clickable "suggestions", and set "done": false so execution pauses for the user's reply.
 - If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
 - If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
 - If Live User Steering instructions are present, prioritize them immediately without losing track of the main goal.
@@ -1110,9 +1188,23 @@ export class AIProviderRegistry {
       if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
       const json = (await res.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
       };
       const text = json.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      return parseJsonPlan(text);
+      const plan = parseJsonPlan(text);
+      const pTok = json.usageMetadata?.promptTokenCount;
+      const cTok = json.usageMetadata?.candidatesTokenCount;
+      const estimated = typeof pTok !== 'number' || typeof cTok !== 'number';
+      const promptTokens = typeof pTok === 'number' ? pTok : Math.ceil((SYSTEM_PROMPT.length + userContext.length) / 4);
+      const completionTokens = typeof cTok === 'number' ? cTok : Math.max(1, Math.ceil(text.length / 4));
+      return {
+        ...plan,
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+        tokensEst: promptTokens + completionTokens,
+        tokensEstimated: estimated,
+      };
     }
 
     if (providerId === 'anthropic') {
@@ -1139,12 +1231,28 @@ export class AIProviderRegistry {
         signal: req.signal,
       });
       if (!res.ok) throw new Error(`Anthropic HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-      const json = (await res.json()) as { content?: Array<{ text?: string }> };
+      const json = (await res.json()) as {
+        content?: Array<{ text?: string }>;
+        usage?: { input_tokens?: number; output_tokens?: number };
+      };
       const text = json.content?.map((c) => c.text || '').join('\n') || '';
-      return parseJsonPlan(text);
+      const plan = parseJsonPlan(text);
+      const pTok = json.usage?.input_tokens;
+      const cTok = json.usage?.output_tokens;
+      const estimated = typeof pTok !== 'number' || typeof cTok !== 'number';
+      const promptTokens = typeof pTok === 'number' ? pTok : Math.ceil((SYSTEM_PROMPT.length + userContext.length) / 4);
+      const completionTokens = typeof cTok === 'number' ? cTok : Math.max(1, Math.ceil(text.length / 4));
+      return {
+        ...plan,
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+        tokensEst: promptTokens + completionTokens,
+        tokensEstimated: estimated,
+      };
     }
 
-    // OpenAI-compatible path: Groq, OpenRouter, GitHub Models, OpenAI, Local Ollama
+    // OpenAI-compatible path: Groq, OpenRouter, GitHub Models, OpenAI, Cerebras, SambaNova, Fireworks, Hyperbolic, Novita, DeepInfra, Local Ollama
     const userContent: unknown =
       includeImage && req.screenshotBase64
         ? [
@@ -1176,8 +1284,22 @@ export class AIProviderRegistry {
     if (!res.ok) throw new Error(`${cfg.name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
     };
     const text = json.choices?.[0]?.message?.content || '';
-    return parseJsonPlan(text);
+    const plan = parseJsonPlan(text);
+    const pTok = json.usage?.prompt_tokens;
+    const cTok = json.usage?.completion_tokens;
+    const estimated = typeof pTok !== 'number' || typeof cTok !== 'number';
+    const promptTokens = typeof pTok === 'number' ? pTok : Math.ceil((SYSTEM_PROMPT.length + userContext.length) / 4);
+    const completionTokens = typeof cTok === 'number' ? cTok : Math.max(1, Math.ceil(text.length / 4));
+    return {
+      ...plan,
+      promptTokens,
+      completionTokens,
+      totalTokens: promptTokens + completionTokens,
+      tokensEst: promptTokens + completionTokens,
+      tokensEstimated: estimated,
+    };
   }
 }

@@ -6,10 +6,12 @@ import {
   desktopCapturer,
   globalShortcut,
   ipcMain,
+  Menu,
   nativeImage,
   safeStorage,
   screen,
   shell,
+  Tray,
 } from 'electron';
 import { IPC_CHANNELS, ConfigureProviderRequest, SendCommandRequest } from '../shared/ipc';
 import {
@@ -37,6 +39,8 @@ import { SystemIntegrationService } from './system/systemIntegration';
 
 let hudWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
 let store: LocalStore;
 let vault: SecretVault;
 let osDriver: OSDriver;
@@ -63,6 +67,7 @@ function getRendererEntry(fileName: string): string {
 function getAppIconFilePath(): string | undefined {
   const fileName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
   const candidates = [
+    path.join(process.resourcesPath, fileName),
     path.join(__dirname, '..', '..', 'build', fileName),
     path.join(app.getAppPath(), 'build', fileName),
     path.join(process.resourcesPath, 'build', fileName),
@@ -131,6 +136,13 @@ function createHudWindow(): void {
     hudWindow.loadFile(getRendererEntry('index.html'));
   }
 
+  hudWindow.on('close', (ev) => {
+    if (!isQuitting && tray) {
+      ev.preventDefault();
+      hudWindow?.hide();
+    }
+  });
+
   hudWindow.on('closed', () => {
     hudWindow = null;
   });
@@ -160,7 +172,7 @@ function createOverlayWindow(): void {
     },
   });
 
-  overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+  overlayWindow.setIgnoreMouseEvents(true);
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
 
   if (appIcon) {
@@ -243,6 +255,13 @@ function registerIpcHandlers(): void {
     async (_ev, instruction: string, interruptCurrent?: boolean) => {
       const queued = orchestrator.queueSteering(instruction, Boolean(interruptCurrent));
       return { ok: queued, queued };
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.SESSION_ANSWER_QUESTION,
+    async (_ev, questionId: string, answer: string) => {
+      return { ok: orchestrator.answerQuestion(questionId, answer) };
     },
   );
 
@@ -419,14 +438,32 @@ function registerIpcHandlers(): void {
     return store.getMetricsSummary();
   });
 
+  ipcMain.handle(IPC_CHANNELS.METRICS_NERD_STATS, async (_ev, limit?: number) => {
+    return store.getNerdStats(limit ?? 30);
+  });
+
   ipcMain.handle(IPC_CHANNELS.WINDOW_RESIZE_HUD, async (_ev, expandedOrHeight: boolean | number) => {
     if (!hudWindow) return;
     const currentLevel = store.getSettings().hudLevel;
-    if (currentLevel === 'edge-pill') return;
-
     const bounds = hudWindow.getBounds();
     const display = screen.getDisplayMatching(bounds);
-    const maxHeight = Math.max(320, Math.min(740, display.workArea.height - 40));
+    const wa = display.workArea;
+
+    if (currentLevel === 'edge-pill') {
+      // In minimized Orb mode, expand top-right window cleanly when a Question Card is open
+      const reqH = typeof expandedOrHeight === 'number' ? Math.ceil(expandedOrHeight) : expandedOrHeight ? 280 : 104;
+      const isExpandedOrb = reqH > 124;
+      const w = isExpandedOrb ? 380 : 104;
+      const h = isExpandedOrb ? Math.max(180, Math.min(380, reqH)) : 104;
+      const x = wa.x + wa.width - w - 16;
+      const y = wa.y + 18;
+      hudWindow.setResizable(true);
+      hudWindow.setBounds({ x, y, width: w, height: h });
+      hudWindow.setResizable(false);
+      return;
+    }
+
+    const maxHeight = Math.max(320, Math.min(740, wa.height - 40));
     const requestedHeight =
       typeof expandedOrHeight === 'number'
         ? Math.ceil(expandedOrHeight)
@@ -437,8 +474,12 @@ function registerIpcHandlers(): void {
             : 184;
     const minHeight = currentLevel === 'compact' ? 64 : 140;
     const nextHeight = Math.max(minHeight, Math.min(maxHeight, requestedHeight));
-    const maxY = display.workArea.y + display.workArea.height - nextHeight;
-    const nextY = Math.max(display.workArea.y, Math.min(bounds.y, maxY));
+    const maxY = wa.y + wa.height - nextHeight;
+    const nextY = Math.max(wa.y, Math.min(bounds.y, maxY));
+
+    if (Math.abs(bounds.height - nextHeight) <= 4 && Math.abs(bounds.y - nextY) <= 4) {
+      return;
+    }
 
     hudWindow.setResizable(true);
     hudWindow.setBounds({ x: bounds.x, y: nextY, width: bounds.width, height: nextHeight });
@@ -453,11 +494,12 @@ function registerIpcHandlers(): void {
       let target: { x: number; y: number; width: number; height: number };
 
       if (level === 'edge-pill') {
-        const w = 44;
+        // Default minimized Animated Orb position: top-right corner
+        const w = 104;
         const h = 104;
         target = {
-          x: wa.x + wa.width - w,
-          y: wa.y + Math.round((wa.height - h) * 0.38),
+          x: wa.x + wa.width - w - 16,
+          y: wa.y + 18,
           width: w,
           height: h,
         };
@@ -592,9 +634,10 @@ async function bootstrap(): Promise<void> {
     userDataDir: userData,
     iconPath: getAppIconFilePath(),
     loginAdapter: {
-      getOpenAtLogin: () => app.getLoginItemSettings().openAtLogin,
+      getOpenAtLogin: () =>
+        app.getLoginItemSettings({ path: process.execPath, args: ['--autostart'] }).openAtLogin,
       setOpenAtLogin: (enabled: boolean) =>
-        app.setLoginItemSettings({ openAtLogin: enabled, args: ['--autostart'] }),
+        app.setLoginItemSettings({ openAtLogin: enabled, path: process.execPath, args: ['--autostart'] }),
     },
   });
   updater = new AutoUpdaterService({
@@ -627,9 +670,100 @@ async function bootstrap(): Promise<void> {
   registerIpcHandlers();
   createOverlayWindow();
   createHudWindow();
+  createSystemTray();
   registerShortcuts();
   updater.startBackgroundSchedule();
   void telemetry.trackStartupAndInstallerSummary(systemIntegration.getLaunchAtStartup());
+}
+
+function setHudLevelFromMain(level: HudDisplayLevel): void {
+  store.updateSettings({ hudLevel: level });
+  if (!hudWindow) return;
+  const display = screen.getDisplayMatching(hudWindow.getBounds());
+  const wa = display.workArea;
+  let target: { x: number; y: number; width: number; height: number };
+  if (level === 'edge-pill') {
+    target = { x: wa.x + wa.width - 104 - 16, y: wa.y + 18, width: 104, height: 104 };
+  } else if (level === 'compact') {
+    target = { x: Math.round(wa.x + (wa.width - 560) / 2), y: wa.y + 18, width: 560, height: 74 };
+  } else {
+    target = { x: Math.round(wa.x + (wa.width - 880) / 2), y: wa.y + 24, width: 880, height: 168 };
+  }
+  hudWindow.setResizable(true);
+  hudWindow.setBounds(target);
+  hudWindow.setResizable(false);
+  hudWindow.show();
+  hudWindow.focus();
+  hudWindow.webContents.send(IPC_CHANNELS.SESSION_EVENT, {
+    sessionId: 'system',
+    mode: store.getSettings().activeMode,
+    status: 'idle',
+    timestamp: Date.now(),
+  });
+}
+
+function buildTrayMenu(): Menu {
+  const settings = store.getSettings();
+  return Menu.buildFromTemplate([
+    { label: `Chute v${app.getVersion()}`, enabled: false },
+    { type: 'separator' },
+    {
+      label: 'Show Full HUD',
+      click: () => setHudLevelFromMain('full'),
+    },
+    {
+      label: 'Compact Command Bar',
+      click: () => setHudLevelFromMain('compact'),
+    },
+    {
+      label: 'Minimize to Animated Orb',
+      click: () => setHudLevelFromMain('edge-pill'),
+    },
+    { type: 'separator' },
+    {
+      label: settings.dryRun ? 'Switch to LIVE Control' : 'Switch to DRY-RUN Preview',
+      click: () => {
+        store.updateSettings({ dryRun: !settings.dryRun });
+        tray?.setContextMenu(buildTrayMenu());
+      },
+    },
+    {
+      label: 'Check for Updates',
+      click: () => {
+        void updater.checkForUpdates();
+        hudWindow?.show();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit Chute',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+}
+
+function createSystemTray(): void {
+  const icon = getAppIcon();
+  if (!icon) return;
+  const trayIcon = process.platform === 'darwin' ? icon.resize({ width: 18, height: 18 }) : icon;
+  tray = new Tray(trayIcon);
+  tray.setToolTip('Chute — AI Computer-Use Assistant');
+  tray.setContextMenu(buildTrayMenu());
+  tray.on('click', () => {
+    if (!hudWindow) {
+      createHudWindow();
+      return;
+    }
+    if (hudWindow.isVisible()) {
+      hudWindow.focus();
+    } else {
+      hudWindow.show();
+      hudWindow.focus();
+    }
+  });
 }
 
 if (process.platform === 'win32') {
@@ -638,8 +772,14 @@ if (process.platform === 'win32') {
 
 app.whenReady().then(bootstrap);
 
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
 app.on('will-quit', () => {
   updater?.stopBackgroundSchedule();
+  tray?.destroy();
+  tray = null;
   globalShortcut.unregisterAll();
   osDriver?.dispose();
   store?.close();

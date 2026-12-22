@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   A11ySnapshot,
+  AgentQuestion,
   ComputerAction,
   ExecutedActionRecord,
   ExecutionModeId,
   OverlayAnnotation,
   OverlayState,
+  ReasoningStepRecord,
   SessionStreamEvent,
 } from '../../shared/types';
 import { EXECUTION_MODES } from '../../shared/modes';
@@ -30,6 +32,11 @@ export class SessionOrchestrator {
   private currentAbort: AbortController | null = null;
   private stepAbort: AbortController | null = null;
   private liveSteeringQueue: string[] = [];
+  private pendingQuestion: {
+    question: AgentQuestion;
+    resolve: (answer: string) => void;
+    reject: (err: Error) => void;
+  } | null = null;
   private overlayState: OverlayState;
   private skills?: SkillManager;
 
@@ -120,7 +127,68 @@ export class SessionOrchestrator {
     this.hooks.onOverlayUpdate?.(this.overlayState);
   }
 
+  answerQuestion(questionId: string, answer: string): boolean {
+    if (!this.pendingQuestion) return false;
+    if (questionId && this.pendingQuestion.question.id !== questionId) return false;
+    const { resolve } = this.pendingQuestion;
+    this.pendingQuestion = null;
+    resolve(answer.trim());
+    return true;
+  }
+
+  private waitForUserAnswer(
+    question: AgentQuestion,
+    signal: AbortSignal,
+    emit: (partial: Omit<SessionStreamEvent, 'sessionId' | 'mode' | 'timestamp'>) => void,
+    pushOverlay: (patch: Partial<OverlayState>) => void,
+  ): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new Error('Interrupted'));
+        return;
+      }
+      const onAbort = () => {
+        if (this.pendingQuestion?.question.id === question.id) {
+          this.pendingQuestion = null;
+        }
+        emit({ status: 'interrupted', pendingQuestion: null });
+        reject(new Error('Interrupted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      this.pendingQuestion = {
+        question,
+        resolve: (ans) => {
+          signal.removeEventListener('abort', onAbort);
+          emit({
+            status: 'thinking',
+            message: `Answered: "${ans}"`,
+            pendingQuestion: null,
+          });
+          resolve(ans);
+        },
+        reject: (err) => {
+          signal.removeEventListener('abort', onAbort);
+          emit({ status: 'interrupted', pendingQuestion: null });
+          reject(err);
+        },
+      };
+
+      pushOverlay({ active: true, status: 'question' });
+      emit({
+        status: 'question',
+        message: question.question,
+        pendingQuestion: question,
+      });
+    });
+  }
+
   interrupt(): boolean {
+    if (this.pendingQuestion) {
+      const pending = this.pendingQuestion;
+      this.pendingQuestion = null;
+      pending.reject(new Error('Interrupted by user'));
+    }
     if (!this.currentAbort) {
       this.clearOverlay();
       return false;
@@ -188,6 +256,10 @@ export class SessionOrchestrator {
       let totalExecutedCount = 0;
       let firstTtfaMs = 0;
       let totalTokensEst = 0;
+      let totalPromptTokens = 0;
+      let totalCompletionTokens = 0;
+      let anyTokensEstimated = false;
+      const reasoningTrace: ReasoningStepRecord[] = [];
       let lastPlanSummary = '';
       let lastPlanAnswer: string | undefined;
       let lastUsedProviderId: SendCommandResponse['usedProviderId'];
@@ -293,9 +365,18 @@ export class SessionOrchestrator {
 
         if (signal.aborted) throw new Error('Interrupted');
 
-        const stepTtfa = Math.max(1, Math.round(performance.now() - startedAt));
+        const stepStart = performance.now();
+        const stepTtfa = Math.max(1, Math.round(stepStart - startedAt));
         if (step === 1) firstTtfaMs = stepTtfa;
-        totalTokensEst += plan.tokensEst;
+        const stepPromptTok = plan.promptTokens ?? Math.ceil(req.prompt.length / 4);
+        const stepCompletionTok = plan.completionTokens ?? Math.max(1, plan.tokensEst);
+        totalPromptTokens += stepPromptTok;
+        totalCompletionTokens += stepCompletionTok;
+        totalTokensEst += stepPromptTok + stepCompletionTok;
+        if (plan.tokensEstimated !== false) anyTokensEstimated = true;
+        const stepActionsLog: ReasoningStepRecord['actions'] = [];
+        let askedUserThisStep = false;
+        let userCancelledQuestion = false;
         lastPlanSummary = plan.summary;
         if (plan.answer) lastPlanAnswer = plan.answer;
         lastUsedProviderId = plan.usedProviderId;
@@ -381,12 +462,38 @@ export class SessionOrchestrator {
             }
           } else if (action.type === 'remember') {
             this.store.addMemory(action.content, action.category ?? 'fact', action.appScope);
+          } else if (action.type === 'ask_user') {
+            const kind = action.kind || 'confirm';
+            const defaultSuggestions =
+              action.suggestions && action.suggestions.length > 0
+                ? action.suggestions.slice(0, 4)
+                : kind === 'confirm'
+                  ? ['Yes, proceed', 'No, cancel']
+                  : [];
+            const q: AgentQuestion = {
+              id: crypto.randomUUID(),
+              sessionId,
+              question: action.question,
+              context: action.context,
+              kind,
+              suggestions: defaultSuggestions,
+              createdAt: Date.now(),
+            };
+            const userReply = await this.waitForUserAnswer(q, signal, emit, pushOverlay);
+            askedUserThisStep = true;
+            if (userReply === '__cancel__' || /^no,\s*cancel$/i.test(userReply)) {
+              userCancelledQuestion = true;
+              lastPlanAnswer = `Cancelled per your reply ("${userReply === '__cancel__' ? 'Dismissed' : userReply}").`;
+            } else {
+              previousSteps.push(`[Asked user: "${q.question}"] -> User replied: "${userReply}"`);
+              this.liveSteeringQueue.push(`User answered "${q.question}": ${userReply}`);
+            }
           } else if (!dryRun) {
             await this.osDriver.execute(action);
           }
 
           const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
-          const status = dryRun ? 'simulated' : 'executed';
+          const status = dryRun && action.type !== 'ask_user' ? 'simulated' : 'executed';
           const rec: ExecutedActionRecord = {
             id: crypto.randomUUID(),
             action,
@@ -394,6 +501,12 @@ export class SessionOrchestrator {
             durationMs,
             timestamp: Date.now(),
           };
+          stepActionsLog.push({
+            type: action.type,
+            status,
+            durationMs,
+            label: 'label' in action ? action.label : action.type === 'ask_user' ? action.question.slice(0, 60) : undefined,
+          });
           this.store.recordAction(assistantInteraction.id, action, status, durationMs);
           totalExecutedCount++;
 
@@ -402,12 +515,27 @@ export class SessionOrchestrator {
             status: 'acting',
             action: rec,
           });
+          if (userCancelledQuestion) break;
         }
+
+        reasoningTrace.push({
+          step,
+          summary: plan.summary,
+          modelLabel: plan.usedModelLabel,
+          latencyMs: stepTtfa,
+          promptTokens: stepPromptTok,
+          completionTokens: stepCompletionTok,
+          actions: stepActionsLog,
+        });
 
         previousSteps.push(`${plan.summary} (${plan.actions.map((a) => a.type).join(', ') || 'no actions'})`);
 
-        // If user queued live steering mid-step, keep looping so the agent applies it!
-        if (this.liveSteeringQueue.length > 0 && !dryRun && step < MAX_STEPS) {
+        if (userCancelledQuestion) {
+          break;
+        }
+
+        // If user answered an ask_user question or queued live steering mid-step, keep looping!
+        if ((askedUserThisStep || this.liveSteeringQueue.length > 0) && step < MAX_STEPS) {
           continue;
         }
 
@@ -478,6 +606,9 @@ export class SessionOrchestrator {
             check.steering ||
             'The user goal is not yet achieved on screen. Inspect the current screen carefully and take the next required actions.';
           previousSteps.push(`[Verifier ${check.verifierModelLabel || 'Critic'} steering]: ${verifierFeedback}`);
+          if (reasoningTrace.length > 0) {
+            reasoningTrace[reasoningTrace.length - 1].verifierNote = `Verifier (${check.verifierModelLabel || 'Critic'}): ${verifierFeedback}`;
+          }
           emit({
             status: 'thinking',
             message: `Steering (${check.verifierModelLabel || 'Verifier'}): ${verifierFeedback}`,
@@ -503,6 +634,26 @@ export class SessionOrchestrator {
 
       const totalMs = Math.max(firstTtfaMs, Math.round(performance.now() - startedAt));
       this.store.recordMetric(sessionId, mode, firstTtfaMs, totalMs, totalTokensEst);
+      const tokensPerSec = totalMs > 0 ? Number(((totalCompletionTokens / totalMs) * 1000).toFixed(1)) : 0;
+      this.store.recordRunTelemetry({
+        sessionId,
+        prompt: req.prompt,
+        mode,
+        providerId: lastUsedProviderId || settings.activeProvider,
+        model: lastUsedModel || lastUsedModelLabel || 'unknown',
+        ttfaMs: firstTtfaMs,
+        totalMs,
+        promptTokens: totalPromptTokens,
+        completionTokens: totalCompletionTokens,
+        totalTokens: totalPromptTokens + totalCompletionTokens,
+        tokensEstimated: anyTokensEstimated,
+        tokensPerSec,
+        stepsCount: stepsExecuted,
+        actionsCount: totalExecutedCount,
+        verified,
+        failoverUsed: lastFailoverUsed,
+        reasoningTrace,
+      });
 
       const captionMetaParts: string[] = [];
       if (lastUsedModelLabel) {

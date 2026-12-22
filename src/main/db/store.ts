@@ -11,7 +11,10 @@ import {
   MemoryCategory,
   MemoryItem,
   ModeLatencySummary,
+  NerdStatsSummary,
   ProviderId,
+  ReasoningStepRecord,
+  RunTelemetryRecord,
   SessionRecord,
   StoredActionRecord,
 } from '../../shared/types';
@@ -155,12 +158,36 @@ export class LocalStore {
         updated_at INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS run_telemetry (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        model TEXT NOT NULL,
+        ttfa_ms INTEGER NOT NULL,
+        total_ms INTEGER NOT NULL,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        tokens_estimated INTEGER NOT NULL DEFAULT 1,
+        tokens_per_sec REAL NOT NULL DEFAULT 0,
+        steps_count INTEGER NOT NULL DEFAULT 1,
+        actions_count INTEGER NOT NULL DEFAULT 0,
+        verified INTEGER NOT NULL DEFAULT 0,
+        failover_used INTEGER NOT NULL DEFAULT 0,
+        reasoning_trace_json TEXT NOT NULL DEFAULT '[]',
+        created_at INTEGER NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_interactions_session_created
         ON interactions(session_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_actions_interaction
         ON actions(interaction_id, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_metrics_mode_created
         ON metrics(mode, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_run_telemetry_created
+        ON run_telemetry(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_memories_updated
         ON memories(updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_skills_app
@@ -668,6 +695,153 @@ export class LocalStore {
         p95TtfaMs: ttfas[p95Idx],
       };
     });
+  }
+
+  recordRunTelemetry(record: Omit<RunTelemetryRecord, 'id' | 'createdAt'>): RunTelemetryRecord {
+    const full: RunTelemetryRecord = {
+      ...record,
+      id: crypto.randomUUID(),
+      createdAt: Date.now(),
+    };
+    this.db.run(
+      `INSERT INTO run_telemetry (
+        id, session_id, prompt, mode, provider_id, model,
+        ttfa_ms, total_ms, prompt_tokens, completion_tokens, total_tokens,
+        tokens_estimated, tokens_per_sec, steps_count, actions_count,
+        verified, failover_used, reasoning_trace_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        full.id,
+        full.sessionId,
+        full.prompt.slice(0, 1000),
+        full.mode,
+        full.providerId,
+        full.model,
+        Math.round(full.ttfaMs),
+        Math.round(full.totalMs),
+        Math.round(full.promptTokens),
+        Math.round(full.completionTokens),
+        Math.round(full.totalTokens),
+        full.tokensEstimated ? 1 : 0,
+        Number(full.tokensPerSec.toFixed(1)),
+        full.stepsCount,
+        full.actionsCount,
+        full.verified ? 1 : 0,
+        full.failoverUsed ? 1 : 0,
+        JSON.stringify(full.reasoningTrace),
+        full.createdAt,
+      ],
+    );
+    this.persist();
+    return full;
+  }
+
+  getNerdStats(limit = 30): NerdStatsSummary {
+    const stmt = this.db.prepare(
+      `SELECT * FROM run_telemetry ORDER BY created_at DESC LIMIT ?`,
+    );
+    stmt.bind([limit]);
+    const recentRuns: RunTelemetryRecord[] = [];
+    while (stmt.step()) {
+      const r = stmt.getAsObject() as Record<string, unknown>;
+      let reasoningTrace: ReasoningStepRecord[] = [];
+      try {
+        reasoningTrace = JSON.parse(String(r.reasoning_trace_json || '[]')) as ReasoningStepRecord[];
+      } catch {
+        reasoningTrace = [];
+      }
+      recentRuns.push({
+        id: String(r.id),
+        sessionId: String(r.session_id),
+        prompt: String(r.prompt || ''),
+        mode: String(r.mode) as ExecutionModeId,
+        providerId: String(r.provider_id || 'unknown'),
+        model: String(r.model || ''),
+        ttfaMs: Number(r.ttfa_ms || 0),
+        totalMs: Number(r.total_ms || 0),
+        promptTokens: Number(r.prompt_tokens || 0),
+        completionTokens: Number(r.completion_tokens || 0),
+        totalTokens: Number(r.total_tokens || 0),
+        tokensEstimated: Number(r.tokens_estimated || 0) === 1,
+        tokensPerSec: Number(r.tokens_per_sec || 0),
+        stepsCount: Number(r.steps_count || 1),
+        actionsCount: Number(r.actions_count || 0),
+        verified: Number(r.verified || 0) === 1,
+        failoverUsed: Number(r.failover_used || 0) === 1,
+        reasoningTrace,
+        createdAt: Number(r.created_at || 0),
+      });
+    }
+    stmt.free();
+
+    const totalRuns = recentRuns.length;
+    if (totalRuns === 0) {
+      return {
+        totalRuns: 0,
+        totalPromptTokens: 0,
+        totalCompletionTokens: 0,
+        totalTokens: 0,
+        avgTtfaMs: 0,
+        p95TtfaMs: 0,
+        avgTotalMs: 0,
+        avgTokensPerSec: 0,
+        verifiedRate: 0,
+        failoverRate: 0,
+        byProvider: [],
+        recentRuns: [],
+      };
+    }
+
+    const totalPromptTokens = recentRuns.reduce((s, r) => s + r.promptTokens, 0);
+    const totalCompletionTokens = recentRuns.reduce((s, r) => s + r.completionTokens, 0);
+    const totalTokens = recentRuns.reduce((s, r) => s + r.totalTokens, 0);
+    const ttfas = recentRuns.map((r) => r.ttfaMs).sort((a, b) => a - b);
+    const avgTtfaMs = Math.round(ttfas.reduce((a, b) => a + b, 0) / totalRuns);
+    const p95TtfaMs = ttfas[Math.min(ttfas.length - 1, Math.floor(ttfas.length * 0.95))];
+    const avgTotalMs = Math.round(recentRuns.reduce((s, r) => s + r.totalMs, 0) / totalRuns);
+    const avgTokensPerSec = Number(
+      (recentRuns.reduce((s, r) => s + r.tokensPerSec, 0) / totalRuns).toFixed(1),
+    );
+    const verifiedRate = Math.round((recentRuns.filter((r) => r.verified).length / totalRuns) * 100);
+    const failoverRate = Math.round((recentRuns.filter((r) => r.failoverUsed).length / totalRuns) * 100);
+
+    const providerMap = new Map<
+      string,
+      { runs: number; ttfaSum: number; totalTokens: number; tpsSum: number }
+    >();
+    for (const r of recentRuns) {
+      const cur = providerMap.get(r.providerId) || { runs: 0, ttfaSum: 0, totalTokens: 0, tpsSum: 0 };
+      cur.runs += 1;
+      cur.ttfaSum += r.ttfaMs;
+      cur.totalTokens += r.totalTokens;
+      cur.tpsSum += r.tokensPerSec;
+      providerMap.set(r.providerId, cur);
+    }
+
+    const byProvider = Array.from(providerMap.entries())
+      .map(([providerId, agg]) => ({
+        providerId,
+        runs: agg.runs,
+        avgTtfaMs: Math.round(agg.ttfaSum / agg.runs),
+        totalTokens: agg.totalTokens,
+        avgTokensPerSec: Number((agg.tpsSum / agg.runs).toFixed(1)),
+      }))
+      .sort((a, b) => b.runs - a.runs);
+
+    return {
+      totalRuns,
+      totalPromptTokens,
+      totalCompletionTokens,
+      totalTokens,
+      avgTtfaMs,
+      p95TtfaMs,
+      avgTotalMs,
+      avgTokensPerSec,
+      verifiedRate,
+      failoverRate,
+      byProvider,
+      recentRuns,
+    };
   }
 
   close(): void {

@@ -22,6 +22,7 @@ import { VoiceTtsPanel } from './VoiceTtsPanel';
 import { SkillsLibraryPanel } from './SkillsLibraryPanel';
 import { MemoryPanel } from './MemoryPanel';
 import { SystemUpdatesPanel } from './SystemUpdatesPanel';
+import { NerdStatsPanel } from './NerdStatsPanel';
 
 type SettingsTab = 'failover' | 'skills' | 'memory' | 'local' | 'providers' | 'voice' | 'system' | 'telemetry';
 
@@ -41,9 +42,11 @@ export const SettingsDrawer: React.FC = () => {
     downloadProgress,
     capabilities,
     metrics,
+    nerdStats,
     updateState,
     systemStatus,
     updateSettings,
+    refreshNerdStats,
     checkForUpdates,
     downloadUpdate,
     installUpdateNow,
@@ -133,6 +136,7 @@ export const SettingsDrawer: React.FC = () => {
               setTab(t.id);
               if (t.id === 'local') refreshLocalModels();
               if (t.id === 'system') refreshSystemStatus();
+              if (t.id === 'telemetry') refreshNerdStats();
             }}
             className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-medium transition-colors ${
               tab === t.id
@@ -432,44 +436,12 @@ export const SettingsDrawer: React.FC = () => {
         )}
 
         {tab === 'telemetry' && (
-          <div className="grid grid-cols-2 gap-3 text-xs">
-            <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-1.5">
-              <div className="font-semibold text-slate-200 flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-amber-400" />
-                Speed-of-Thought Telemetry
-              </div>
-              {(['hybrid', 'live-stream', 'fast-path'] as const).map((m) => {
-                const stat = metrics.find((x) => x.mode === m);
-                const def = EXECUTION_MODES[m];
-                return (
-                  <div
-                    key={m}
-                    className="flex items-center justify-between bg-slate-950/70 px-2.5 py-1.5 rounded-lg border border-slate-800/80"
-                  >
-                    <div>
-                      <div className="font-medium text-slate-200">{def.name}</div>
-                      <div className="text-[10px] text-slate-400">{def.tagline}</div>
-                    </div>
-                    <div className="text-right font-mono">
-                      <div className="text-sky-300">{stat && stat.runs > 0 ? `${stat.avgTtfaMs}ms` : '—'}</div>
-                      <div className="text-[10px] text-slate-500">{stat ? `${stat.runs} runs` : '0 runs'}</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-1.5">
-              <div className="font-semibold text-slate-200 flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-                OS Driver ({capabilities?.platform || 'preview'})
-              </div>
-              <div className="text-slate-300">{capabilities?.driverName || 'Browser Preview Mode'}</div>
-              <div className="text-[10px] text-slate-400 leading-relaxed">
-                {capabilities?.notes || 'Run in Electron desktop mode for live OS UIA & input automation.'}
-              </div>
-            </div>
-          </div>
+          <NerdStatsPanel
+            nerdStats={nerdStats}
+            metrics={metrics}
+            capabilities={capabilities}
+            onRefresh={refreshNerdStats}
+          />
         )}
       </div>
     </div>

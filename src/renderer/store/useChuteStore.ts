@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   A11ySnapshot,
+  AgentQuestion,
   AppSettings,
   ChuteSkill,
   ExecutedActionRecord,
@@ -14,6 +15,7 @@ import {
   MemoryCategory,
   MemoryItem,
   ModeLatencySummary,
+  NerdStatsSummary,
   OSCapabilities,
   ProviderConfig,
   ProviderId,
@@ -45,6 +47,8 @@ interface ChuteUIState {
   downloadProgress: Record<string, LocalModelDownloadProgress>;
   capabilities: OSCapabilities | null;
   metrics: ModeLatencySummary[];
+  nerdStats: NerdStatsSummary | null;
+  pendingQuestion: AgentQuestion | null;
   sessions: SessionRecord[];
   sessionDetails: Record<string, { interactions: InteractionRecord[]; actions: StoredActionRecord[] }>;
   activeSessionId?: string;
@@ -57,7 +61,7 @@ interface ChuteUIState {
   lastTotalMs: number | null;
   recentActions: ExecutedActionRecord[];
   a11ySnapshot: A11ySnapshot | null;
-  expandedPanel: 'none' | 'settings' | 'history' | 'inspector';
+  expandedPanel: 'none' | 'settings' | 'history' | 'inspector' | 'stats';
   isListeningVoice: boolean;
   updateState: UpdateState | null;
   systemStatus: SystemIntegrationStatus | null;
@@ -91,10 +95,12 @@ interface ChuteUIState {
   applyLocalModelProgress: (progress: LocalModelDownloadProgress) => void;
   sendCommand: (prompt: string) => Promise<void>;
   steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<void>;
+  answerQuestion: (questionId: string, answer: string) => Promise<void>;
+  refreshNerdStats: () => Promise<void>;
   interrupt: () => Promise<void>;
   clearOverlay: () => Promise<void>;
   inspectA11y: () => Promise<void>;
-  setExpandedPanel: (panel: 'none' | 'settings' | 'history' | 'inspector') => void;
+  setExpandedPanel: (panel: 'none' | 'settings' | 'history' | 'inspector' | 'stats') => void;
   setListeningVoice: (listening: boolean) => void;
   applyStreamEvent: (event: SessionStreamEvent) => void;
   applyUpdateStatus: (state: UpdateState) => void;
@@ -158,6 +164,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   downloadProgress: {},
   capabilities: null,
   metrics: [],
+  nerdStats: null,
+  pendingQuestion: null,
   sessions: [],
   sessionDetails: {},
   activeSessionId: undefined,
@@ -192,6 +200,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       sessions,
       updateState,
       systemStatus,
+      nerdStats,
     ] = await Promise.all([
       api.getSettings(),
       api.listProviders(),
@@ -206,6 +215,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       api.listSessions(40),
       api.getUpdateState ? api.getUpdateState() : Promise.resolve(null),
       api.getSystemIntegrationStatus ? api.getSystemIntegrationStatus() : Promise.resolve(null),
+      api.getNerdStats ? api.getNerdStats(30) : Promise.resolve(null),
     ]);
     set({
       settings,
@@ -221,6 +231,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       sessions,
       updateState,
       systemStatus,
+      nerdStats,
     });
   },
 
@@ -519,7 +530,11 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       dryRun: settings.dryRun,
     });
 
-    const [metrics, sessions] = await Promise.all([api.getMetricsSummary(), api.listSessions(15)]);
+    const [metrics, sessions, nerdStats] = await Promise.all([
+      api.getMetricsSummary(),
+      api.listSessions(15),
+      api.getNerdStats ? api.getNerdStats(30) : Promise.resolve(null),
+    ]);
     set({
       activeSessionId: res.sessionId,
       status: res.status === 'error' ? 'error' : res.status === 'interrupted' ? 'interrupted' : 'idle',
@@ -529,8 +544,10 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       lastFailoverUsed: Boolean(res.failoverUsed),
       lastTtfaMs: res.ttfaMs,
       lastTotalMs: res.totalMs,
+      pendingQuestion: null,
       metrics,
       sessions,
+      nerdStats,
     });
 
     if (settings.voiceFeedback && res.status === 'completed') {
@@ -552,7 +569,27 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       status: 'interrupted',
       statusMessage: 'Interrupted immediately.',
       isListeningVoice: false,
+      pendingQuestion: null,
     });
+  },
+
+  answerQuestion: async (questionId, answer) => {
+    const api = window.chute;
+    if (api?.answerQuestion) {
+      await api.answerQuestion(questionId, answer);
+    }
+    set({
+      pendingQuestion: null,
+      status: answer === '__cancel__' ? 'idle' : 'thinking',
+      statusMessage: answer === '__cancel__' ? 'Question dismissed.' : `Replied: "${answer}"`,
+    });
+  },
+
+  refreshNerdStats: async () => {
+    const api = window.chute;
+    if (!api?.getNerdStats) return;
+    const [nerdStats, metrics] = await Promise.all([api.getNerdStats(30), api.getMetricsSummary()]);
+    set({ nerdStats, metrics });
   },
 
   clearOverlay: async () => {
@@ -648,6 +685,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       lastTotalMs: event.totalMs ?? state.lastTotalMs,
       lastUsedModelLabel: event.usedModelLabel ?? state.lastUsedModelLabel,
       lastFailoverUsed: event.failoverUsed ?? state.lastFailoverUsed,
+      pendingQuestion:
+        'pendingQuestion' in event ? (event.pendingQuestion ?? null) : state.pendingQuestion,
       settings:
         event.mode !== state.settings.activeMode
           ? { ...state.settings, activeMode: event.mode }

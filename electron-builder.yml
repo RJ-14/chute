@@ -10,6 +10,11 @@ files:
   - build/icon.png
   - package.json
 asar: true
+extraResources:
+  - from: build/icon.ico
+    to: icon.ico
+  - from: build/icon.png
+    to: icon.png
 publish:
   - provider: github
     owner: RJ-14

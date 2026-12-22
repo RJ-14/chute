@@ -164,14 +164,22 @@ export const SystemUpdatesPanel: React.FC<SystemUpdatesPanelProps> = ({
               {shortcutMsg && <span className="text-sky-300">{shortcutMsg}</span>}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleInstallShortcuts}
-            disabled={busyShortcuts}
-            className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-medium text-[11px] shrink-0 disabled:opacity-50"
-          >
-            {busyShortcuts ? 'Installing...' : 'Install to System'}
-          </button>
+          {systemStatus?.startMenuInstalled &&
+          (systemStatus.platform !== 'win32' || systemStatus.desktopShortcutInstalled) ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 font-medium text-[11px] shrink-0">
+              <CheckCircle2 className="w-3 h-3" />
+              Installed
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={handleInstallShortcuts}
+              disabled={busyShortcuts}
+              className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-medium text-[11px] shrink-0 disabled:opacity-50"
+            >
+              {busyShortcuts ? 'Installing...' : 'Install to System'}
+            </button>
+          )}
         </div>
 
         {systemStatus?.installSummary && (

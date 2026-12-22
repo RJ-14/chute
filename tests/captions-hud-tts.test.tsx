@@ -148,9 +148,9 @@ describe('3-Level Collapsible HUD', () => {
     expect(screen.queryByText('CHUTE')).not.toBeInTheDocument();
     expect(screen.getByPlaceholderText('Ask Chute anything...')).toBeInTheDocument();
 
-    // Dock to Side Screen Indicator
-    fireEvent.click(screen.getByTitle('Dock to Side Indicator'));
-    const pill = screen.getByRole('button', { name: 'Expand Chute HUD' });
+    // Minimize to Animated Orb
+    fireEvent.click(screen.getByTitle('Minimize to Animated Orb'));
+    const pill = screen.getByRole('button', { name: /Chute Orb/i });
     expect(pill).toBeInTheDocument();
 
     // Click side indicator to uncollapse back to Full HUD

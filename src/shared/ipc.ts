@@ -13,6 +13,7 @@ import {
   MemoryCategory,
   MemoryItem,
   ModeLatencySummary,
+  NerdStatsSummary,
   OSCapabilities,
   OverlayState,
   ProviderConfig,
@@ -31,6 +32,7 @@ import {
 export const IPC_CHANNELS = {
   SESSION_SEND: 'chute:session:send',
   SESSION_STEER: 'chute:session:steer',
+  SESSION_ANSWER_QUESTION: 'chute:session:answer-question',
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   MODE_SET: 'chute:mode:set',
@@ -71,6 +73,7 @@ export const IPC_CHANNELS = {
   HISTORY_ACTIONS: 'chute:history:actions',
   HISTORY_DELETE_SESSION: 'chute:history:delete-session',
   METRICS_SUMMARY: 'chute:metrics:summary',
+  METRICS_NERD_STATS: 'chute:metrics:nerd-stats',
   WINDOW_RESIZE_HUD: 'chute:window:resize-hud',
   WINDOW_SET_HUD_LEVEL: 'chute:window:set-hud-level',
   WINDOW_TOGGLE_HIDE: 'chute:window:toggle-hide',
@@ -127,6 +130,7 @@ export interface ConfigureProviderRequest {
 export interface ChuteBridgeAPI {
   sendCommand: (req: SendCommandRequest) => Promise<SendCommandResponse>;
   steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<{ ok: boolean; queued: boolean }>;
+  answerQuestion: (questionId: string, answer: string) => Promise<{ ok: boolean }>;
   interrupt: () => Promise<{ ok: boolean }>;
   setMode: (mode: ExecutionModeId) => Promise<AppSettings>;
   cycleMode: () => Promise<AppSettings>;
@@ -164,6 +168,7 @@ export interface ChuteBridgeAPI {
   listActionsForSession: (sessionId: string) => Promise<StoredActionRecord[]>;
   deleteSession: (sessionId: string) => Promise<{ ok: boolean }>;
   getMetricsSummary: () => Promise<ModeLatencySummary[]>;
+  getNerdStats: (limit?: number) => Promise<NerdStatsSummary>;
   resizeHud: (expandedOrHeight: boolean | number) => Promise<void>;
   setHudLevel: (level: HudDisplayLevel) => Promise<AppSettings>;
   toggleHideHud: () => Promise<void>;

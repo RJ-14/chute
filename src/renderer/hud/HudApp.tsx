@@ -12,17 +12,20 @@ import {
   Minimize2,
   Maximize2,
   PanelRightClose,
-  ChevronLeft,
   ChevronDown,
   Play,
   CornerDownLeft,
   Navigation,
   Trash2,
+  Activity,
 } from 'lucide-react';
 import { useChuteStore } from '../store/useChuteStore';
 import { ModeSelector } from '../components/ModeSelector';
 import { SettingsDrawer } from '../components/SettingsDrawer';
 import { ChuteLogo } from '../components/ChuteLogo';
+import { ChuteOrb } from '../components/ChuteOrb';
+import { QuestionCard } from '../components/QuestionCard';
+import { NerdStatsPanel } from '../components/NerdStatsPanel';
 
 interface SpeechRecognitionLike {
   continuous: boolean;
@@ -39,6 +42,9 @@ export const HudApp: React.FC = () => {
   const {
     settings,
     metrics,
+    nerdStats,
+    capabilities,
+    pendingQuestion,
     sessions,
     sessionDetails,
     status,
@@ -57,6 +63,8 @@ export const HudApp: React.FC = () => {
     updateSettings,
     sendCommand,
     steerSession,
+    answerQuestion,
+    refreshNerdStats,
     loadSessionDetails,
     deleteSession,
     interrupt,
@@ -90,22 +98,32 @@ export const HudApp: React.FC = () => {
 
   // Dynamically size the Electron HUD window to fit exact rendered content height
   useEffect(() => {
-    if (settings.hudLevel === 'edge-pill') return;
+    if (settings.hudLevel === 'edge-pill') {
+      window.chute?.resizeHud(pendingQuestion ? 320 : 104);
+      return;
+    }
     const el = containerRef.current;
     if (!el || !window.chute) return;
     let lastHeight = 0;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const syncHeight = () => {
-      const nextHeight = Math.ceil(el.getBoundingClientRect().height) + 8;
-      if (nextHeight > 0 && Math.abs(nextHeight - lastHeight) > 2) {
-        lastHeight = nextHeight;
-        window.chute?.resizeHud(nextHeight);
-      }
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        const nextHeight = Math.ceil(el.getBoundingClientRect().height) + 8;
+        if (nextHeight > 0 && Math.abs(nextHeight - lastHeight) > 6) {
+          lastHeight = nextHeight;
+          window.chute?.resizeHud(nextHeight);
+        }
+      }, 90);
     };
     syncHeight();
     const observer = new ResizeObserver(syncHeight);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [expandedPanel, settings.hudLevel]);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      observer.disconnect();
+    };
+  }, [expandedPanel, settings.hudLevel, pendingQuestion]);
 
   // Local Escape key triggers instant barge-in interrupt
   useEffect(() => {
@@ -180,29 +198,20 @@ export const HudApp: React.FC = () => {
 
   const isBusy = status === 'thinking' || status === 'acting';
 
-  // Level 3: Minimalist side-screen indicator pill (click to uncollapse)
+  // Level 3: Minimized Animated Orb in Top-Right Corner (+ Fade-In Question Card when Chute asks)
   if (settings.hudLevel === 'edge-pill') {
     return (
-      <div className="w-full h-screen flex items-center justify-end pr-0.5">
-        <button
-          type="button"
+      <div className="w-full h-screen flex flex-col items-end justify-start p-2 gap-2">
+        <ChuteOrb
+          status={status}
+          isListeningVoice={isListeningVoice}
+          hasQuestion={Boolean(pendingQuestion)}
+          dryRun={settings.dryRun}
           onClick={() => setHudLevel('full')}
-          title="Click to expand Chute HUD"
-          aria-label="Expand Chute HUD"
-          className="no-drag group w-9 h-24 rounded-l-2xl bg-slate-950/95 hover:bg-slate-900 border border-r-0 border-slate-700/80 shadow-[0_8px_28px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center gap-2 transition-all duration-150"
-        >
-          <span
-            className={`w-2.5 h-2.5 rounded-full ${
-              isBusy
-                ? 'bg-sky-400 animate-ping'
-                : settings.dryRun
-                  ? 'bg-amber-400'
-                  : 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]'
-            }`}
-          />
-          <ChuteLogo className="w-5 h-5 group-hover:scale-110 transition-transform" />
-          <ChevronLeft className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-100 group-hover:-translate-x-0.5 transition-all" />
-        </button>
+        />
+        {pendingQuestion && (
+          <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} compact />
+        )}
       </div>
     );
   }
@@ -210,7 +219,7 @@ export const HudApp: React.FC = () => {
   // Level 2: Ultra-slim minimalist collapsed command bar
   if (settings.hudLevel === 'compact') {
     return (
-      <div ref={containerRef} className="p-1.5 w-full">
+      <div ref={containerRef} className="p-1.5 w-full chute-hud-enter">
         <form
           onSubmit={handleSubmit}
           className="drag-region rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-slate-700/80 shadow-[0_14px_40px_rgba(0,0,0,0.6)] px-2.5 py-2 flex items-center gap-2"
@@ -263,19 +272,22 @@ export const HudApp: React.FC = () => {
           </button>
           <button
             type="button"
-            title="Dock to Side Indicator"
+            title="Minimize to Animated Orb"
             onClick={() => setHudLevel('edge-pill')}
             className="no-drag p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800"
           >
             <PanelRightClose className="w-3.5 h-3.5" />
           </button>
         </form>
+        {pendingQuestion && (
+          <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} />
+        )}
       </div>
     );
   }
 
   return (
-    <div ref={containerRef} className="p-2 w-full flex flex-col justify-start">
+    <div ref={containerRef} className="p-2 w-full flex flex-col justify-start chute-hud-enter">
       <div className="rounded-2xl overflow-hidden bg-slate-950/95 backdrop-blur-2xl border border-white/10 ring-1 ring-sky-500/10 shadow-[0_22px_60px_rgba(0,0,0,0.72)] px-3.5 py-2.5 flex flex-col">
         {/* Top Bar: Drag Handle + Brand + Mode Selector + Action Icons */}
         <div className="drag-region flex items-center justify-between gap-2 pb-2 min-w-0">
@@ -342,6 +354,21 @@ export const HudApp: React.FC = () => {
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
             >
               <Eraser className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Nerd Stats (Tokens, Latency & Reasoning Traces)"
+              onClick={() => {
+                setExpandedPanel('stats');
+                refreshNerdStats();
+              }}
+              className={`p-1.5 rounded-lg transition-colors ${
+                expandedPanel === 'stats'
+                  ? 'bg-amber-500/20 text-amber-300'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -674,6 +701,21 @@ export const HudApp: React.FC = () => {
               </div>
             )}
           </div>
+        )}
+
+        {expandedPanel === 'stats' && (
+          <div className="no-drag mt-2.5 border-t border-slate-800/80 pt-3 max-h-[420px] overflow-y-auto pr-1">
+            <NerdStatsPanel
+              nerdStats={nerdStats}
+              metrics={metrics}
+              capabilities={capabilities}
+              onRefresh={refreshNerdStats}
+            />
+          </div>
+        )}
+
+        {pendingQuestion && (
+          <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} />
         )}
       </div>
     </div>

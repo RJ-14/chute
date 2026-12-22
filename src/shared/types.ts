@@ -13,6 +13,12 @@ export type ProviderId =
   | 'mistral'
   | 'perplexity'
   | 'together'
+  | 'cerebras'
+  | 'sambanova'
+  | 'fireworks'
+  | 'hyperbolic'
+  | 'novita'
+  | 'deepinfra'
   | 'custom-openai'
   | 'ollama-local'
   | 'demo-instant';
@@ -62,6 +68,7 @@ export type SessionStatus =
   | 'listening'
   | 'thinking'
   | 'acting'
+  | 'question'
   | 'speaking'
   | 'interrupted'
   | 'error';
@@ -131,7 +138,78 @@ export type ComputerAction =
   | { type: 'annotate'; bounds: BoundingBox; label: string; color?: string }
   | { type: 'highlight_element'; elementId: string; label?: string }
   | { type: 'wait'; ms: number }
-  | { type: 'speak'; text: string };
+  | { type: 'speak'; text: string }
+  | {
+      type: 'ask_user';
+      question: string;
+      context?: string;
+      kind?: 'confirm' | 'choice' | 'input';
+      suggestions?: string[];
+    };
+
+export interface AgentQuestion {
+  id: string;
+  sessionId: string;
+  question: string;
+  context?: string;
+  kind: 'confirm' | 'choice' | 'input';
+  suggestions: string[];
+  createdAt: number;
+}
+
+export interface ReasoningStepRecord {
+  step: number;
+  summary: string;
+  modelLabel: string;
+  latencyMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  actions: Array<{ type: string; status: string; durationMs: number; label?: string; error?: string }>;
+  verifierNote?: string;
+}
+
+export interface RunTelemetryRecord {
+  id: string;
+  sessionId: string;
+  prompt: string;
+  mode: ExecutionModeId;
+  providerId: string;
+  model: string;
+  ttfaMs: number;
+  totalMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  tokensEstimated: boolean;
+  tokensPerSec: number;
+  stepsCount: number;
+  actionsCount: number;
+  verified: boolean;
+  failoverUsed: boolean;
+  reasoningTrace: ReasoningStepRecord[];
+  createdAt: number;
+}
+
+export interface NerdStatsSummary {
+  totalRuns: number;
+  totalPromptTokens: number;
+  totalCompletionTokens: number;
+  totalTokens: number;
+  avgTtfaMs: number;
+  p95TtfaMs: number;
+  avgTotalMs: number;
+  avgTokensPerSec: number;
+  verifiedRate: number;
+  failoverRate: number;
+  byProvider: Array<{
+    providerId: string;
+    runs: number;
+    avgTtfaMs: number;
+    totalTokens: number;
+    avgTokensPerSec: number;
+  }>;
+  recentRuns: RunTelemetryRecord[];
+}
 
 export interface ExecutedActionRecord {
   id: string;
@@ -394,5 +472,8 @@ export interface SessionStreamEvent {
   verified?: boolean;
   failoverUsed?: boolean;
   failoverAttempts?: FailoverAttempt[];
+  pendingQuestion?: AgentQuestion | null;
+  promptTokens?: number;
+  completionTokens?: number;
   timestamp: number;
 }

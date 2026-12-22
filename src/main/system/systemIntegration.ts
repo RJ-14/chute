@@ -153,7 +153,18 @@ export class SystemIntegrationService {
       if (this.platform === 'win32') {
         const startMenuLnk = this.getWindowsStartMenuShortcutPath();
         const desktopLnk = this.getWindowsDesktopShortcutPath();
-        const iconLoc = this.iconPath || this.execPath;
+        // Copy icon.ico to a real non-ASAR path on disk so Windows Explorer/Start Menu always renders it
+        fs.mkdirSync(this.userDataDir, { recursive: true });
+        let iconLoc = this.execPath;
+        if (this.iconPath && fs.existsSync(this.iconPath)) {
+          try {
+            const unpackedIco = path.join(this.userDataDir, 'chute.ico');
+            fs.copyFileSync(this.iconPath, unpackedIco);
+            iconLoc = unpackedIco;
+          } catch {
+            iconLoc = this.isPackaged ? this.execPath : this.iconPath;
+          }
+        }
         const workDir = path.dirname(this.execPath);
 
         const psLines = [
