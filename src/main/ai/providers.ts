@@ -425,7 +425,7 @@ Respond ONLY with valid JSON matching this schema:
   ]
 }
 Rules:
-- If CONNECTED MCP TOOLS are provided and a tool can directly inspect or control another app/process/service, prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" over raw GUI clicking.
+- If CONNECTED MCP TOOLS are provided and a tool can directly inspect or control another app/process/service, prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" over raw GUI clicking. Always include every required parameter marked with "*" in the tool's args(...) list using the exact parameter name and type.
 - If you are unsure about an ambiguous choice, need confirmation before a risky/irreversible action (deleting, sending, purchasing, overwriting), or need a quick follow-up decision, emit an "ask_user" action with a short "question", "kind" ("confirm" | "choice" | "input"), and 2-3 clickable "suggestions", and set "done": false so execution pauses for the user's reply.
 - If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
 - If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
@@ -473,16 +473,29 @@ function buildUserContext(req: PlanRequest): string {
     parts.push(`ACTIVE APP SKILLS:\n${skillText}`);
   }
   if (req.mcpTools && req.mcpTools.length > 0) {
+    const formatSchema = (schema?: Record<string, unknown>): string => {
+      if (!schema || typeof schema !== 'object') return 'args({})';
+      const props = (schema.properties || {}) as Record<string, { type?: string; description?: string; enum?: unknown[] }>;
+      const reqList = Array.isArray(schema.required) ? new Set(schema.required.map(String)) : new Set<string>();
+      const entries = Object.entries(props);
+      if (entries.length === 0) return 'args({})';
+      const formatted = entries.map(([k, v]) => {
+        const star = reqList.has(k) ? '*' : '?';
+        const typ = Array.isArray(v?.enum) ? v.enum.map(String).join('|') : v?.type || 'any';
+        const desc = v?.description ? ` (${v.description.slice(0, 48)})` : '';
+        return `${k}${star}:${typ}${desc}`;
+      });
+      return `args({ ${formatted.join(', ')} })`;
+    };
+
     const toolLines = req.mcpTools
-      .slice(0, 30)
+      .slice(0, 40)
       .map(
         (t) =>
-          `- serverId="${t.serverId}" (${t.serverName}) | toolName="${t.name}": ${t.description || 'MCP tool'}${
-            t.inputSchema ? ` | schema=${JSON.stringify(t.inputSchema).slice(0, 200)}` : ''
-          }`,
+          `- serverId="${t.serverId}" (${t.serverName}) | toolName="${t.name}" | ${formatSchema(t.inputSchema)} — ${(t.description || 'MCP tool').slice(0, 100)}`,
       )
       .join('\n');
-    parts.push(`CONNECTED MCP TOOLS (you can call these directly via "mcp_call"):\n${toolLines}`);
+    parts.push(`CONNECTED MCP TOOLS (call via "mcp_call"; "*" = REQUIRED argument):\n${toolLines}`);
   }
   if (req.memories && req.memories.length > 0) {
     parts.push(

@@ -382,6 +382,7 @@ export class SessionOrchestrator {
         const stepActionsLog: ReasoningStepRecord['actions'] = [];
         let askedUserThisStep = false;
         let userCancelledQuestion = false;
+        let mcpNeedsRetry = false;
         lastPlanSummary = plan.summary;
         if (plan.answer) lastPlanAnswer = plan.answer;
         lastUsedProviderId = plan.usedProviderId;
@@ -477,12 +478,43 @@ export class SessionOrchestrator {
               action.arguments,
             );
             const snippet = (mcpRes.content || mcpRes.error || '').slice(0, 800);
-            previousSteps.push(
-              `[MCP ${action.toolName} (${mcpRes.ok ? 'ok' : 'error'})]: ${snippet}`,
-            );
             if (!mcpRes.ok) {
-              throw new Error(mcpRes.error || `MCP tool ${action.toolName} failed`);
+              const toolDef = this.mcpClient
+                .getAllTools()
+                .find((t) => t.serverId === action.serverId && t.name === action.toolName);
+              const schemaHint = toolDef?.inputSchema
+                ? ` | Expected inputSchema: ${JSON.stringify(toolDef.inputSchema).slice(0, 400)}`
+                : '';
+              previousSteps.push(
+                `[MCP ${action.toolName} FAILED — FIX ARGUMENTS AND RETRY]: ${snippet}${schemaHint}`,
+              );
+              const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
+              const failRec: ExecutedActionRecord = {
+                id: crypto.randomUUID(),
+                action,
+                status: 'failed',
+                durationMs,
+                error: snippet,
+                timestamp: Date.now(),
+              };
+              stepActionsLog.push({
+                type: action.type,
+                status: 'failed',
+                durationMs,
+                label: action.toolName,
+                error: snippet,
+              });
+              this.store.recordAction(assistantInteraction.id, action, 'failed', durationMs, snippet);
+              emit({
+                interactionId: assistantInteraction.id,
+                status: 'thinking',
+                action: failRec,
+                message: `MCP tool "${action.toolName}" rejected arguments — self-correcting...`,
+              });
+              mcpNeedsRetry = true;
+              continue;
             }
+            previousSteps.push(`[MCP ${action.toolName} (ok)]: ${snippet}`);
           } else if (action.type === 'ask_user') {
             const kind = action.kind || 'confirm';
             const defaultSuggestions =
@@ -555,8 +587,8 @@ export class SessionOrchestrator {
           break;
         }
 
-        // If user answered an ask_user question or queued live steering mid-step, keep looping!
-        if ((askedUserThisStep || this.liveSteeringQueue.length > 0) && step < MAX_STEPS) {
+        // If user answered an ask_user question, an MCP call failed (needs self-correction), or user queued steering, keep looping!
+        if ((askedUserThisStep || mcpNeedsRetry || this.liveSteeringQueue.length > 0) && step < MAX_STEPS) {
           continue;
         }
 

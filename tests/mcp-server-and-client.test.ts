@@ -136,4 +136,85 @@ describe('Bidirectional MCP (Chute MCP Server + External MCP Client + Agent Tool
       await mcpServer.stop();
     }
   });
+
+  it('self-corrects when an MCP tool rejects invalid arguments instead of crashing the session', async () => {
+    const store = new LocalStore(null);
+    await store.init();
+    store.updateSettings({ dryRun: false, verifierEnabled: false });
+    const vault = new SecretVault(null);
+    const providers = new AIProviderRegistry(vault, store);
+    const driver = new DryRunDriver();
+    const mcpClient = new McpClientManager(store);
+    const orchestrator = new SessionOrchestrator(store, driver, providers, {}, undefined, mcpClient);
+    const mcpServer = new ChuteMcpServer(store, driver, orchestrator, '0.2.7');
+
+    const status = await mcpServer.start(0);
+    try {
+      const serverState = await mcpClient.addServer({
+        name: 'Target MCP App',
+        transport: 'http',
+        url: status.endpointUrl,
+        enabled: true,
+      });
+
+      let stepCount = 0;
+      const seenPreviousSteps: string[][] = [];
+      vi.spyOn(providers, 'planWithFailover').mockImplementation(async (req) => {
+        stepCount++;
+        seenPreviousSteps.push([...(req.previousSteps || [])]);
+        if (stepCount === 1) {
+          // Intentionally omit required "content" arg for chute_add_memory
+          return {
+            summary: 'Adding memory with missing arg',
+            actions: [
+              {
+                type: 'mcp_call',
+                serverId: serverState.config.id,
+                toolName: 'chute_add_memory',
+                arguments: {},
+              },
+            ],
+            done: true,
+            tokensEst: 20,
+            promptTokens: 60,
+            completionTokens: 20,
+            usedProviderId: 'cerebras',
+            usedModel: 'llama-3.3-70b',
+            usedModelLabel: 'Cerebras',
+            failoverUsed: false,
+            attempts: [],
+          };
+        }
+        return {
+          summary: 'Retried with required content argument',
+          answer: 'Saved memory after fixing arguments.',
+          actions: [
+            {
+              type: 'mcp_call',
+              serverId: serverState.config.id,
+              toolName: 'chute_add_memory',
+              arguments: { content: 'Fixed argument retry works' },
+            },
+          ],
+          done: true,
+          tokensEst: 25,
+          promptTokens: 75,
+          completionTokens: 25,
+          usedProviderId: 'cerebras',
+          usedModel: 'llama-3.3-70b',
+          usedModelLabel: 'Cerebras',
+          failoverUsed: false,
+          attempts: [],
+        };
+      });
+
+      const res = await orchestrator.runCommand({ prompt: 'Save a test memory via MCP', dryRun: false });
+      expect(res.status).toBe('completed');
+      expect(stepCount).toBe(2);
+      expect(seenPreviousSteps[1].some((s) => s.includes('FAILED — FIX ARGUMENTS AND RETRY'))).toBe(true);
+    } finally {
+      mcpClient.disposeAll();
+      await mcpServer.stop();
+    }
+  });
 });
