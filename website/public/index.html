@@ -6,30 +6,30 @@
     <title>Chute — Open-Source Cross-Platform AI Computer-Use Assistant (OpenAI Skydive Alternative)</title>
     <meta
       name="description"
-      content="Chute is an experimental open-source alternative to OpenAI's Skydive for Windows, macOS, and Linux. Speed-of-thought mode switching, free-model failover, local Ollama, Live Captions, and Actor–Verifier steering."
+      content="Chute v0.2 is an open-source alternative to OpenAI's Skydive for Windows, macOS, and Linux. Pro & free AI failover, App Learning + Skill Hub (Logic Pro, Final Cut Pro, browser games), Live Steering, Memory, Save-to-Document, and Live Captions."
     />
     <meta
       name="keywords"
-      content="Chute, OpenAI Skydive alternative, open source computer use, AI desktop assistant, Windows macOS Linux AI agent, Ollama computer use, accessibility tree AI, live captions AI"
+      content="Chute, OpenAI Skydive alternative, open source computer use, AI desktop assistant, Windows macOS Linux AI agent, Ollama computer use, Logic Pro AI, Final Cut Pro AI, AI skill hub, live captions AI"
     />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <link rel="canonical" href="https://chute.omnisyncfi.nl/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Chute" />
     <meta property="og:locale" content="en_US" />
-    <meta property="og:title" content="Chute — Computer Use at the Speed of Thought" />
+    <meta property="og:title" content="Chute v0.2 — Computer Use at the Speed of Thought" />
     <meta
       property="og:description"
-      content="Open-source cross-platform (Windows, macOS, Linux) alternative to OpenAI's Skydive with Hybrid A11y + Vision, free-model failover, local Ollama, and Live Captions."
+      content="Open-source Win/Mac/Linux alternative to OpenAI's Skydive with Hybrid A11y + Vision, Pro & free model failover, App Learning + Community Skill Hub, Live Steering, Memory, and Live Captions."
     />
     <meta property="og:image" content="https://chute.omnisyncfi.nl/assets/screenshot-hud-failover.png" />
     <meta property="og:image:alt" content="Chute floating HUD, Mode Selector, and Free-Model Failover Chain" />
     <meta property="og:url" content="https://chute.omnisyncfi.nl/" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Chute — Open-Source Alternative to OpenAI's Skydive" />
+    <meta name="twitter:title" content="Chute v0.2 — Open-Source Alternative to OpenAI's Skydive" />
     <meta
       name="twitter:description"
-      content="Cross-platform (Win/Mac/Linux) real-time AI desktop agent with OS accessibility fast-path, free-model failover, Ollama, and Live Captions."
+      content="Cross-platform (Win/Mac/Linux) real-time AI desktop agent with App Learning, Community Skill Hub, Pro & free failover, Ollama, Live Steering, and Live Captions."
     />
     <meta name="twitter:image" content="https://chute.omnisyncfi.nl/assets/screenshot-hud-failover.png" />
     <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
@@ -42,12 +42,20 @@
         "name": "Chute",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Windows, macOS, Linux",
-        "softwareVersion": "0.1.0",
+        "softwareVersion": "0.2.0",
         "url": "https://chute.omnisyncfi.nl/",
-        "downloadUrl": "https://github.com/RJ-14/chute/releases/tag/v0.1.0",
+        "downloadUrl": "https://github.com/RJ-14/chute/releases/tag/v0.2.0",
         "codeRepository": "https://github.com/RJ-14/chute",
         "license": "https://opensource.org/licenses/MIT",
-        "description": "Experimental open-source cross-platform alternative to OpenAI's Skydive for Windows, macOS, and Linux with Hybrid A11y + Vision mode switching, free-model failover, local Ollama, Live Captions, and an Actor-Verifier steering loop.",
+        "description": "Experimental open-source cross-platform alternative to OpenAI's Skydive for Windows, macOS, and Linux with Hybrid A11y + Vision mode switching, Pro & free-model failover, App Learning + Cloudflare Skill Hub, Live Steering, Memory, Save-to-Document, and Actor-Verifier loop.",
+        "featureList": [
+          "3-way Speed-of-Thought Mode Selector (Hybrid, Live Stream, Fast-Path)",
+          "Pro & Free-Tier AI Failover Chain + Local Ollama Downloader",
+          "App Learning Mode & Community Skill Hub (Logic Pro, Final Cut Pro, Browser Games)",
+          "Live Mid-Flight Steering (with or without interrupting flow)",
+          "Persistent Memory, Save-to-Document, Verbosity Levels & Full History Trace",
+          "Actor-Verifier Steering Loop & Minimalist Live Captions with Realistic TTS"
+        ],
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -58,6 +66,38 @@
           "name": "RJ-14",
           "url": "https://omnisyncfi.nl"
         }
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is Chute an open-source alternative to OpenAI's Skydive?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Chute is an MIT-licensed, experimental cross-platform desktop assistant for Windows, macOS, and Linux that provides live screen awareness, an AI cursor overlay, Live Captions, and computer control without locking you into a single paid subscription."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does Chute work on Linux and with local Ollama models?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Chute supports Linux (X11 and Wayland) alongside Windows and macOS, includes a built-in Ollama model downloader, and offers a zero-video Accessibility Tree Fast-Path mode for fast local execution."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I fix macOS saying Chute is damaged on first launch?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Because Chute is an unsigned experimental alpha build, macOS Gatekeeper may flag it on first launch. After moving Chute to Applications, run xattr -cr /Applications/Chute.app in Terminal."
+            }
+          }
+        ]
       }
     </script>
 
@@ -526,6 +566,7 @@
         <nav class="nav-links">
           <a href="#modes">Modes</a>
           <a href="#features">Features</a>
+          <a href="#skills">Skill Hub</a>
           <a href="#downloads">Downloads</a>
           <a href="#build">Build</a>
           <a href="https://github.com/RJ-14/chute" target="_blank" rel="noopener">GitHub</a>
@@ -534,7 +575,7 @@
           href="#downloads"
           class="btn btn-primary"
           onclick="trackChuteEvent('Navigation', 'click_download_nav', 'header')"
-          >Download v0.1.0</a
+          >Download v0.2.0</a
         >
       </div>
     </header>
@@ -544,24 +585,25 @@
       <section class="hero">
         <div class="pill">
           <span class="dot"></span>
-          <span>v0.1.0-alpha · Windows · macOS · Linux · MIT Open Source</span>
+          <span>v0.2.0-alpha · Windows · macOS · Linux · MIT Open Source</span>
         </div>
         <h1>
           <span class="grad">Computer use at the speed of thought.</span>
         </h1>
         <p class="lead">
           An open-source, cross-platform alternative to OpenAI's Skydive. Switch live between OS accessibility trees and
-          vision, chain free cloud tiers with local Ollama, and verify multi-step tasks with a second AI model.
+          vision, chain Pro &amp; free AI providers with local Ollama, learn &amp; share app skills, and steer live without
+          breaking flow.
         </p>
 
         <div class="cta-row">
           <a
             id="primary-dl-btn"
-            href="https://github.com/RJ-14/chute/releases/tag/v0.1.0"
+            href="https://github.com/RJ-14/chute/releases/tag/v0.2.0"
             class="btn btn-primary"
             onclick="trackChuteEvent('Download', 'click_hero_download', this.dataset.platform || 'all')"
           >
-            Download Chute v0.1.0
+            Download Chute v0.2.0
           </a>
           <a
             href="https://github.com/RJ-14/chute"
@@ -639,46 +681,63 @@
 
         <div class="grid">
           <div class="card">
-            <h3>Free-Model Failover Chain</h3>
+            <h3>Pro &amp; Free-Model Failover Chain</h3>
             <p>
-              Rank free cloud tiers (Gemini 3 Flash, Groq GPT-OSS 120B, GitHub Models, OpenRouter) and local Ollama from
-              most competent to least. Rate limits automatically cascade to the next model with zero stalls.
+              Use flagship Pro subscriptions (Gemini 3.1 Pro, GPT-4o, Claude Sonnet 4, DeepSeek, Grok, Mistral,
+              Perplexity, Together, or Custom OpenAI) alongside free tiers and local Ollama with automatic failover.
             </p>
           </div>
           <div class="card">
-            <h3>Actor–Verifier Steering Loop</h3>
+            <h3>App Learning &amp; Community Skill Hub</h3>
             <p>
-              When the primary model claims it's done, a separate Supervisor model inspects the updated screen. If your
-              goal isn't actually met, it injects steering instructions and keeps working until verified.
+              Teach Chute any desktop app (Logic Pro, Final Cut Pro, Blender, VS Code, or browser games) from its live
+              UI tree, export portable JSON, or share &amp; install skills via the Cloudflare D1 Skill Hub.
             </p>
           </div>
           <div class="card">
-            <h3>Embedded Ollama Downloader</h3>
+            <h3>Live Mid-Flight Steering</h3>
             <p>
-              Run 100% offline with local models. Pull models like <code>qwen2.5vl:3b</code> or <code>qwen2.5:7b</code>
-              with live progress bars and one-click activation directly inside Settings.
+              Steer the agent while it is actively using your PC — queue a smooth course correction without interrupting
+              flow, or hit <strong>Pivot</strong> to redirect immediately, backed by an independent Verifier model.
             </p>
           </div>
           <div class="card">
-            <h3>Minimalist Live Captions &amp; TTS</h3>
+            <h3>Read Screen &amp; Save to Document</h3>
             <p>
-              Ask questions about what's on screen and read crisp textual answers in a bottom-center caption bar, paired
-              with free Edge Neural voices (English &amp; Dutch) or local Kokoro TTS.
+              Ask Chute to visit a website, extract metrics or research, summarize it, and save clean Markdown, TXT, or
+              JSON files straight to <code>Documents/Chute</code> — plus drag, key-hold, and clipboard actions.
             </p>
           </div>
           <div class="card">
-            <h3>3-Level Collapsible HUD</h3>
+            <h3>Persistent Memory &amp; Full History Trace</h3>
             <p>
-              Drop from Full HUD → slim Compact Bar → a tiny glowing indicator on the side edge of your screen that
-              expands on click. Includes full-text session history with one-click Rerun.
+              Chute remembers your domains, preferences, and app workflows across sessions, offers Minimal / Normal /
+              Detailed verbosity levels, and lets you inspect, edit, or rerun any full past session.
             </p>
           </div>
           <div class="card">
-            <h3>Human-in-the-Loop Safety</h3>
+            <h3>Minimalist Live Captions, TTS &amp; Safety</h3>
             <p>
-              Starts in <code>DRY-RUN</code> preview mode by default, blocks destructive commands with Safety
-              Guardrails, stores keys in your OS keychain, and aborts everything instantly on <code>Esc</code>.
+              Answers appear in frosted-glass Live Captions with free Edge Neural or local Kokoro TTS, a 3-level
+              collapsible HUD, safe <code>DRY-RUN</code> defaults, Safety Guardrails, and instant <code>Esc</code> stop.
             </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Community Skill Hub -->
+      <section id="skills">
+        <div class="sec-head">
+          <h2>Community Skill Hub</h2>
+          <p>
+            Discover and install app control skills directly inside Chute — powered live by Cloudflare Workers &amp; D1
+            at <code>skills.chute.omnisyncfi.nl</code>.
+          </p>
+        </div>
+        <div id="live-skills-grid" class="grid">
+          <div class="card">
+            <h3>Loading live community skills...</h3>
+            <p>Connecting to <code>https://skills.chute.omnisyncfi.nl/api/skills</code></p>
           </div>
         </div>
       </section>
@@ -686,7 +745,7 @@
       <!-- Downloads -->
       <section id="downloads">
         <div class="sec-head">
-          <h2>Download Chute v0.1.0</h2>
+          <h2>Download Chute v0.2.0</h2>
           <p>Prebuilt installers built automatically via GitHub Actions for Windows, macOS, and Linux.</p>
         </div>
 
@@ -695,7 +754,7 @@
             <h3>Windows (x64)</h3>
             <p>Windows 10/11. Uses native Win32 <code>EnumWindows</code>, <code>SendInput</code>, and UIAutomation.</p>
             <a
-              href="https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-win-x64.exe"
+              href="https://github.com/RJ-14/chute/releases/download/v0.2.0/Chute-0.2.0-win-x64.exe"
               class="btn btn-primary"
               onclick="trackChuteEvent('Download', 'download_binary', 'windows-exe')"
               >Download .exe</a
@@ -709,7 +768,7 @@
               Recording permissions.
             </p>
             <a
-              href="https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-arm64.dmg"
+              href="https://github.com/RJ-14/chute/releases/download/v0.2.0/Chute-0.2.0-arm64.dmg"
               class="btn btn-primary"
               onclick="trackChuteEvent('Download', 'download_binary', 'macos-dmg')"
               >Download .dmg</a
@@ -720,14 +779,14 @@
             <p>Supports X11 (<code>xdotool</code>) and Wayland (<code>ydotool</code>) with AT-SPI2 accessibility.</p>
             <div style="display: flex; gap: 8px">
               <a
-                href="https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-linux-x86_64.AppImage"
+                href="https://github.com/RJ-14/chute/releases/download/v0.2.0/Chute-0.2.0-linux-x86_64.AppImage"
                 class="btn btn-primary"
                 style="flex: 1"
                 onclick="trackChuteEvent('Download', 'download_binary', 'linux-appimage')"
                 >.AppImage</a
               >
               <a
-                href="https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-linux-amd64.deb"
+                href="https://github.com/RJ-14/chute/releases/download/v0.2.0/Chute-0.2.0-linux-amd64.deb"
                 class="btn btn-ghost"
                 style="flex: 1"
                 onclick="trackChuteEvent('Download', 'download_binary', 'linux-deb')"
@@ -806,18 +865,59 @@ pnpm package:linux # Linux .AppImage / .deb</code></pre>
         var btn = document.getElementById('primary-dl-btn');
         if (!btn) return;
         if (ua.includes('win')) {
-          btn.href = 'https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-win-x64.exe';
+          btn.href = 'https://github.com/RJ-14/chute/releases/download/v0.2.0/Chute-0.2.0-win-x64.exe';
           btn.textContent = 'Download for Windows (.exe)';
           btn.dataset.platform = 'windows';
         } else if (ua.includes('mac')) {
-          btn.href = 'https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-arm64.dmg';
+          btn.href = 'https://github.com/RJ-14/chute/releases/download/v0.2.0/Chute-0.2.0-arm64.dmg';
           btn.textContent = 'Download for macOS (.dmg)';
           btn.dataset.platform = 'macos';
         } else if (ua.includes('linux')) {
-          btn.href = 'https://github.com/RJ-14/chute/releases/download/v0.1.0/Chute-0.1.0-linux-x86_64.AppImage';
+          btn.href = 'https://github.com/RJ-14/chute/releases/download/v0.2.0/Chute-0.2.0-linux-x86_64.AppImage';
           btn.textContent = 'Download for Linux (.AppImage)';
           btn.dataset.platform = 'linux';
         }
+      })();
+
+      // Load live skills from Cloudflare D1 Skill Hub
+      (function () {
+        var grid = document.getElementById('live-skills-grid');
+        if (!grid) return;
+        fetch('https://skills.chute.omnisyncfi.nl/api/skills')
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            var skills = (data && data.skills) || [];
+            if (!skills.length) return;
+            grid.innerHTML = skills
+              .slice(0, 6)
+              .map(function (sk) {
+                return (
+                  '<div class="card">' +
+                  '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
+                  '<span class="tag">' +
+                  sk.appName +
+                  '</span>' +
+                  '<span style="font-size:11px;color:#94a3b8;font-family:monospace">' +
+                  (sk.downloads || 0) +
+                  ' installs</span>' +
+                  '</div>' +
+                  '<h3>' +
+                  sk.name +
+                  '</h3>' +
+                  '<p>' +
+                  sk.description +
+                  '</p>' +
+                  '</div>'
+                );
+              })
+              .join('');
+          })
+          .catch(function () {
+            grid.innerHTML =
+              '<div class="card"><h3>Community Skill Hub</h3><p>Open Chute → Settings → Skills → Discover Hub to browse and install community skills.</p></div>';
+          });
       })();
 
       // Interactive Mode Switcher

@@ -75,9 +75,12 @@ One-click **`Get Key ↗`** buttons inside Settings open each provider's exact A
 - Direct textual answers (e.g., analytics visits, dashboard summaries) appear in a frosted-glass **Live Captions** pill at the bottom of your screen.
 - Configurable realistic TTS with **Edge Neural Voices** (free cloud, multilingual English & Dutch), **Kokoro / Piper Local TTS** (free offline), **OS Natural Voices**, and **OpenAI TTS**.
 
-### 🪶 3-Level Collapsible HUD
+### 🪶 3-Level Collapsible HUD, Memory, Live Steering & Skill Hub
 - **Full HUD** → **Compact Bar** (`560×74px`) → **Side Screen Indicator** (`44×104px` glowing edge pill — click anytime to uncollapse).
-- Full-text **Session History** with one-click **Rerun** and **Edit**.
+- **Live Mid-Flight Steering**: Steer Chute while it is actively working (`Steer` queues without interrupting flow; `Pivot` redirects immediately).
+- **Pro & Frontier AI Providers**: Supports Gemini 3.1 Pro, OpenAI GPT-4o, Anthropic Claude Sonnet 4, DeepSeek, xAI Grok, Mistral, Perplexity, Together AI, and Custom OpenAI-compatible endpoints alongside free tiers & local Ollama.
+- **App Learning & Community Skill Hub**: Built-in skills for **Logic Pro**, **Final Cut Pro**, **Browser Games** (`drag`, `key_hold`), and **Web-to-Document Saver** (`save_document` to `Documents/Chute`), plus one-click **Learn Active App**, Export/Import JSON, and live sharing at [skills.chute.omnisyncfi.nl](https://skills.chute.omnisyncfi.nl/api/skills).
+- **Persistent Memory, Verbosity Levels & Full History Trace**: Expand any past session to inspect its full prompt, answer, latency, and executed action timeline, with one-click **Rerun** and **Edit**.
 
 ---
 
