@@ -1,6 +1,7 @@
 import {
   A11ySnapshot,
   AppSettings,
+  ChuteMcpServerStatus,
   ChuteSkill,
   ExecutionModeId,
   FailoverAttempt,
@@ -10,6 +11,9 @@ import {
   LocalModelCatalogItem,
   LocalModelDownloadProgress,
   LocalModelRuntimeStatus,
+  McpServerConfig,
+  McpServerRuntimeState,
+  McpToolDefinition,
   MemoryCategory,
   MemoryItem,
   ModeLatencySummary,
@@ -89,6 +93,15 @@ export const IPC_CHANNELS = {
   SYSTEM_INTEGRATION_STATUS: 'chute:system:integration-status',
   SYSTEM_SET_STARTUP: 'chute:system:set-startup',
   SYSTEM_INSTALL_SHORTCUTS: 'chute:system:install-shortcuts',
+  MCP_SERVER_STATUS: 'chute:mcp:server-status',
+  MCP_SERVER_CONFIGURE: 'chute:mcp:server-configure',
+  MCP_CLIENT_LIST: 'chute:mcp:client-list',
+  MCP_CLIENT_ADD: 'chute:mcp:client-add',
+  MCP_CLIENT_DELETE: 'chute:mcp:client-delete',
+  MCP_CLIENT_CONNECT: 'chute:mcp:client-connect',
+  MCP_CLIENT_DISCONNECT: 'chute:mcp:client-disconnect',
+  MCP_CLIENT_CALL_TOOL: 'chute:mcp:client-call-tool',
+  MCP_CLIENT_TOOLS: 'chute:mcp:client-tools',
 } as const;
 
 export interface SendCommandRequest {
@@ -186,6 +199,19 @@ export interface ChuteBridgeAPI {
     createStartMenu?: boolean;
     createDesktop?: boolean;
   }) => Promise<{ ok: boolean; status: SystemIntegrationStatus; message: string }>;
+  getMcpServerStatus: () => Promise<ChuteMcpServerStatus>;
+  configureMcpServer: (req: { enabled?: boolean; port?: number }) => Promise<ChuteMcpServerStatus>;
+  listMcpServers: () => Promise<McpServerRuntimeState[]>;
+  addMcpServer: (req: Omit<McpServerConfig, 'id' | 'createdAt' | 'updatedAt'>) => Promise<McpServerRuntimeState>;
+  deleteMcpServer: (id: string) => Promise<{ ok: boolean }>;
+  connectMcpServer: (id: string) => Promise<McpServerRuntimeState>;
+  disconnectMcpServer: (id: string) => Promise<McpServerRuntimeState>;
+  callMcpTool: (req: {
+    serverId: string;
+    toolName: string;
+    arguments?: Record<string, unknown>;
+  }) => Promise<{ ok: boolean; content?: string; error?: string }>;
+  listMcpTools: () => Promise<McpToolDefinition[]>;
   onSessionEvent: (cb: (event: SessionStreamEvent) => void) => () => void;
   onOverlayUpdate: (cb: (state: OverlayState) => void) => () => void;
   onLocalModelProgress: (cb: (progress: LocalModelDownloadProgress) => void) => () => void;

@@ -8,6 +8,8 @@ import {
   ComputerAction,
   ExecutionModeId,
   InteractionRecord,
+  McpServerConfig,
+  McpTransportType,
   MemoryCategory,
   MemoryItem,
   ModeLatencySummary,
@@ -44,6 +46,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoUpdateEnabled: true,
   analyticsEnabled: true,
   launchAtStartup: false,
+  mcpServerEnabled: true,
+  mcpServerPort: 3847,
 };
 
 let sqlJsPromise: Promise<SqlJsStatic> | null = null;
@@ -178,6 +182,20 @@ export class LocalStore {
         failover_used INTEGER NOT NULL DEFAULT 0,
         reasoning_trace_json TEXT NOT NULL DEFAULT '[]',
         created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS mcp_servers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        transport TEXT NOT NULL,
+        command TEXT,
+        args_json TEXT,
+        env_json TEXT,
+        url TEXT,
+        headers_json TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
       );
 
       CREATE INDEX IF NOT EXISTS idx_interactions_session_created
@@ -842,6 +860,83 @@ export class LocalStore {
       byProvider,
       recentRuns,
     };
+  }
+
+  listMcpServers(): McpServerConfig[] {
+    const stmt = this.db.prepare('SELECT * FROM mcp_servers ORDER BY created_at DESC');
+    const out: McpServerConfig[] = [];
+    while (stmt.step()) {
+      const r = stmt.getAsObject() as Record<string, unknown>;
+      out.push({
+        id: String(r.id),
+        name: String(r.name),
+        transport: (String(r.transport) === 'http' ? 'http' : 'stdio') as McpTransportType,
+        command: r.command ? String(r.command) : undefined,
+        args: r.args_json ? (JSON.parse(String(r.args_json)) as string[]) : undefined,
+        env: r.env_json ? (JSON.parse(String(r.env_json)) as Record<string, string>) : undefined,
+        url: r.url ? String(r.url) : undefined,
+        headers: r.headers_json ? (JSON.parse(String(r.headers_json)) as Record<string, string>) : undefined,
+        enabled: Number(r.enabled) !== 0,
+        createdAt: Number(r.created_at),
+        updatedAt: Number(r.updated_at),
+      });
+    }
+    stmt.free();
+    return out;
+  }
+
+  saveMcpServer(
+    input: Omit<McpServerConfig, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+  ): McpServerConfig {
+    const now = Date.now();
+    const record: McpServerConfig = {
+      id: input.id || crypto.randomUUID(),
+      name: input.name.trim() || 'MCP Server',
+      transport: input.transport,
+      command: input.command?.trim() || undefined,
+      args: input.args && input.args.length > 0 ? input.args : undefined,
+      env: input.env && Object.keys(input.env).length > 0 ? input.env : undefined,
+      url: input.url?.trim() || undefined,
+      headers: input.headers && Object.keys(input.headers).length > 0 ? input.headers : undefined,
+      enabled: input.enabled !== false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.db.run(
+      `INSERT INTO mcp_servers (
+        id, name, transport, command, args_json, env_json, url, headers_json, enabled, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        transport = excluded.transport,
+        command = excluded.command,
+        args_json = excluded.args_json,
+        env_json = excluded.env_json,
+        url = excluded.url,
+        headers_json = excluded.headers_json,
+        enabled = excluded.enabled,
+        updated_at = excluded.updated_at`,
+      [
+        record.id,
+        record.name,
+        record.transport,
+        record.command ?? null,
+        record.args ? JSON.stringify(record.args) : null,
+        record.env ? JSON.stringify(record.env) : null,
+        record.url ?? null,
+        record.headers ? JSON.stringify(record.headers) : null,
+        record.enabled ? 1 : 0,
+        record.createdAt,
+        record.updatedAt,
+      ],
+    );
+    this.persist();
+    return record;
+  }
+
+  deleteMcpServer(id: string): void {
+    this.db.run('DELETE FROM mcp_servers WHERE id = ?', [id]);
+    this.persist();
   }
 
   close(): void {

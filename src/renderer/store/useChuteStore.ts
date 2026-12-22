@@ -3,6 +3,7 @@ import {
   A11ySnapshot,
   AgentQuestion,
   AppSettings,
+  ChuteMcpServerStatus,
   ChuteSkill,
   ExecutedActionRecord,
   ExecutionModeId,
@@ -12,6 +13,8 @@ import {
   LocalModelCatalogItem,
   LocalModelDownloadProgress,
   LocalModelRuntimeStatus,
+  McpServerConfig,
+  McpServerRuntimeState,
   MemoryCategory,
   MemoryItem,
   ModeLatencySummary,
@@ -65,6 +68,8 @@ interface ChuteUIState {
   isListeningVoice: boolean;
   updateState: UpdateState | null;
   systemStatus: SystemIntegrationStatus | null;
+  mcpServerStatus: ChuteMcpServerStatus | null;
+  mcpServers: McpServerRuntimeState[];
 
   hydrate: () => Promise<void>;
   setMode: (mode: ExecutionModeId) => Promise<void>;
@@ -110,6 +115,12 @@ interface ChuteUIState {
   refreshSystemStatus: () => Promise<void>;
   setLaunchAtStartup: (enabled: boolean) => Promise<void>;
   installSystemShortcuts: () => Promise<void>;
+  refreshMcp: () => Promise<void>;
+  configureMcpServer: (req: { enabled?: boolean; port?: number }) => Promise<void>;
+  addMcpServer: (req: Omit<McpServerConfig, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  deleteMcpServer: (id: string) => Promise<void>;
+  connectMcpServer: (id: string) => Promise<void>;
+  disconnectMcpServer: (id: string) => Promise<void>;
 }
 
 const FALLBACK_SETTINGS: AppSettings = {
@@ -136,6 +147,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   autoUpdateEnabled: true,
   analyticsEnabled: true,
   launchAtStartup: false,
+  mcpServerEnabled: true,
+  mcpServerPort: 3847,
 };
 
 export const useChuteStore = create<ChuteUIState>((set, get) => ({
@@ -182,6 +195,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   isListeningVoice: false,
   updateState: null,
   systemStatus: null,
+  mcpServerStatus: null,
+  mcpServers: [],
 
   hydrate: async () => {
     const api = window.chute;
@@ -201,6 +216,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       updateState,
       systemStatus,
       nerdStats,
+      mcpServerStatus,
+      mcpServers,
     ] = await Promise.all([
       api.getSettings(),
       api.listProviders(),
@@ -216,6 +233,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       api.getUpdateState ? api.getUpdateState() : Promise.resolve(null),
       api.getSystemIntegrationStatus ? api.getSystemIntegrationStatus() : Promise.resolve(null),
       api.getNerdStats ? api.getNerdStats(30) : Promise.resolve(null),
+      api.getMcpServerStatus ? api.getMcpServerStatus() : Promise.resolve(null),
+      api.listMcpServers ? api.listMcpServers() : Promise.resolve([]),
     ]);
     set({
       settings,
@@ -232,6 +251,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       updateState,
       systemStatus,
       nerdStats,
+      mcpServerStatus,
+      mcpServers,
     });
   },
 
@@ -675,6 +696,55 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       systemStatus: res.status,
       statusMessage: res.message,
     });
+  },
+
+  refreshMcp: async () => {
+    const api = window.chute;
+    if (!api?.getMcpServerStatus || !api?.listMcpServers) return;
+    const [mcpServerStatus, mcpServers] = await Promise.all([
+      api.getMcpServerStatus(),
+      api.listMcpServers(),
+    ]);
+    set({ mcpServerStatus, mcpServers });
+  },
+
+  configureMcpServer: async (req) => {
+    const api = window.chute;
+    if (!api?.configureMcpServer) return;
+    const mcpServerStatus = await api.configureMcpServer(req);
+    set({ mcpServerStatus });
+  },
+
+  addMcpServer: async (req) => {
+    const api = window.chute;
+    if (!api?.addMcpServer) return;
+    await api.addMcpServer(req);
+    const mcpServers = await api.listMcpServers();
+    set({ mcpServers });
+  },
+
+  deleteMcpServer: async (id) => {
+    const api = window.chute;
+    if (!api?.deleteMcpServer) return;
+    await api.deleteMcpServer(id);
+    const mcpServers = await api.listMcpServers();
+    set({ mcpServers });
+  },
+
+  connectMcpServer: async (id) => {
+    const api = window.chute;
+    if (!api?.connectMcpServer) return;
+    await api.connectMcpServer(id);
+    const mcpServers = await api.listMcpServers();
+    set({ mcpServers });
+  },
+
+  disconnectMcpServer: async (id) => {
+    const api = window.chute;
+    if (!api?.disconnectMcpServer) return;
+    await api.disconnectMcpServer(id);
+    const mcpServers = await api.listMcpServers();
+    set({ mcpServers });
   },
 
   applyStreamEvent: (event) => {

@@ -145,7 +145,55 @@ export type ComputerAction =
       context?: string;
       kind?: 'confirm' | 'choice' | 'input';
       suggestions?: string[];
+    }
+  | {
+      type: 'mcp_call';
+      serverId: string;
+      toolName: string;
+      arguments?: Record<string, unknown>;
+      label?: string;
     };
+
+export type McpTransportType = 'stdio' | 'http';
+
+export interface McpToolDefinition {
+  serverId: string;
+  serverName: string;
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: McpTransportType;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface McpServerRuntimeState {
+  config: McpServerConfig;
+  status: 'connected' | 'connecting' | 'disconnected' | 'error';
+  tools: McpToolDefinition[];
+  error?: string;
+  lastConnectedAt?: number;
+}
+
+export interface ChuteMcpServerStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  endpointUrl: string;
+  toolsCount: number;
+  error?: string;
+}
 
 export interface AgentQuestion {
   id: string;
@@ -366,6 +414,8 @@ export interface AppSettings {
   autoUpdateEnabled: boolean;
   analyticsEnabled: boolean;
   launchAtStartup: boolean;
+  mcpServerEnabled: boolean;
+  mcpServerPort: number;
 }
 
 export type UpdateStatusKind =

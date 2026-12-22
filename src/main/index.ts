@@ -20,6 +20,7 @@ import {
   ExecutionModeId,
   FailoverChainEntry,
   HudDisplayLevel,
+  McpServerConfig,
   MemoryCategory,
   SkillCategory,
   TtsProviderId,
@@ -36,6 +37,8 @@ import { SessionOrchestrator } from './engine/orchestrator';
 import { TelemetryService } from './analytics/telemetry';
 import { AutoUpdaterService } from './updater/autoUpdater';
 import { SystemIntegrationService } from './system/systemIntegration';
+import { ChuteMcpServer } from './mcp/mcpServer';
+import { McpClientManager } from './mcp/mcpClient';
 
 let hudWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
@@ -52,6 +55,8 @@ let orchestrator: SessionOrchestrator;
 let telemetry: TelemetryService;
 let updater: AutoUpdaterService;
 let systemIntegration: SystemIntegrationService;
+let mcpClient: McpClientManager;
+let mcpServer: ChuteMcpServer;
 
 const isDev = !app.isPackaged;
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
@@ -603,6 +608,60 @@ function registerIpcHandlers(): void {
       return result;
     },
   );
+
+  ipcMain.handle(IPC_CHANNELS.MCP_SERVER_STATUS, async () => {
+    return mcpServer.getStatus();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.MCP_SERVER_CONFIGURE,
+    async (_ev, req: { enabled?: boolean; port?: number }) => {
+      const patch: Partial<AppSettings> = {};
+      if (typeof req.enabled === 'boolean') patch.mcpServerEnabled = req.enabled;
+      if (typeof req.port === 'number' && req.port >= 1024 && req.port <= 65535) {
+        patch.mcpServerPort = req.port;
+      }
+      const updated = store.updateSettings(patch);
+      if (updated.mcpServerEnabled) {
+        return mcpServer.start(updated.mcpServerPort);
+      }
+      return mcpServer.stop();
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.MCP_CLIENT_LIST, async () => {
+    return mcpClient.listServers();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.MCP_CLIENT_ADD,
+    async (_ev, req: Omit<McpServerConfig, 'id' | 'createdAt' | 'updatedAt'>) => {
+      return mcpClient.addServer(req);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.MCP_CLIENT_DELETE, async (_ev, id: string) => {
+    return mcpClient.deleteServer(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MCP_CLIENT_CONNECT, async (_ev, id: string) => {
+    return mcpClient.connectServer(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MCP_CLIENT_DISCONNECT, async (_ev, id: string) => {
+    return mcpClient.disconnectServer(id);
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.MCP_CLIENT_CALL_TOOL,
+    async (_ev, req: { serverId: string; toolName: string; arguments?: Record<string, unknown> }) => {
+      return mcpClient.callTool(req.serverId, req.toolName, req.arguments);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.MCP_CLIENT_TOOLS, async () => {
+    return mcpClient.getAllTools();
+  });
 }
 
 async function bootstrap(): Promise<void> {
@@ -650,6 +709,7 @@ async function bootstrap(): Promise<void> {
     },
   });
   skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
+  mcpClient = new McpClientManager(store);
   orchestrator = new SessionOrchestrator(
     store,
     osDriver,
@@ -665,7 +725,9 @@ async function bootstrap(): Promise<void> {
       },
     },
     skillManager,
+    mcpClient,
   );
+  mcpServer = new ChuteMcpServer(store, osDriver, orchestrator, app.getVersion());
 
   registerIpcHandlers();
   createOverlayWindow();
@@ -673,6 +735,10 @@ async function bootstrap(): Promise<void> {
   createSystemTray();
   registerShortcuts();
   updater.startBackgroundSchedule();
+  if (store.getSettings().mcpServerEnabled) {
+    void mcpServer.start();
+  }
+  void mcpClient.connectEnabledServers();
   void telemetry.trackStartupAndInstallerSummary(systemIntegration.getLaunchAtStartup());
 }
 
@@ -778,6 +844,8 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   updater?.stopBackgroundSchedule();
+  void mcpServer?.stop();
+  mcpClient?.disposeAll();
   tray?.destroy();
   tray = null;
   globalShortcut.unregisterAll();

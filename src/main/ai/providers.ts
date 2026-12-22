@@ -5,6 +5,7 @@ import {
   ExecutionModeId,
   FailoverAttempt,
   FailoverChainEntry,
+  McpToolDefinition,
   MemoryItem,
   ProviderConfig,
   ProviderId,
@@ -23,6 +24,7 @@ export interface PlanRequest {
   liveSteering?: string[];
   memories?: MemoryItem[];
   activeSkills?: ChuteSkill[];
+  mcpTools?: McpToolDefinition[];
   signal: AbortSignal;
 }
 
@@ -418,10 +420,12 @@ Respond ONLY with valid JSON matching this schema:
     { "type": "scroll", "x": 500, "y": 500, "deltaY": 240 },
     { "type": "wait", "ms": 500 },
     { "type": "speak", "text": "Done!" },
-    { "type": "ask_user", "question": "Should I send this email now?", "context": "Ready to click Send in Gmail", "kind": "confirm", "suggestions": ["Yes, send it", "No, leave as draft"] }
+    { "type": "ask_user", "question": "Should I send this email now?", "context": "Ready to click Send in Gmail", "kind": "confirm", "suggestions": ["Yes, send it", "No, leave as draft"] },
+    { "type": "mcp_call", "serverId": "server-id", "toolName": "tool_name", "arguments": { "key": "value" }, "label": "Call MCP tool" }
   ]
 }
 Rules:
+- If CONNECTED MCP TOOLS are provided and a tool can directly inspect or control another app/process/service, prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" over raw GUI clicking.
 - If you are unsure about an ambiguous choice, need confirmation before a risky/irreversible action (deleting, sending, purchasing, overwriting), or need a quick follow-up decision, emit an "ask_user" action with a short "question", "kind" ("confirm" | "choice" | "input"), and 2-3 clickable "suggestions", and set "done": false so execution pauses for the user's reply.
 - If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
 - If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
@@ -467,6 +471,18 @@ function buildUserContext(req: PlanRequest): string {
       )
       .join('\n');
     parts.push(`ACTIVE APP SKILLS:\n${skillText}`);
+  }
+  if (req.mcpTools && req.mcpTools.length > 0) {
+    const toolLines = req.mcpTools
+      .slice(0, 30)
+      .map(
+        (t) =>
+          `- serverId="${t.serverId}" (${t.serverName}) | toolName="${t.name}": ${t.description || 'MCP tool'}${
+            t.inputSchema ? ` | schema=${JSON.stringify(t.inputSchema).slice(0, 200)}` : ''
+          }`,
+      )
+      .join('\n');
+    parts.push(`CONNECTED MCP TOOLS (you can call these directly via "mcp_call"):\n${toolLines}`);
   }
   if (req.memories && req.memories.length > 0) {
     parts.push(

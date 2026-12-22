@@ -11,6 +11,7 @@ import type {
   FailoverChainEntry,
   HudDisplayLevel,
   LocalModelDownloadProgress,
+  McpServerConfig,
   MemoryCategory,
   OverlayState,
   SessionStreamEvent,
@@ -81,6 +82,15 @@ const CHANNELS = {
   SYSTEM_INTEGRATION_STATUS: 'chute:system:integration-status',
   SYSTEM_SET_STARTUP: 'chute:system:set-startup',
   SYSTEM_INSTALL_SHORTCUTS: 'chute:system:install-shortcuts',
+  MCP_SERVER_STATUS: 'chute:mcp:server-status',
+  MCP_SERVER_CONFIGURE: 'chute:mcp:server-configure',
+  MCP_CLIENT_LIST: 'chute:mcp:client-list',
+  MCP_CLIENT_ADD: 'chute:mcp:client-add',
+  MCP_CLIENT_DELETE: 'chute:mcp:client-delete',
+  MCP_CLIENT_CONNECT: 'chute:mcp:client-connect',
+  MCP_CLIENT_DISCONNECT: 'chute:mcp:client-disconnect',
+  MCP_CLIENT_CALL_TOOL: 'chute:mcp:client-call-tool',
+  MCP_CLIENT_TOOLS: 'chute:mcp:client-tools',
 } as const;
 
 const api: ChuteBridgeAPI = {
@@ -157,6 +167,18 @@ const api: ChuteBridgeAPI = {
   setLaunchAtStartup: (enabled: boolean) => ipcRenderer.invoke(CHANNELS.SYSTEM_SET_STARTUP, enabled),
   installSystemShortcuts: (options?: { createStartMenu?: boolean; createDesktop?: boolean }) =>
     ipcRenderer.invoke(CHANNELS.SYSTEM_INSTALL_SHORTCUTS, options),
+  getMcpServerStatus: () => ipcRenderer.invoke(CHANNELS.MCP_SERVER_STATUS),
+  configureMcpServer: (req: { enabled?: boolean; port?: number }) =>
+    ipcRenderer.invoke(CHANNELS.MCP_SERVER_CONFIGURE, req),
+  listMcpServers: () => ipcRenderer.invoke(CHANNELS.MCP_CLIENT_LIST),
+  addMcpServer: (req: Omit<McpServerConfig, 'id' | 'createdAt' | 'updatedAt'>) =>
+    ipcRenderer.invoke(CHANNELS.MCP_CLIENT_ADD, req),
+  deleteMcpServer: (id: string) => ipcRenderer.invoke(CHANNELS.MCP_CLIENT_DELETE, id),
+  connectMcpServer: (id: string) => ipcRenderer.invoke(CHANNELS.MCP_CLIENT_CONNECT, id),
+  disconnectMcpServer: (id: string) => ipcRenderer.invoke(CHANNELS.MCP_CLIENT_DISCONNECT, id),
+  callMcpTool: (req: { serverId: string; toolName: string; arguments?: Record<string, unknown> }) =>
+    ipcRenderer.invoke(CHANNELS.MCP_CLIENT_CALL_TOOL, req),
+  listMcpTools: () => ipcRenderer.invoke(CHANNELS.MCP_CLIENT_TOOLS),
   onSessionEvent: (cb: (event: SessionStreamEvent) => void) => {
     const listener = (_: unknown, payload: SessionStreamEvent) => cb(payload);
     ipcRenderer.on(CHANNELS.SESSION_EVENT, listener);

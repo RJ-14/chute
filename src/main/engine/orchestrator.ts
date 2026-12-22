@@ -19,6 +19,7 @@ import { LocalStore } from '../db/store';
 import { OSDriver } from '../os/driver';
 import { AIProviderRegistry } from '../ai/providers';
 import { SkillManager } from '../skills/manager';
+import { McpClientManager } from '../mcp/mcpClient';
 import { evaluateGuardrail } from '../security/guardrails';
 
 export interface OrchestratorHooks {
@@ -39,6 +40,7 @@ export class SessionOrchestrator {
   } | null = null;
   private overlayState: OverlayState;
   private skills?: SkillManager;
+  private mcpClient?: McpClientManager;
 
   constructor(
     private store: LocalStore,
@@ -46,8 +48,10 @@ export class SessionOrchestrator {
     private providers: AIProviderRegistry,
     private hooks: OrchestratorHooks = {},
     skills?: SkillManager,
+    mcpClient?: McpClientManager,
   ) {
     this.skills = skills;
+    this.mcpClient = mcpClient;
     this.overlayState = {
       active: false,
       mode: 'hybrid',
@@ -344,6 +348,7 @@ export class SessionOrchestrator {
               liveSteering,
               memories,
               activeSkills,
+              mcpTools: this.mcpClient?.getAllTools(),
               signal: stepController.signal,
             },
             {
@@ -462,6 +467,22 @@ export class SessionOrchestrator {
             }
           } else if (action.type === 'remember') {
             this.store.addMemory(action.content, action.category ?? 'fact', action.appScope);
+          } else if (action.type === 'mcp_call') {
+            if (!this.mcpClient) {
+              throw new Error('MCP client manager is not initialized');
+            }
+            const mcpRes = await this.mcpClient.callTool(
+              action.serverId,
+              action.toolName,
+              action.arguments,
+            );
+            const snippet = (mcpRes.content || mcpRes.error || '').slice(0, 800);
+            previousSteps.push(
+              `[MCP ${action.toolName} (${mcpRes.ok ? 'ok' : 'error'})]: ${snippet}`,
+            );
+            if (!mcpRes.ok) {
+              throw new Error(mcpRes.error || `MCP tool ${action.toolName} failed`);
+            }
           } else if (action.type === 'ask_user') {
             const kind = action.kind || 'confirm';
             const defaultSuggestions =

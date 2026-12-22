@@ -12,6 +12,7 @@ import {
   BookOpen,
   Brain,
   SlidersHorizontal,
+  Plug,
 } from 'lucide-react';
 import { useChuteStore } from '../store/useChuteStore';
 import { EXECUTION_MODES } from '../../shared/modes';
@@ -23,8 +24,9 @@ import { SkillsLibraryPanel } from './SkillsLibraryPanel';
 import { MemoryPanel } from './MemoryPanel';
 import { SystemUpdatesPanel } from './SystemUpdatesPanel';
 import { NerdStatsPanel } from './NerdStatsPanel';
+import { McpPanel } from './McpPanel';
 
-type SettingsTab = 'failover' | 'skills' | 'memory' | 'local' | 'providers' | 'voice' | 'system' | 'telemetry';
+type SettingsTab = 'failover' | 'skills' | 'mcp' | 'memory' | 'local' | 'providers' | 'voice' | 'system' | 'telemetry';
 
 export const SettingsDrawer: React.FC = () => {
   const {
@@ -45,8 +47,16 @@ export const SettingsDrawer: React.FC = () => {
     nerdStats,
     updateState,
     systemStatus,
+    mcpServerStatus,
+    mcpServers,
     updateSettings,
     refreshNerdStats,
+    refreshMcp,
+    configureMcpServer,
+    addMcpServer,
+    deleteMcpServer,
+    connectMcpServer,
+    disconnectMcpServer,
     checkForUpdates,
     downloadUpdate,
     installUpdateNow,
@@ -116,6 +126,7 @@ export const SettingsDrawer: React.FC = () => {
   const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
     { id: 'failover', label: 'Failover', icon: <Layers className="w-3 h-3" /> },
     { id: 'skills', label: 'Skills', icon: <BookOpen className="w-3 h-3" /> },
+    { id: 'mcp', label: 'MCP', icon: <Plug className="w-3 h-3" /> },
     { id: 'memory', label: 'Memory', icon: <Brain className="w-3 h-3" /> },
     { id: 'local', label: 'Local AI', icon: <HardDrive className="w-3 h-3" /> },
     { id: 'providers', label: 'Keys', icon: <KeyRound className="w-3 h-3" /> },
@@ -137,6 +148,7 @@ export const SettingsDrawer: React.FC = () => {
               if (t.id === 'local') refreshLocalModels();
               if (t.id === 'system') refreshSystemStatus();
               if (t.id === 'telemetry') refreshNerdStats();
+              if (t.id === 'mcp') refreshMcp();
             }}
             className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-medium transition-colors ${
               tab === t.id
@@ -418,6 +430,18 @@ export const SettingsDrawer: React.FC = () => {
             voices={ttsVoices}
             onUpdateSettings={(patch) => updateSettings(patch)}
             onTestVoice={(provider, voice, rate) => testVoice(provider, voice, rate)}
+          />
+        )}
+
+        {tab === 'mcp' && (
+          <McpPanel
+            serverStatus={mcpServerStatus}
+            servers={mcpServers}
+            onConfigureServer={configureMcpServer}
+            onAddServer={addMcpServer}
+            onDeleteServer={deleteMcpServer}
+            onConnectServer={connectMcpServer}
+            onDisconnectServer={disconnectMcpServer}
           />
         )}
 
