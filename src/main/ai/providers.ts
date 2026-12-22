@@ -638,7 +638,9 @@ export function planWithInstantHeuristic(req: PlanRequest): PlanResponse {
       ? 'chrome'
       : browserMatch[1]
     : undefined;
-  const domainMatch = text.match(/\b((?:https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s]*)?)\b/i);
+  const domainMatch = text.match(
+    /\b(https?:\/\/[^\s]+|(?:[a-z0-9-]+\.)+(?:com|org|net|io|nl|dev|ai|app|co|gg|me|gov|edu|uk|de|fr|eu|xyz|tv|sh|so)(?:\/[^\s]*)?)\b/i,
+  );
   const rawDomain = domainMatch?.[1];
   const wantsAnalytics = /\b(analytics|ga4|traffic|visitors|stats|search console)\b/i.test(lower);
 
@@ -737,6 +739,8 @@ export function planWithInstantHeuristic(req: PlanRequest): PlanResponse {
 }
 
 export class AIProviderRegistry {
+  private providerCooldownUntil = new Map<string, number>();
+
   constructor(
     private vault: SecretVault,
     private store: LocalStore,
@@ -855,6 +859,52 @@ export class AIProviderRegistry {
       const entry = enabledChain[i];
       const cfg = providerMap.get(entry.providerId);
 
+      // Before falling all the way back to offline demo-instant, if a cloud provider hit a transient 429,
+      // wait briefly (1.8s) and give the first rate-limited cloud provider 1 fast retry.
+      if (entry.providerId === 'demo-instant') {
+        const rateLimitedAttempt = attempts.find(
+          (a) => a.status === 'failed' && /429|rate.?limit/i.test(a.reason || ''),
+        );
+        if (rateLimitedAttempt && !req.signal.aborted) {
+          const retryEntry = enabledChain.find((e) => e.id === rateLimitedAttempt.entryId);
+          const retryCfg = retryEntry ? providerMap.get(retryEntry.providerId) : undefined;
+          if (retryEntry) {
+            await new Promise((r) => setTimeout(r, 1800));
+            if (!req.signal.aborted) {
+              const retryStart = performance.now();
+              try {
+                const retryPlan = await this.planSingle(
+                  retryEntry.providerId,
+                  req,
+                  retryEntry.model,
+                  retryEntry.baseUrl || retryCfg?.baseUrl,
+                );
+                this.providerCooldownUntil.delete(`${retryEntry.providerId}:${retryEntry.model}`);
+                const retryLatency = Math.max(1, Math.round(performance.now() - retryStart));
+                attempts.push({
+                  entryId: retryEntry.id,
+                  providerId: retryEntry.providerId,
+                  model: retryEntry.model,
+                  label: `${retryEntry.label} (retry)`,
+                  status: 'succeeded',
+                  latencyMs: retryLatency,
+                });
+                return {
+                  ...retryPlan,
+                  usedProviderId: retryEntry.providerId,
+                  usedModel: retryEntry.model,
+                  usedModelLabel: retryEntry.label,
+                  failoverUsed: true,
+                  attempts,
+                };
+              } catch {
+                // Fall through to demo-instant cleanly
+              }
+            }
+          }
+        }
+      }
+
       // Fast-skip cloud providers that require an API key when none is configured
       if (cfg?.requiresApiKey && !cfg.hasApiKey) {
         attempts.push({
@@ -869,9 +919,26 @@ export class AIProviderRegistry {
         continue;
       }
 
+      // Fast-skip providers currently in cooldown after 429 rate-limit or timeout
+      const cooldownKey = `${entry.providerId}:${entry.model}`;
+      const cooldownUntil = this.providerCooldownUntil.get(cooldownKey) ?? 0;
+      if (cooldownUntil > Date.now() && entry.providerId !== 'demo-instant') {
+        attempts.push({
+          entryId: entry.id,
+          providerId: entry.providerId,
+          model: entry.model,
+          label: entry.label,
+          status: 'skipped',
+          latencyMs: 0,
+          reason: 'Cooling down after recent rate-limit/timeout',
+        });
+        continue;
+      }
+
       const attemptStart = performance.now();
       try {
         const plan = await this.planSingle(entry.providerId, req, entry.model, entry.baseUrl || cfg?.baseUrl);
+        this.providerCooldownUntil.delete(cooldownKey);
         const latencyMs = Math.max(1, Math.round(performance.now() - attemptStart));
         attempts.push({
           entryId: entry.id,
@@ -900,6 +967,12 @@ export class AIProviderRegistry {
       } catch (err) {
         if (req.signal.aborted) throw err;
         const latencyMs = Math.max(1, Math.round(performance.now() - attemptStart));
+        const reason = err instanceof Error ? err.message : String(err);
+        if (/429|rate.?limit|quota|timed?\s*out|abort/i.test(reason)) {
+          this.providerCooldownUntil.set(cooldownKey, Date.now() + 10_000);
+        } else if (/401|403|404|not valid json/i.test(reason)) {
+          this.providerCooldownUntil.set(cooldownKey, Date.now() + 60_000);
+        }
         attempts.push({
           entryId: entry.id,
           providerId: entry.providerId,
@@ -907,7 +980,7 @@ export class AIProviderRegistry {
           label: entry.label,
           status: 'failed',
           latencyMs,
-          reason: err instanceof Error ? err.message : String(err),
+          reason,
         });
       }
     }
@@ -1201,6 +1274,18 @@ export class AIProviderRegistry {
     const userContext = buildUserContext(req);
     const includeImage = req.mode !== 'fast-path' && Boolean(req.screenshotBase64) && cfg.supportsLiveAudioVideo;
 
+    // Enforce per-provider timeout so a stalled cloud API never blocks failover
+    const timeoutMs = providerId === 'ollama-local' ? 25_000 : 12_000;
+    const attemptController = new AbortController();
+    const onParentAbort = () => attemptController.abort(new Error('Interrupted'));
+    req.signal.addEventListener('abort', onParentAbort, { once: true });
+    const timeoutId = setTimeout(
+      () => attemptController.abort(new Error(`${cfg.name} timed out after ${timeoutMs}ms`)),
+      timeoutMs,
+    );
+    const effectiveSignal = attemptController.signal;
+
+    try {
     if (providerId === 'gemini-live' || providerId === 'gemini-pro') {
       const parts: Array<Record<string, unknown>> = [{ text: `${SYSTEM_PROMPT}\n\n${userContext}` }];
       if (includeImage && req.screenshotBase64) {
@@ -1216,7 +1301,7 @@ export class AIProviderRegistry {
           contents: [{ role: 'user', parts }],
           generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
         }),
-        signal: req.signal,
+        signal: effectiveSignal,
       });
       if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
       const json = (await res.json()) as {
@@ -1261,7 +1346,7 @@ export class AIProviderRegistry {
           system: SYSTEM_PROMPT,
           messages: [{ role: 'user', content }],
         }),
-        signal: req.signal,
+        signal: effectiveSignal,
       });
       if (!res.ok) throw new Error(`Anthropic HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
       const json = (await res.json()) as {
@@ -1312,7 +1397,7 @@ export class AIProviderRegistry {
           { role: 'user', content: userContent },
         ],
       }),
-      signal: req.signal,
+      signal: effectiveSignal,
     });
     if (!res.ok) throw new Error(`${cfg.name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
     const json = (await res.json()) as {
@@ -1334,5 +1419,9 @@ export class AIProviderRegistry {
       tokensEst: promptTokens + completionTokens,
       tokensEstimated: estimated,
     };
+    } finally {
+      clearTimeout(timeoutId);
+      req.signal.removeEventListener('abort', onParentAbort);
+    }
   }
 }

@@ -424,7 +424,30 @@ export class SessionOrchestrator {
         for (const rawAction of plan.actions) {
           if (signal.aborted) throw new Error('Interrupted');
 
-          const action = this.resolveElementCoordinates(rawAction, a11ySnapshot);
+          // Normalize LLM shorthand where an MCP tool name is emitted directly as action.type
+          let normalizedRaw = rawAction;
+          if (this.mcpClient && rawAction && typeof rawAction === 'object') {
+            const matchedTool = this.mcpClient
+              .getAllTools()
+              .find((t) => t.name === (rawAction as { type: string }).type);
+            if (matchedTool) {
+              const { type: _t, label, arguments: explicitArgs, args: aliasArgs, ...rest } =
+                rawAction as unknown as Record<string, unknown>;
+              const mergedArgs =
+                (explicitArgs as Record<string, unknown> | undefined) ??
+                (aliasArgs as Record<string, unknown> | undefined) ??
+                rest;
+              normalizedRaw = {
+                type: 'mcp_call',
+                serverId: matchedTool.serverId,
+                toolName: matchedTool.name,
+                arguments: mergedArgs,
+                label: typeof label === 'string' ? label : matchedTool.name,
+              };
+            }
+          }
+
+          const action = this.resolveElementCoordinates(normalizedRaw, a11ySnapshot);
           const actionStart = performance.now();
           const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
 
@@ -491,7 +514,14 @@ export class SessionOrchestrator {
               }
             }
           } else if (action.type === 'remember') {
-            this.store.addMemory(action.content, action.category ?? 'fact', action.appScope);
+            const memText =
+              action.content ||
+              (action as unknown as { text?: string; memory?: string }).text ||
+              (action as unknown as { memory?: string }).memory ||
+              '';
+            if (memText.trim()) {
+              this.store.addMemory(memText.trim(), action.category ?? 'fact', action.appScope);
+            }
           } else if (action.type === 'mcp_call') {
             if (!this.mcpClient) {
               throw new Error('MCP client manager is not initialized');
