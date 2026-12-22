@@ -80,7 +80,7 @@ export class SystemIntegrationService {
               '[Desktop Entry]',
               'Type=Application',
               'Name=Chute',
-              'Comment=Real-time AI computer-use assistant',
+              'Comment=Computering Assistant',
               `Exec="${this.execPath}" --autostart`,
               this.iconPath ? `Icon=${this.iconPath}` : 'Icon=chute',
               'X-GNOME-Autostart-enabled=true',
@@ -183,7 +183,7 @@ export class SystemIntegrationService {
             `$sc.TargetPath = '${escTarget}'`,
             `$sc.WorkingDirectory = '${escWork}'`,
             `$sc.IconLocation = '${escIcon},0'`,
-            `$sc.Description = 'Chute — Real-time AI Computer-Use Assistant'`,
+            `$sc.Description = 'Chute — Computering Assistant'`,
             '$sc.Save()',
           ].join('\n');
         };

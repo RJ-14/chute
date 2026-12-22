@@ -812,7 +812,7 @@ function createSystemTray(): void {
   if (!icon) return;
   const trayIcon = process.platform === 'darwin' ? icon.resize({ width: 18, height: 18 }) : icon;
   tray = new Tray(trayIcon);
-  tray.setToolTip('Chute — AI Computer-Use Assistant');
+  tray.setToolTip('Chute — Computering Assistant');
   tray.setContextMenu(buildTrayMenu());
   tray.on('click', () => {
     if (!hudWindow) {
