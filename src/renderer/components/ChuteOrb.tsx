@@ -11,6 +11,8 @@ export interface OrbStyleMeta {
 
 export const ORB_STYLES: OrbStyleMeta[] = [
   { id: 'chute-pilot', name: 'Chute Pilot', tagline: 'Skydiver visor orb + canopy halo' },
+  { id: 'skydive-drop', name: 'Freefall Chute', tagline: 'Tilted ram-air canopy + laptop buddy' },
+  { id: 'wing-glider', name: 'Para-Wing Glider', tagline: 'Angled speed wing + visor pod' },
   { id: 'astro-buddy', name: 'Astro Buddy', tagline: 'Glossy cartoon mascot with eyes' },
   { id: 'plasma-core', name: 'Plasma Core', tagline: 'Dual gyroscopic energy core' },
   { id: 'pixel-bot', name: 'Retro Pixel Bot', tagline: '8-bit CRT bot with antenna' },
@@ -157,6 +159,134 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
               ?
             </text>
           )}
+        </>
+      );
+    }
+
+    // 1b. Freefall Chute (Signature -11deg tilted ram-air parachute + expressive laptop buddy)
+    if (style === 'skydive-drop') {
+      return (
+        <>
+          <defs>
+            <linearGradient id={`sd-grad-${uid}`} x1="14" y1="10" x2="88" y2="92" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor={meta.gradA} />
+              <stop offset="100%" stopColor={meta.gradB} />
+            </linearGradient>
+          </defs>
+          <g transform="rotate(-11 50 52)">
+            {/* Freefall wind streaks */}
+            <path d="M26 9V19" stroke={meta.gradA} strokeWidth="2" strokeLinecap="round" opacity={state === 'acting' ? 0.9 : 0.45} />
+            <path d="M50 5V15" stroke="#fff" strokeWidth="2" strokeLinecap="round" opacity={state === 'acting' ? 0.85 : 0.4} />
+            <path d="M74 9V19" stroke={meta.gradB} strokeWidth="2" strokeLinecap="round" opacity={state === 'acting' ? 0.9 : 0.45} />
+            {/* Rigging lines */}
+            <g stroke="#7dd3fc" strokeWidth="1.6" strokeLinecap="round" opacity="0.8">
+              <line x1="21" y1="39" x2="36" y2="57" />
+              <line x1="40" y1="34" x2="43" y2="57" />
+              <line x1="60" y1="34" x2="57" y2="57" />
+              <line x1="79" y1="39" x2="64" y2="57" />
+            </g>
+            {/* Ram-air skydive canopy */}
+            <path d="M15 29Q50 11 85 29L80 41Q50 29 20 41Z" fill={`url(#sd-grad-${uid})`} />
+            <path d="M34 21L37 35M50 18V33M66 21L63 35" stroke="#0f172a" strokeWidth="1.8" strokeLinecap="round" opacity="0.55" />
+            {/* Cartoon laptop-orb buddy hanging below */}
+            <rect x="30" y="55" width="40" height="26" rx="6" fill="#0f172a" stroke={`url(#sd-grad-${uid})`} strokeWidth="2.8" />
+            <rect x="34" y="59" width="32" height="18" rx="3" fill="#020617" />
+            {state === 'idle' && (
+              <g className="chute-orb-blink" style={{ transformOrigin: '50px 68px' }}>
+                <circle cx="43" cy="67" r="2.8" fill={meta.gradA} />
+                <circle cx="57" cy="67" r="2.8" fill={meta.gradA} />
+                <path d="M45 73Q50 76 55 73" stroke="#e2e8f0" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+              </g>
+            )}
+            {state === 'listening' && (
+              <g>
+                <rect x="40" y="65" width="3" height="7" rx="1.5" fill={meta.gradA} className="chute-eq-1" />
+                <rect x="45.5" y="62" width="3" height="12" rx="1.5" fill="#fff" className="chute-eq-2" />
+                <rect x="51" y="62" width="3" height="12" rx="1.5" fill={meta.gradA} className="chute-eq-3" />
+                <rect x="56.5" y="65" width="3" height="7" rx="1.5" fill="#fff" className="chute-eq-1" />
+              </g>
+            )}
+            {state === 'thinking' && (
+              <g>
+                <circle cx="41" cy="68" r="2.6" fill={meta.gradA} className="chute-eq-1" />
+                <circle cx="50" cy="68" r="2.6" fill="#fff" className="chute-eq-2" />
+                <circle cx="59" cy="68" r="2.6" fill={meta.gradA} className="chute-eq-3" />
+              </g>
+            )}
+            {state === 'acting' && (
+              <g>
+                <path d="M39 64L46 68L39 72" stroke="#34d399" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                <path d="M61 64L54 68L61 72" stroke="#34d399" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+              </g>
+            )}
+            {state === 'question' && (
+              <text x="50" y="74" textAnchor="middle" fill="#fbbf24" fontSize="16" fontWeight="900">
+                ?
+              </text>
+            )}
+            {/* Laptop base deck */}
+            <path d="M24 84H76L73 89.5C72.4 90.4 71.5 91 70.4 91H29.6C28.5 91 27.6 90.4 27 89.5L24 84Z" fill={`url(#sd-grad-${uid})`} />
+          </g>
+        </>
+      );
+    }
+
+    // 1c. Para-Wing Glider (Angled -14deg sleek delta speed wing + glowing visor pod)
+    if (style === 'wing-glider') {
+      return (
+        <>
+          <defs>
+            <linearGradient id={`wg-grad-${uid}`} x1="10" y1="12" x2="90" y2="88" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor={meta.gradA} />
+              <stop offset="100%" stopColor={meta.gradB} />
+            </linearGradient>
+          </defs>
+          <g transform="rotate(-14 50 52)">
+            {/* Dual contrail speed arcs */}
+            <path d="M16 20C22 12 32 8 42 7" stroke={meta.gradA} strokeWidth="2" strokeLinecap="round" fill="none" opacity="0.55" />
+            <path d="M84 20C78 12 68 8 58 7" stroke={meta.gradB} strokeWidth="2" strokeLinecap="round" fill="none" opacity="0.55" />
+            {/* Sleek delta para-wing */}
+            <path d="M10 35Q50 8 90 35Q72 30 50 37Q28 30 10 35Z" fill={`url(#wg-grad-${uid})`} />
+            <path d="M28 24L38 34M72 24L62 34" stroke="#0f172a" strokeWidth="1.6" opacity="0.45" />
+            {/* Suspension V-struts */}
+            <line x1="28" y1="33" x2="40" y2="55" stroke="#94a3b8" strokeWidth="1.8" opacity="0.8" />
+            <line x1="72" y1="33" x2="60" y2="55" stroke="#94a3b8" strokeWidth="1.8" opacity="0.8" />
+            {/* Glowing rounded pod orb */}
+            <circle cx="50" cy="66" r="21" fill="#0f172a" stroke={`url(#wg-grad-${uid})`} strokeWidth="3.2" />
+            <rect x="34" y="57" width="32" height="16" rx="8" fill="#020617" stroke={meta.ringColor} strokeOpacity="0.5" strokeWidth="1.2" />
+            {state === 'idle' && (
+              <g className="chute-orb-blink" style={{ transformOrigin: '50px 65px' }}>
+                <circle cx="43" cy="65" r="3.2" fill={meta.gradA} />
+                <circle cx="57" cy="65" r="3.2" fill={meta.gradA} />
+              </g>
+            )}
+            {state === 'listening' && (
+              <g>
+                <rect x="40" y="62" width="3" height="6" rx="1.5" fill={meta.gradA} className="chute-eq-1" />
+                <rect x="45.5" y="60" width="3" height="10" rx="1.5" fill="#fff" className="chute-eq-2" />
+                <rect x="51" y="60" width="3" height="10" rx="1.5" fill={meta.gradA} className="chute-eq-3" />
+                <rect x="56.5" y="62" width="3" height="6" rx="1.5" fill="#fff" className="chute-eq-1" />
+              </g>
+            )}
+            {state === 'thinking' && (
+              <g>
+                <circle cx="41" cy="65" r="2.6" fill={meta.gradA} className="chute-eq-1" />
+                <circle cx="50" cy="65" r="2.6" fill="#fff" className="chute-eq-2" />
+                <circle cx="59" cy="65" r="2.6" fill={meta.gradA} className="chute-eq-3" />
+              </g>
+            )}
+            {state === 'acting' && (
+              <g>
+                <path d="M39 62L46 65L39 68" stroke="#34d399" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                <path d="M61 62L54 65L61 68" stroke="#34d399" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+              </g>
+            )}
+            {state === 'question' && (
+              <text x="50" y="70" textAnchor="middle" fill="#fbbf24" fontSize="15" fontWeight="900">
+                ?
+              </text>
+            )}
+          </g>
         </>
       );
     }

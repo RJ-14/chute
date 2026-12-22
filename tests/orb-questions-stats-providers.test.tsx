@@ -148,7 +148,7 @@ describe('New Providers, Nerd Stats, Animated Orb & Interactive Questions', () =
     const { rerender } = render(<ChuteOrb status="thinking" style="chute-pilot" />);
     expect(screen.getByRole('button', { name: /Thinking/i })).toBeInTheDocument();
 
-    expect(ORB_STYLES.length).toBe(6);
+    expect(ORB_STYLES.length).toBe(8);
     for (const style of ORB_STYLES) {
       rerender(<ChuteOrb status="acting" style={style.id} />);
       expect(screen.getByRole('button', { name: /Working/i })).toBeInTheDocument();

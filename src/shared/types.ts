@@ -280,6 +280,8 @@ export type HudDisplayLevel = 'full' | 'compact' | 'edge-pill';
 
 export type OrbStyleId =
   | 'chute-pilot'
+  | 'skydive-drop'
+  | 'wing-glider'
   | 'astro-buddy'
   | 'plasma-core'
   | 'pixel-bot'
