@@ -425,7 +425,8 @@ Respond ONLY with valid JSON matching this schema:
   ]
 }
 Rules:
-- If CONNECTED MCP TOOLS are provided and a tool can directly inspect or control another app/process/service, prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" over raw GUI clicking. Always include every required parameter marked with "*" in the tool's args(...) list using the exact parameter name and type.
+- IMPORTANT BROWSER RULE: If the user asks to inspect, analyze, or act inside their "active", "open", or "existing" browser window (or any already-logged-in web app like Google Analytics, Matomo, Gmail, GitHub, etc.), DO NOT call Playwright MCP "browser_*" tools — Playwright opens a separate blank unauthenticated browser (about:blank). Instead, use "focus_window" on the user's real open browser (e.g. chrome, msedge, firefox) and use visual/OS A11y actions to read or click inside their logged-in window.
+- If CONNECTED MCP TOOLS are provided and a tool can genuinely inspect or control the target app/process/service (e.g. Filesystem, Fetch, or Playwright for public/new-session URLs — always calling browser_navigate first, never stopping on about:blank), prefer "mcp_call" with the exact "serverId", "toolName", and "arguments". Always include every required parameter marked with "*" in the tool's args(...) list using the exact parameter name and type.
 - If you are unsure about an ambiguous choice, need confirmation before a risky/irreversible action (deleting, sending, purchasing, overwriting), or need a quick follow-up decision, emit an "ask_user" action with a short "question", "kind" ("confirm" | "choice" | "input"), and 2-3 clickable "suggestions", and set "done": false so execution pauses for the user's reply.
 - If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
 - If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
@@ -443,7 +444,7 @@ Respond ONLY with valid JSON matching this schema:
   "steering": "clear, concrete next instruction for the primary agent if achieved is false (what is still missing and exactly what to click/open/check next)"
 }
 Rules:
-- Be honest and strict: if the user asked for specific data (e.g., analytics visits for a specific site) and the screen is still on a login page, wrong property, wrong tab, or hasn't answered the question yet, set "achieved": false and give concise, actionable "steering".
+- Be honest and strict: if the user asked for specific data (e.g., analytics visits for a specific site) and the screen is still on about:blank, a new empty browser, a login page, wrong property, wrong tab, or hasn't answered the question yet, set "achieved": false and give concise, actionable "steering" (for logged-in dashboards, instruct the agent to focus the user's real open Chrome/Edge window instead of Playwright).
 - If the requested result IS clearly visible on screen, set "achieved": true and extract the exact answer into "answer".
 - If the task was an action (like opening a site or clicking a button) and it clearly completed, set "achieved": true.`;
 
