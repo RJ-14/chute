@@ -25,8 +25,8 @@ win:
   target:
     - nsis
     - portable
-  artifactName: "${productName}-${version}-win-${arch}.${ext}"
 nsis:
+  artifactName: "${productName}-${version}-win-${arch}-setup.${ext}"
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -36,6 +36,8 @@ nsis:
   menuCategory: Chute
   runAfterFinish: true
   include: build/installer.nsh
+portable:
+  artifactName: "${productName}-${version}-win-${arch}-portable.${ext}"
 mac:
   icon: build/icon.icns
   category: public.app-category.productivity
