@@ -1,6 +1,6 @@
 {
   "name": "chute",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Computering Assistant",
   "main": "dist-main/main/index.js",
   "homepage": "https://chute.omnisyncfi.nl",

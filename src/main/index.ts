@@ -42,6 +42,7 @@ import { McpClientManager } from './mcp/mcpClient';
 
 let hudWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
+let hudBoundsAnimTimer: ReturnType<typeof setInterval> | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let store: LocalStore;
@@ -100,6 +101,75 @@ async function capturePrimaryScreenBase64(): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+function getTargetBoundsForLevel(
+  level: HudDisplayLevel,
+  wa: Electron.Rectangle,
+): { x: number; y: number; width: number; height: number } {
+  if (level === 'edge-pill') {
+    const w = 104;
+    const h = 104;
+    return { x: wa.x + wa.width - w - 16, y: wa.y + 18, width: w, height: h };
+  }
+  if (level === 'compact') {
+    const w = 560;
+    const h = 74;
+    return { x: Math.round(wa.x + (wa.width - w) / 2), y: wa.y + 18, width: w, height: h };
+  }
+  const w = 880;
+  const h = 168;
+  return { x: Math.round(wa.x + (wa.width - w) / 2), y: wa.y + 24, width: w, height: h };
+}
+
+function animateHudBounds(
+  target: { x: number; y: number; width: number; height: number },
+  durationMs = 260,
+): void {
+  if (!hudWindow || hudWindow.isDestroyed()) return;
+  if (hudBoundsAnimTimer) {
+    clearInterval(hudBoundsAnimTimer);
+    hudBoundsAnimTimer = null;
+  }
+
+  const start = hudWindow.getBounds();
+  const dx = target.x - start.x;
+  const dy = target.y - start.y;
+  const dw = target.width - start.width;
+  const dh = target.height - start.height;
+
+  if (Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && Math.abs(dw) <= 2 && Math.abs(dh) <= 2) {
+    return;
+  }
+
+  const startedAt = Date.now();
+  hudWindow.setResizable(true);
+
+  hudBoundsAnimTimer = setInterval(() => {
+    if (!hudWindow || hudWindow.isDestroyed()) {
+      if (hudBoundsAnimTimer) clearInterval(hudBoundsAnimTimer);
+      hudBoundsAnimTimer = null;
+      return;
+    }
+    const elapsed = Date.now() - startedAt;
+    const rawT = Math.min(1, elapsed / durationMs);
+    // Ease-out-cubic for silky deceleration into corner / center
+    const ease = 1 - Math.pow(1 - rawT, 3);
+    const next = {
+      x: Math.round(start.x + dx * ease),
+      y: Math.round(start.y + dy * ease),
+      width: Math.max(80, Math.round(start.width + dw * ease)),
+      height: Math.max(64, Math.round(start.height + dh * ease)),
+    };
+    hudWindow.setBounds(next);
+
+    if (rawT >= 1) {
+      if (hudBoundsAnimTimer) clearInterval(hudBoundsAnimTimer);
+      hudBoundsAnimTimer = null;
+      hudWindow.setBounds(target);
+      hudWindow.setResizable(false);
+    }
+  }, 16);
 }
 
 function createHudWindow(): void {
@@ -495,42 +565,8 @@ function registerIpcHandlers(): void {
     const updated = store.updateSettings({ hudLevel: level });
     if (hudWindow) {
       const display = screen.getDisplayMatching(hudWindow.getBounds());
-      const wa = display.workArea;
-      let target: { x: number; y: number; width: number; height: number };
-
-      if (level === 'edge-pill') {
-        // Default minimized Animated Orb position: top-right corner
-        const w = 104;
-        const h = 104;
-        target = {
-          x: wa.x + wa.width - w - 16,
-          y: wa.y + 18,
-          width: w,
-          height: h,
-        };
-      } else if (level === 'compact') {
-        const w = 560;
-        const h = 74;
-        target = {
-          x: Math.round(wa.x + (wa.width - w) / 2),
-          y: wa.y + 18,
-          width: w,
-          height: h,
-        };
-      } else {
-        const w = 880;
-        const h = 168;
-        target = {
-          x: Math.round(wa.x + (wa.width - w) / 2),
-          y: wa.y + 24,
-          width: w,
-          height: h,
-        };
-      }
-
-      hudWindow.setResizable(true);
-      hudWindow.setBounds(target);
-      hudWindow.setResizable(false);
+      const target = getTargetBoundsForLevel(level, display.workArea);
+      animateHudBounds(target, level === 'edge-pill' ? 280 : 240);
     }
     return updated;
   });
@@ -749,21 +785,11 @@ function setHudLevelFromMain(level: HudDisplayLevel): void {
   const updated = store.updateSettings({ hudLevel: level });
   if (!hudWindow) return;
   const display = screen.getDisplayMatching(hudWindow.getBounds());
-  const wa = display.workArea;
-  let target: { x: number; y: number; width: number; height: number };
-  if (level === 'edge-pill') {
-    target = { x: wa.x + wa.width - 104 - 16, y: wa.y + 18, width: 104, height: 104 };
-  } else if (level === 'compact') {
-    target = { x: Math.round(wa.x + (wa.width - 560) / 2), y: wa.y + 18, width: 560, height: 74 };
-  } else {
-    target = { x: Math.round(wa.x + (wa.width - 880) / 2), y: wa.y + 24, width: 880, height: 168 };
-  }
+  const target = getTargetBoundsForLevel(level, display.workArea);
   hudWindow.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, updated);
-  hudWindow.setResizable(true);
-  hudWindow.setBounds(target);
-  hudWindow.setResizable(false);
   hudWindow.show();
   hudWindow.focus();
+  animateHudBounds(target, level === 'edge-pill' ? 280 : 240);
 }
 
 function buildTrayMenu(): Menu {
@@ -842,6 +868,10 @@ app.on('before-quit', () => {
 });
 
 app.on('will-quit', () => {
+  if (hudBoundsAnimTimer) {
+    clearInterval(hudBoundsAnimTimer);
+    hudBoundsAnimTimer = null;
+  }
   updater?.stopBackgroundSchedule();
   void mcpServer?.stop();
   mcpClient?.disposeAll();
