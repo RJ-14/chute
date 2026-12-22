@@ -408,6 +408,7 @@ Respond ONLY with valid JSON matching this schema:
   "actions": [
     { "type": "focus_window", "appName": "chrome", "titleContains": "optional" },
     { "type": "open_url", "url": "https://analytics.google.com", "browser": "chrome" },
+    { "type": "fetch_url", "url": "https://omnisyncfi.nl/blog", "label": "Read blog page" },
     { "type": "annotate", "bounds": { "x": 100, "y": 100, "width": 120, "height": 36 }, "label": "Target", "color": "#38bdf8" },
     { "type": "click", "x": 160, "y": 118, "button": "left", "elementId": "optional-id", "label": "Target" },
     { "type": "drag", "fromX": 200, "fromY": 400, "toX": 520, "toY": 400, "durationMs": 250, "label": "Scrub timeline" },
@@ -427,6 +428,7 @@ Respond ONLY with valid JSON matching this schema:
 }
 Rules:
 - Be FAST: keep "wait" <= 500ms (avoid long 2000-3000ms waits) and batch obvious sequential actions in one step when safe.
+- To read or summarize any public webpage, blog, or docs URL, prefer { "type": "fetch_url", "url": "https://..." } with "done": false — it extracts clean readable text & article links in <300ms without guessing CSS selectors or scrolling.
 - To open a saved document (or when the user confirms "Yes, open it"), emit { "type": "open_file", "path": "<filename.md>" } (bare filenames resolve inside ~/Documents/Chute/).
 - NEVER write template placeholders like "{{title1}}", "{{excerpt1}}", "[TBD]", or "TODO" in "save_document" or "answer". NEVER emit "save_document" in the same step as an "mcp_call" that fetches the data — first run the fetching "mcp_call" with "done": false, inspect the real returned data on the next step, and ONLY THEN call "save_document" with real extracted content.
 - IMPORTANT BROWSER RULE: If the user asks to inspect, analyze, or act inside their "active", "open", or "existing" browser window (or any already-logged-in web app like Google Analytics, Matomo, Gmail, GitHub, etc.), DO NOT call Playwright MCP "browser_*" tools — Playwright opens a separate blank unauthenticated browser (about:blank). Instead, use "focus_window" on the user's real open browser (e.g. chrome, msedge, firefox) and use visual/OS A11y actions to read or click inside their logged-in window.
@@ -870,7 +872,12 @@ export class AIProviderRegistry {
           const retryEntry = enabledChain.find((e) => e.id === rateLimitedAttempt.entryId);
           const retryCfg = retryEntry ? providerMap.get(retryEntry.providerId) : undefined;
           if (retryEntry) {
-            await new Promise((r) => setTimeout(r, 1800));
+            // Respect Groq/API "try again in X.Xs" hint when present (capped between 1.5s and 4.5s)
+            const retryMatch = (rateLimitedAttempt.reason || '').match(/try again in\s+(\d+(?:\.\d+)?)\s*s/i);
+            const waitMs = retryMatch
+              ? Math.min(4500, Math.max(1500, Math.ceil(Number(retryMatch[1]) * 1000) + 250))
+              : 2200;
+            await new Promise((r) => setTimeout(r, waitMs));
             if (!req.signal.aborted) {
               const retryStart = performance.now();
               try {
@@ -1276,7 +1283,8 @@ export class AIProviderRegistry {
     const includeImage = req.mode !== 'fast-path' && Boolean(req.screenshotBase64) && cfg.supportsLiveAudioVideo;
 
     // Enforce per-provider timeout so a stalled cloud API never blocks failover
-    const timeoutMs = providerId === 'ollama-local' ? 25_000 : 12_000;
+    const timeoutMs =
+      providerId === 'ollama-local' ? 25_000 : providerId === 'openrouter-free' ? 20_000 : 12_000;
     const attemptController = new AbortController();
     const onParentAbort = () => attemptController.abort(new Error('Interrupted'));
     req.signal.addEventListener('abort', onParentAbort, { once: true });

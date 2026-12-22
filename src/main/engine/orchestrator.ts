@@ -85,6 +85,60 @@ export class SessionOrchestrator {
     return true;
   }
 
+  private async fetchReadableUrl(rawUrl: string): Promise<string> {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('fetch_url only supports http:// and https:// URLs');
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const res = await fetch(parsed.toString(), {
+        headers: {
+          'User-Agent': 'Chute/0.2 (Computering Assistant)',
+          Accept: 'text/html,application/xhtml+xml,text/plain,application/json',
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} fetching ${parsed.toString()}`);
+      }
+      const raw = await res.text();
+      // Extract article/page links before stripping tags
+      const linkMatches: string[] = [];
+      const linkRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = linkRe.exec(raw)) !== null && linkMatches.length < 25) {
+        const href = m[1];
+        const label = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (label.length >= 12 && !href.startsWith('#') && !href.startsWith('javascript:')) {
+          try {
+            const abs = new URL(href, parsed).toString();
+            linkMatches.push(`- ${label.slice(0, 90)} (${abs})`);
+          } catch {
+            // ignore invalid href
+          }
+        }
+      }
+      const cleaned = raw
+        .replace(/<(script|style|noscript|svg|head)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+        .replace(/<\/(p|div|h1|h2|h3|h4|li|article|section|br)>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n\s*\n+/g, '\n')
+        .trim();
+
+      const linksSection = linkMatches.length > 0 ? `\nLINKS:\n${linkMatches.join('\n')}` : '';
+      return `${cleaned.slice(0, 3200)}${linksSection}`.slice(0, 4200);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private resolveDocumentPath(filePath: string): string {
     const baseDir = this.hooks.documentsDir || path.join(os.homedir(), 'Documents', 'Chute');
     const trimmed = filePath.trim();
@@ -527,6 +581,16 @@ export class SessionOrchestrator {
                   message: `Saved document: ${savedPath}`,
                 });
               }
+            }
+          } else if (action.type === 'fetch_url') {
+            try {
+              const extracted = await this.fetchReadableUrl(action.url);
+              previousSteps.push(`[Fetched ${action.url}]:\n${extracted}`);
+              mcpNeedsRetry = true; // Continue to next step so the LLM summarizes the fetched text
+            } catch (fetchErr) {
+              const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+              previousSteps.push(`[fetch_url failed for ${action.url}]: ${msg}`);
+              mcpNeedsRetry = true;
             }
           } else if (action.type === 'open_file') {
             const targetPath = this.resolveDocumentPath(action.path);

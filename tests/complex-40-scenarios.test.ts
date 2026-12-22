@@ -1197,4 +1197,74 @@ describe('Chute 40 Progressive-Complexity Verification Suite', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('T42: fetch_url extracts clean readable blog text & links and feeds it to Step 2 for summary', async () => {
+    const http = await import('node:http');
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`
+        <html><head><script>console.log("ignore me")</script></head>
+        <body>
+          <article>
+            <h2><a href="/blog/synced-audio">Whole-Home Multi-Room Synced Audio</a></h2>
+            <p>How OmniSyncFi aligns PC, Mac, and turntable playback to sub-millisecond accuracy.</p>
+          </article>
+        </body></html>
+      `);
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const port = (srv.address() as { port: number }).port;
+
+    try {
+      const store = new LocalStore(null);
+      await store.init();
+      store.updateSettings({ dryRun: false, verifierEnabled: false });
+      const providers = new AIProviderRegistry(new SecretVault(null), store);
+
+      let step = 0;
+      let sawBlogText = false;
+      vi.spyOn(providers, 'planWithFailover').mockImplementation(async (req) => {
+        step++;
+        if (step === 1) {
+          return {
+            summary: 'Fetching blog index',
+            actions: [{ type: 'fetch_url', url: `http://127.0.0.1:${port}/blog` }],
+            done: false,
+            tokensEst: 20,
+            usedProviderId: 'groq-free',
+            usedModel: 'gpt-oss',
+            usedModelLabel: 'Groq',
+            failoverUsed: false,
+            attempts: [],
+          };
+        }
+        sawBlogText = Boolean(
+          req.previousSteps?.some(
+            (s) => s.includes('Whole-Home Multi-Room Synced Audio') && !s.includes('ignore me'),
+          ),
+        );
+        return {
+          summary: 'Summarized blog',
+          answer: 'The blog covers whole-home multi-room synced audio to sub-millisecond accuracy.',
+          actions: [],
+          done: true,
+          tokensEst: 25,
+          usedProviderId: 'groq-free',
+          usedModel: 'gpt-oss',
+          usedModelLabel: 'Groq',
+          failoverUsed: false,
+          attempts: [],
+        };
+      });
+
+      const orch = new SessionOrchestrator(store, new RecordingOSDriver(), providers);
+      const res = await orch.runCommand({ prompt: 'Summarize the blog', dryRun: false });
+      expect(res.status).toBe('completed');
+      expect(step).toBe(2);
+      expect(sawBlogText).toBe(true);
+      expect(res.answerText).toContain('sub-millisecond');
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
 });
