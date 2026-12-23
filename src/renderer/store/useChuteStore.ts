@@ -22,6 +22,8 @@ import {
   OSCapabilities,
   ProviderConfig,
   ProviderId,
+  ProviderModelOption,
+  ProviderTestResult,
   SessionRecord,
   SessionStatus,
   SessionStreamEvent,
@@ -39,6 +41,8 @@ interface ChuteUIState {
   settings: AppSettings;
   providers: ProviderConfig[];
   failoverChain: FailoverChainEntry[];
+  providerModels: Record<string, ProviderModelOption[]>;
+  loadingModelsFor: ProviderId | null;
   memories: MemoryItem[];
   skills: ChuteSkill[];
   hubSkills: ChuteSkill[];
@@ -78,6 +82,9 @@ interface ChuteUIState {
   testVoice: (provider: TtsProviderId, voice: string, rate: number) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   configureProvider: (id: ProviderId, apiKey?: string, model?: string, baseUrl?: string) => Promise<void>;
+  loadProviderModels: (providerId: ProviderId, forceRefresh?: boolean) => Promise<void>;
+  testProvider: (providerId: ProviderId, model?: string) => Promise<ProviderTestResult>;
+  promoteProviderToTopOfFailover: (providerId: ProviderId, model: string, label?: string) => Promise<void>;
   setFailoverChain: (chain: FailoverChainEntry[]) => Promise<void>;
   resetFailoverChain: () => Promise<void>;
   addMemory: (content: string, category: MemoryCategory, appScope?: string) => Promise<void>;
@@ -169,6 +176,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     },
   ],
   failoverChain: [],
+  providerModels: {},
+  loadingModelsFor: null,
   memories: [],
   skills: [],
   hubSkills: [],
@@ -327,6 +336,57 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     await api.configureProvider({ id, apiKey, model, baseUrl });
     const providers = await api.listProviders();
     set({ providers, statusMessage: `Updated configuration for ${id}.` });
+    if (apiKey) {
+      // A newly saved key unlocks live model discovery for that provider
+      void get().loadProviderModels(id, true);
+    }
+  },
+
+  loadProviderModels: async (providerId, forceRefresh) => {
+    const api = window.chute;
+    if (!api?.listProviderModels) return;
+    set({ loadingModelsFor: providerId });
+    try {
+      const models = await api.listProviderModels(providerId, forceRefresh);
+      set((s) => ({ providerModels: { ...s.providerModels, [providerId]: models } }));
+    } finally {
+      set({ loadingModelsFor: null });
+    }
+  },
+
+  testProvider: async (providerId, model) => {
+    const api = window.chute;
+    if (!api?.testProvider) {
+      return { ok: false, providerId, model: model || '', latencyMs: 0, message: 'Desktop app required.' };
+    }
+    const res = await api.testProvider(providerId, model);
+    const providers = await api.listProviders();
+    set({ providers });
+    return res;
+  },
+
+  promoteProviderToTopOfFailover: async (providerId, model, label) => {
+    const provider = get().providers.find((p) => p.id === providerId);
+    const entryModel = model || provider?.model || 'default';
+    const tier: FailoverChainEntry['tier'] =
+      providerId === 'ollama-local' ? 'local' : provider?.isFreeTier ? 'free-cloud' : 'paid';
+    const rest = get().failoverChain.filter(
+      (e) => !(e.providerId === providerId && e.model === entryModel),
+    );
+    const next: FailoverChainEntry[] = [
+      {
+        id: `pinned-${providerId}-${Date.now()}`,
+        providerId,
+        model: entryModel,
+        label: label || `${provider?.name?.replace(/\s*\(.*?\)/g, '') || providerId} · ${entryModel}`,
+        tier,
+        competenceRank: 1,
+        enabled: true,
+      },
+      ...rest,
+    ];
+    await get().setFailoverChain(next);
+    set({ statusMessage: `${entryModel} is now #1 in the failover chain.` });
   },
 
   setFailoverChain: async (chain) => {

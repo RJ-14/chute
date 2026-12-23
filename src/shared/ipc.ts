@@ -22,6 +22,8 @@ import {
   OverlayState,
   ProviderConfig,
   ProviderId,
+  ProviderModelOption,
+  ProviderTestResult,
   SessionRecord,
   SessionStreamEvent,
   SkillCategory,
@@ -46,6 +48,8 @@ export const IPC_CHANNELS = {
   SETTINGS_UPDATED: 'chute:settings:updated',
   PROVIDER_LIST: 'chute:provider:list',
   PROVIDER_CONFIGURE: 'chute:provider:configure',
+  PROVIDER_LIST_MODELS: 'chute:provider:list-models',
+  PROVIDER_TEST: 'chute:provider:test',
   FAILOVER_GET: 'chute:failover:get',
   FAILOVER_SET: 'chute:failover:set',
   FAILOVER_RESET: 'chute:failover:reset',
@@ -152,6 +156,8 @@ export interface ChuteBridgeAPI {
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   listProviders: () => Promise<ProviderConfig[]>;
   configureProvider: (req: ConfigureProviderRequest) => Promise<ProviderConfig>;
+  listProviderModels: (providerId: ProviderId, forceRefresh?: boolean) => Promise<ProviderModelOption[]>;
+  testProvider: (providerId: ProviderId, model?: string) => Promise<ProviderTestResult>;
   getFailoverChain: () => Promise<FailoverChainEntry[]>;
   setFailoverChain: (chain: FailoverChainEntry[]) => Promise<FailoverChainEntry[]>;
   resetFailoverChain: () => Promise<FailoverChainEntry[]>;

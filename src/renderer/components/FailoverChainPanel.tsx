@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ArrowUp, ArrowDown, Trash2, Plus, RotateCcw, Layers, ExternalLink } from 'lucide-react';
-import { FailoverChainEntry, ProviderConfig, ProviderId } from '../../shared/types';
+import { ArrowUp, ArrowDown, Trash2, Plus, RotateCcw, Layers, ExternalLink, RefreshCw } from 'lucide-react';
+import { FailoverChainEntry, ProviderConfig, ProviderId, ProviderModelOption } from '../../shared/types';
 
 interface FailoverChainPanelProps {
   chain: FailoverChainEntry[];
@@ -10,7 +10,18 @@ interface FailoverChainPanelProps {
   onUpdateChain: (chain: FailoverChainEntry[]) => void;
   onResetChain: () => void;
   onGetKey?: (providerId: ProviderId, url?: string) => void;
+  providerModels?: Record<string, ProviderModelOption[]>;
+  loadingModelsFor?: ProviderId | null;
+  onLoadModels?: (providerId: ProviderId, forceRefresh?: boolean) => void;
 }
+
+const HEALTH_DOT: Record<string, string> = {
+  healthy: 'bg-emerald-400',
+  degraded: 'bg-amber-400',
+  cooldown: 'bg-orange-400',
+  unconfigured: 'bg-rose-400',
+  idle: 'bg-slate-500',
+};
 
 const TIER_BADGES: Record<FailoverChainEntry['tier'], { label: string; cls: string }> = {
   'free-cloud': { label: 'FREE CLOUD', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
@@ -27,12 +38,24 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
   onUpdateChain,
   onResetChain,
   onGetKey,
+  providerModels,
+  loadingModelsFor,
+  onLoadModels,
 }) => {
   const [newProviderId, setNewProviderId] = useState<ProviderId>('openrouter-free');
   const [newModel, setNewModel] = useState('');
   const [newLabel, setNewLabel] = useState('');
 
   const providerMap = new Map(providers.map((p) => [p.id, p]));
+  const modelOptions = providerModels?.[newProviderId] ?? [];
+  const hasModelList = modelOptions.length > 0;
+  const isCustomModel = newModel !== '' && !modelOptions.some((o) => o.id === newModel);
+
+  React.useEffect(() => {
+    onLoadModels?.(newProviderId);
+    setNewModel('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newProviderId]);
 
   const moveItem = (index: number, delta: -1 | 1) => {
     const target = index + delta;
@@ -55,7 +78,8 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
     e.preventDefault();
     const cfg = providerMap.get(newProviderId);
     const model = newModel.trim() || cfg?.model || 'default';
-    const label = newLabel.trim() || `${cfg?.name || newProviderId} (${model})`;
+    const pickedOption = modelOptions.find((o) => o.id === model);
+    const label = newLabel.trim() || `${pickedOption?.name || model} · ${cfg?.name?.replace(/\s*\(.*?\)/g, '') || newProviderId}`;
     const tier: FailoverChainEntry['tier'] =
       newProviderId === 'ollama-local'
         ? 'local'
@@ -139,6 +163,14 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
                 />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
+                    <span
+                      title={`Provider health: ${cfg?.health?.status || 'idle'}${
+                        cfg?.health?.lastLatencyMs ? ` · ${cfg.health.lastLatencyMs}ms` : ''
+                      }${cfg?.health?.lastError ? ` · ${cfg.health.lastError}` : ''}`}
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        HEALTH_DOT[cfg?.health?.status || 'idle']
+                      }`}
+                    />
                     <span className="font-medium text-slate-200 truncate">{entry.label}</span>
                     <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded border ${badge.cls}`}>
                       {badge.label}
@@ -208,13 +240,53 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
             </option>
           ))}
         </select>
-        <input
-          type="text"
-          placeholder="Model ID (e.g. llama3.2:3b)"
-          value={newModel}
-          onChange={(e) => setNewModel(e.target.value)}
-          className="col-span-4 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 placeholder:text-slate-500"
-        />
+        <div className="col-span-4 flex items-center gap-1 min-w-0">
+          {hasModelList ? (
+            <select
+              aria-label="Add model"
+              value={isCustomModel ? '__custom__' : newModel}
+              onChange={(e) => setNewModel(e.target.value === '__custom__' ? ' ' : e.target.value)}
+              className="min-w-0 flex-1 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1 text-slate-100"
+            >
+              <option value="">Default ({providerMap.get(newProviderId)?.model})</option>
+              {modelOptions.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.featured ? '★ ' : ''}
+                  {o.name}
+                  {o.vision ? ' · vision' : ''}
+                </option>
+              ))}
+              <option value="__custom__">Custom model ID…</option>
+            </select>
+          ) : (
+            <input
+              type="text"
+              placeholder="Model ID (e.g. llama3.2:3b)"
+              value={newModel}
+              onChange={(e) => setNewModel(e.target.value)}
+              className="min-w-0 flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 placeholder:text-slate-500"
+            />
+          )}
+          {onLoadModels && (
+            <button
+              type="button"
+              title="Refresh available models"
+              onClick={() => onLoadModels(newProviderId, true)}
+              className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0"
+            >
+              <RefreshCw className={`w-3 h-3 ${loadingModelsFor === newProviderId ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+        </div>
+        {isCustomModel && hasModelList && (
+          <input
+            type="text"
+            placeholder="Custom model ID"
+            value={newModel.trim() === '' ? '' : newModel}
+            onChange={(e) => setNewModel(e.target.value)}
+            className="col-span-12 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 placeholder:text-slate-500"
+          />
+        )}
         <input
           type="text"
           placeholder="Label (optional)"

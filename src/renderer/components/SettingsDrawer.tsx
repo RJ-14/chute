@@ -8,6 +8,7 @@ import {
   Layers,
   HardDrive,
   ExternalLink,
+  RefreshCw,
   Volume2,
   BookOpen,
   Brain,
@@ -64,6 +65,11 @@ export const SettingsDrawer: React.FC = () => {
     setLaunchAtStartup,
     installSystemShortcuts,
     configureProvider,
+    providerModels,
+    loadingModelsFor,
+    loadProviderModels,
+    testProvider,
+    promoteProviderToTopOfFailover,
     setFailoverChain,
     resetFailoverChain,
     addMemory,
@@ -89,8 +95,35 @@ export const SettingsDrawer: React.FC = () => {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [modelInput, setModelInput] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
 
   const activeCfg = providers.find((p) => p.id === selectedProvider);
+  const selectedModels = providerModels[selectedProvider] ?? [];
+  const isCustomModelInput = modelInput !== '' && !selectedModels.some((o) => o.id === modelInput);
+
+  React.useEffect(() => {
+    if (tab === 'providers') {
+      void loadProviderModels(selectedProvider);
+      setTestResult(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, selectedProvider]);
+
+  const handleTestProvider = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      if (apiKeyInput.trim()) {
+        await configureProvider(selectedProvider, apiKeyInput.trim(), modelInput.trim() || undefined);
+        setApiKeyInput('');
+      }
+      const res = await testProvider(selectedProvider, modelInput.trim() || undefined);
+      setTestResult({ ok: res.ok, message: res.message, latencyMs: res.latencyMs });
+    } finally {
+      setTesting(false);
+    }
+  };
   const freeKeyProviders = providers.filter((p) => p.isFreeTier && p.requiresApiKey);
 
   const openProviderKeyPage = (url?: string) => {
@@ -178,6 +211,9 @@ export const SettingsDrawer: React.FC = () => {
             onUpdateChain={(chain) => setFailoverChain(chain)}
             onResetChain={() => resetFailoverChain()}
             onGetKey={(providerId, url) => handleJumpToGetKey(providerId, url)}
+            providerModels={providerModels}
+            loadingModelsFor={loadingModelsFor}
+            onLoadModels={(pid, force) => void loadProviderModels(pid, force)}
           />
         )}
 
@@ -222,13 +258,32 @@ export const SettingsDrawer: React.FC = () => {
         {tab === 'providers' && (
           <div className="grid grid-cols-2 gap-3 text-xs">
             <form onSubmit={handleSaveProvider} className="space-y-2 bg-slate-900/70 p-3 rounded-xl border border-slate-800">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-slate-200">Configure Provider</span>
-                {activeCfg?.hasApiKey && (
+                {activeCfg?.health?.status === 'healthy' ? (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    Healthy{activeCfg.health.lastLatencyMs ? ` · ${activeCfg.health.lastLatencyMs}ms` : ''}
+                  </span>
+                ) : activeCfg?.health?.status === 'cooldown' ? (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                    Cooldown
+                  </span>
+                ) : activeCfg?.health?.status === 'degraded' ? (
+                  <span
+                    title={activeCfg.health.lastError}
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                  >
+                    Degraded
+                  </span>
+                ) : activeCfg?.health?.status === 'unconfigured' ? (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                    Key needed
+                  </span>
+                ) : (activeCfg?.hasApiKey || (activeCfg && !activeCfg.requiresApiKey)) ? (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                     Ready
                   </span>
-                )}
+                ) : null}
               </div>
 
               <select
@@ -266,13 +321,42 @@ export const SettingsDrawer: React.FC = () => {
 
               {selectedProvider !== 'demo-instant' && (
                 <>
-                  <input
-                    type="text"
-                    placeholder={`Model (${activeCfg?.model || 'default'})`}
-                    value={modelInput}
-                    onChange={(e) => setModelInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
-                  />
+                  <div className="flex items-center gap-1">
+                    <select
+                      aria-label="Model"
+                      value={isCustomModelInput ? '__custom__' : modelInput}
+                      onChange={(e) => setModelInput(e.target.value === '__custom__' ? ' ' : e.target.value)}
+                      className="min-w-0 flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-100 focus:outline-none focus:border-sky-500"
+                    >
+                      <option value="">Default ({activeCfg?.model || 'default'})</option>
+                      {selectedModels.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.featured ? '★ ' : ''}
+                          {o.name}
+                          {o.vision ? ' · vision' : ''}
+                          {o.free ? ' · free' : ''}
+                        </option>
+                      ))}
+                      <option value="__custom__">Custom model ID…</option>
+                    </select>
+                    <button
+                      type="button"
+                      title="Refresh available models from provider"
+                      onClick={() => void loadProviderModels(selectedProvider, true)}
+                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingModelsFor === selectedProvider ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
+                  {isCustomModelInput && (
+                    <input
+                      type="text"
+                      placeholder="Custom model ID"
+                      value={modelInput.trim() === '' ? '' : modelInput}
+                      onChange={(e) => setModelInput(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+                    />
+                  )}
                   {activeCfg?.requiresApiKey && (
                     <input
                       type="password"
@@ -285,13 +369,46 @@ export const SettingsDrawer: React.FC = () => {
                 </>
               )}
 
-              <button
-                type="submit"
-                className="w-full flex items-center justify-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold py-1.5 rounded-lg transition-colors"
-              >
-                {savedNotice ? <Check className="w-3.5 h-3.5" /> : null}
-                {savedNotice ? 'Saved' : 'Save Provider Key / Model'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="submit"
+                  className="flex-1 flex items-center justify-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold py-1.5 rounded-lg transition-colors"
+                >
+                  {savedNotice ? <Check className="w-3.5 h-3.5" /> : null}
+                  {savedNotice ? 'Saved' : 'Save Key / Model'}
+                </button>
+                <button
+                  type="button"
+                  disabled={testing}
+                  onClick={() => void handleTestProvider()}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 font-medium border border-slate-700"
+                >
+                  {testing ? 'Testing…' : 'Test'}
+                </button>
+              </div>
+              {testResult && (
+                <div
+                  className={`text-[10px] leading-snug px-2 py-1 rounded-lg border ${
+                    testResult.ok
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                      : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+                  }`}
+                >
+                  {testResult.ok ? `✓ OK (${testResult.latencyMs}ms) — ` : '✗ '}
+                  {testResult.message}
+                </div>
+              )}
+              {activeCfg?.hasApiKey && selectedProvider !== 'demo-instant' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void promoteProviderToTopOfFailover(selectedProvider, modelInput.trim() || activeCfg.model)
+                  }
+                  className="w-full flex items-center justify-center gap-1.5 bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border border-violet-400/35 font-medium py-1.5 rounded-lg transition-colors"
+                >
+                  Put #1 in Failover Chain
+                </button>
+              )}
             </form>
 
             <div className="space-y-2.5">

@@ -22,6 +22,7 @@ import {
   HudDisplayLevel,
   McpServerConfig,
   MemoryCategory,
+  ProviderId,
   SkillCategory,
   TtsProviderId,
 } from '../shared/types';
@@ -368,6 +369,17 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.PROVIDER_LIST, async () => {
     return providers.listProviders();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.PROVIDER_LIST_MODELS,
+    async (_ev, providerId: ProviderId, forceRefresh?: boolean) => {
+      return providers.listModelsForProvider(providerId, Boolean(forceRefresh));
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.PROVIDER_TEST, async (_ev, providerId: ProviderId, model?: string) => {
+    return providers.testProviderConnection(providerId, model);
   });
 
   ipcMain.handle(IPC_CHANNELS.PROVIDER_CONFIGURE, async (_ev, req: ConfigureProviderRequest) => {

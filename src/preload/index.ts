@@ -14,6 +14,7 @@ import type {
   McpServerConfig,
   MemoryCategory,
   OverlayState,
+  ProviderId,
   SessionStreamEvent,
   SkillCategory,
   TtsProviderId,
@@ -35,6 +36,8 @@ const CHANNELS = {
   SETTINGS_UPDATED: 'chute:settings:updated',
   PROVIDER_LIST: 'chute:provider:list',
   PROVIDER_CONFIGURE: 'chute:provider:configure',
+  PROVIDER_LIST_MODELS: 'chute:provider:list-models',
+  PROVIDER_TEST: 'chute:provider:test',
   FAILOVER_GET: 'chute:failover:get',
   FAILOVER_SET: 'chute:failover:set',
   FAILOVER_RESET: 'chute:failover:reset',
@@ -109,6 +112,10 @@ const api: ChuteBridgeAPI = {
   listProviders: () => ipcRenderer.invoke(CHANNELS.PROVIDER_LIST),
   configureProvider: (req: ConfigureProviderRequest) =>
     ipcRenderer.invoke(CHANNELS.PROVIDER_CONFIGURE, req),
+  listProviderModels: (providerId: ProviderId, forceRefresh?: boolean) =>
+    ipcRenderer.invoke(CHANNELS.PROVIDER_LIST_MODELS, providerId, forceRefresh),
+  testProvider: (providerId: ProviderId, model?: string) =>
+    ipcRenderer.invoke(CHANNELS.PROVIDER_TEST, providerId, model),
   getFailoverChain: () => ipcRenderer.invoke(CHANNELS.FAILOVER_GET),
   setFailoverChain: (chain: FailoverChainEntry[]) =>
     ipcRenderer.invoke(CHANNELS.FAILOVER_SET, chain),

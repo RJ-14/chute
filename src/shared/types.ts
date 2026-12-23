@@ -1,6 +1,8 @@
 export type ExecutionModeId = 'hybrid' | 'live-stream' | 'fast-path';
 
 export type ProviderId =
+  | 'opencode-go'
+  | 'opencode-zen'
   | 'gemini-live'
   | 'gemini-pro'
   | 'groq-free'
@@ -335,6 +337,35 @@ export interface OverlayState {
   caption?: LiveCaptionState;
 }
 
+export type ProviderApiProtocol = 'chat-completions' | 'messages' | 'responses' | 'gemini';
+
+export interface ProviderModelOption {
+  id: string;
+  name: string;
+  vision?: boolean;
+  free?: boolean;
+  featured?: boolean;
+  apiProtocol?: ProviderApiProtocol;
+  baseUrl?: string;
+  contextWindow?: number;
+}
+
+export interface ProviderHealthInfo {
+  status: 'healthy' | 'degraded' | 'cooldown' | 'unconfigured' | 'idle';
+  lastLatencyMs?: number;
+  lastError?: string;
+  successes: number;
+  failures: number;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  providerId: ProviderId;
+  model: string;
+  latencyMs: number;
+  message: string;
+}
+
 export interface ProviderConfig {
   id: ProviderId;
   name: string;
@@ -347,6 +378,7 @@ export interface ProviderConfig {
   requiresApiKey: boolean;
   supportsLiveAudioVideo: boolean;
   supportsFastPath: boolean;
+  health?: ProviderHealthInfo;
 }
 
 export interface FailoverChainEntry {

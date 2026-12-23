@@ -7,8 +7,12 @@ import {
   FailoverChainEntry,
   McpToolDefinition,
   MemoryItem,
+  ProviderApiProtocol,
   ProviderConfig,
+  ProviderHealthInfo,
   ProviderId,
+  ProviderModelOption,
+  ProviderTestResult,
 } from '../../shared/types';
 import { SecretVault } from '../security/vault';
 import { LocalStore } from '../db/store';
@@ -85,12 +89,38 @@ interface ProviderMeta {
 
 const PROVIDER_CATALOG: ProviderMeta[] = [
   {
+    id: 'opencode-go',
+    name: 'OpenCode Go (Subscription â€” 30+ Frontier Models)',
+    defaultModel: 'deepseek-v4.1-flash',
+    defaultBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    apiKeyUrl: 'https://opencode.ai/console',
+    keyHint:
+      'OpenCode Go / Go Plus API key from opencode.ai/console â€” unlocks DeepSeek V4.1 Flash, Claude Haiku 5.5, GPT-6 Luna, Kimi K3.1 Pro & more.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
+    id: 'opencode-zen',
+    name: 'OpenCode Zen (Pay-As-You-Go Gateway)',
+    defaultModel: 'claude-sonnet-5-6',
+    defaultBaseUrl: 'https://opencode.ai/zen/v1',
+    apiKeyUrl: 'https://opencode.ai/console',
+    keyHint:
+      'OpenCode Zen API key from opencode.ai/console â€” pay-as-you-go access to Claude, GPT, Gemini, DeepSeek & more.',
+    isFreeTier: false,
+    requiresApiKey: true,
+    supportsLiveAudioVideo: true,
+    supportsFastPath: true,
+  },
+  {
     id: 'gemini-live',
     name: 'Google Gemini (Free Tier / Live)',
     defaultModel: 'gemini-3-flash-preview',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     apiKeyUrl: 'https://aistudio.google.com/apikey',
-    keyHint: 'Free tier in Google AI Studio — no credit card required.',
+    keyHint: 'Free tier in Google AI Studio â€” no credit card required.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -102,7 +132,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'openai/gpt-oss-120b',
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
     apiKeyUrl: 'https://console.groq.com/keys',
-    keyHint: 'Free tier in GroqCloud Console — ultra-fast GPT-OSS 120B & Qwen.',
+    keyHint: 'Free tier in GroqCloud Console â€” ultra-fast GPT-OSS 120B & Qwen.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -114,7 +144,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'openai/gpt-4o-mini',
     defaultBaseUrl: 'https://models.github.ai/inference',
     apiKeyUrl: 'https://github.com/settings/tokens',
-    keyHint: 'Free with any GitHub account — create a PAT with models:read.',
+    keyHint: 'Free with any GitHub account â€” create a PAT with models:read.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -138,7 +168,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'qwen2.5:7b',
     defaultBaseUrl: 'http://localhost:11434/v1',
     apiKeyUrl: 'https://ollama.com/download',
-    keyHint: '100% free & offline — no API key needed, just install Ollama.',
+    keyHint: '100% free & offline â€” no API key needed, just install Ollama.',
     isFreeTier: true,
     requiresApiKey: false,
     supportsLiveAudioVideo: false,
@@ -148,7 +178,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     id: 'demo-instant',
     name: 'Chute Instant (Zero-Dep Heuristic)',
     defaultModel: 'local-fast-router-v1',
-    keyHint: 'Built-in zero-config local router — no key or downloads required.',
+    keyHint: 'Built-in zero-config local router â€” no key or downloads required.',
     isFreeTier: true,
     requiresApiKey: false,
     supportsLiveAudioVideo: true,
@@ -160,7 +190,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'gpt-4o',
     defaultBaseUrl: 'https://api.openai.com/v1',
     apiKeyUrl: 'https://platform.openai.com/api-keys',
-    keyHint: 'OpenAI API key — supports GPT-4o, GPT-4.1, and o4-mini.',
+    keyHint: 'OpenAI API key â€” supports GPT-4o, GPT-4.1, and o4-mini.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -172,7 +202,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'claude-sonnet-4-20250514',
     defaultBaseUrl: 'https://api.anthropic.com/v1',
     apiKeyUrl: 'https://console.anthropic.com/settings/keys',
-    keyHint: 'Anthropic Console key — top-tier computer use & reasoning.',
+    keyHint: 'Anthropic Console key â€” top-tier computer use & reasoning.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -184,7 +214,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'gemini-3.1-pro-preview',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     apiKeyUrl: 'https://aistudio.google.com/apikey',
-    keyHint: 'Google AI Studio Pro / Paid tier — maximum multimodal reasoning.',
+    keyHint: 'Google AI Studio Pro / Paid tier â€” maximum multimodal reasoning.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -196,7 +226,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'deepseek-chat',
     defaultBaseUrl: 'https://api.deepseek.com/v1',
     apiKeyUrl: 'https://platform.deepseek.com/api_keys',
-    keyHint: 'DeepSeek API key — ultra-low-cost frontier reasoning.',
+    keyHint: 'DeepSeek API key â€” ultra-low-cost frontier reasoning.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -208,7 +238,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'grok-3',
     defaultBaseUrl: 'https://api.x.ai/v1',
     apiKeyUrl: 'https://console.x.ai/',
-    keyHint: 'xAI Console key — fast Grok 3 & vision models.',
+    keyHint: 'xAI Console key â€” fast Grok 3 & vision models.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -232,7 +262,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'sonar-pro',
     defaultBaseUrl: 'https://api.perplexity.ai',
     apiKeyUrl: 'https://www.perplexity.ai/settings/api',
-    keyHint: 'Perplexity API key — live web-grounded answers & research.',
+    keyHint: 'Perplexity API key â€” live web-grounded answers & research.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -244,7 +274,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8',
     defaultBaseUrl: 'https://api.together.xyz/v1',
     apiKeyUrl: 'https://api.together.xyz/settings/api-keys',
-    keyHint: 'Together AI key — fast hosted open-weight frontier models.',
+    keyHint: 'Together AI key â€” fast hosted open-weight frontier models.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -252,11 +282,11 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'cerebras',
-    name: 'Cerebras Inference (Free Tier — 2,000+ tok/s)',
+    name: 'Cerebras Inference (Free Tier â€” 2,000+ tok/s)',
     defaultModel: 'llama-3.3-70b',
     defaultBaseUrl: 'https://api.cerebras.ai/v1',
     apiKeyUrl: 'https://cloud.cerebras.ai/platform',
-    keyHint: 'Free wafer-scale API tier — arguably the fastest LLM inference on Earth.',
+    keyHint: 'Free wafer-scale API tier â€” arguably the fastest LLM inference on Earth.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -264,11 +294,11 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'sambanova',
-    name: 'SambaNova Cloud (Free Tier — Ultra-Fast RDU)',
+    name: 'SambaNova Cloud (Free Tier â€” Ultra-Fast RDU)',
     defaultModel: 'Meta-Llama-3.3-70B-Instruct',
     defaultBaseUrl: 'https://api.sambanova.ai/v1',
     apiKeyUrl: 'https://cloud.sambanova.ai/apis',
-    keyHint: 'Free tier on custom RDU silicon — ultra-low latency Llama & Qwen.',
+    keyHint: 'Free tier on custom RDU silicon â€” ultra-low latency Llama & Qwen.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -288,11 +318,11 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'hyperbolic',
-    name: 'Hyperbolic (Decentralized GPU — Qwen2.5-VL 72B)',
+    name: 'Hyperbolic (Decentralized GPU â€” Qwen2.5-VL 72B)',
     defaultModel: 'Qwen/Qwen2.5-VL-72B-Instruct',
     defaultBaseUrl: 'https://api.hyperbolic.xyz/v1',
     apiKeyUrl: 'https://app.hyperbolic.xyz/settings',
-    keyHint: 'Lesser-known decentralized GPU cloud — strong 72B vision at low cost.',
+    keyHint: 'Lesser-known decentralized GPU cloud â€” strong 72B vision at low cost.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -428,11 +458,11 @@ Respond ONLY with valid JSON matching this schema:
 }
 Rules:
 - Be FAST: keep "wait" <= 500ms (avoid long 2000-3000ms waits) and batch obvious sequential actions in one step when safe.
-- To read or summarize any public webpage, blog, or docs URL, prefer { "type": "fetch_url", "url": "https://..." } with "done": false — it extracts clean readable text & article links in <300ms without guessing CSS selectors or scrolling.
+- To read or summarize any public webpage, blog, or docs URL, prefer { "type": "fetch_url", "url": "https://..." } with "done": false â€” it extracts clean readable text & article links in <300ms without guessing CSS selectors or scrolling.
 - To open a saved document (or when the user confirms "Yes, open it"), emit { "type": "open_file", "path": "<filename.md>" } (bare filenames resolve inside ~/Documents/Chute/).
-- NEVER write template placeholders like "{{title1}}", "{{excerpt1}}", "[TBD]", or "TODO" in "save_document" or "answer". NEVER emit "save_document" in the same step as an "mcp_call" that fetches the data — first run the fetching "mcp_call" with "done": false, inspect the real returned data on the next step, and ONLY THEN call "save_document" with real extracted content.
-- IMPORTANT BROWSER RULE: If the user asks to inspect, analyze, or act inside their "active", "open", or "existing" browser window (or any already-logged-in web app like Google Analytics, Matomo, Gmail, GitHub, etc.), DO NOT call Playwright MCP "browser_*" tools — Playwright opens a separate blank unauthenticated browser (about:blank). Instead, use "focus_window" on the user's real open browser (e.g. chrome, msedge, firefox) and use visual/OS A11y actions to read or click inside their logged-in window.
-- If CONNECTED MCP TOOLS are provided and a tool can genuinely inspect or control the target app/process/service (e.g. Filesystem, Fetch, or Playwright for public/new-session URLs — always calling browser_navigate first, never stopping on about:blank), prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" JSON key. Always include every required parameter marked with "*" in arguments(...) using the exact parameter name and type.
+- NEVER write template placeholders like "{{title1}}", "{{excerpt1}}", "[TBD]", or "TODO" in "save_document" or "answer". NEVER emit "save_document" in the same step as an "mcp_call" that fetches the data â€” first run the fetching "mcp_call" with "done": false, inspect the real returned data on the next step, and ONLY THEN call "save_document" with real extracted content.
+- IMPORTANT BROWSER RULE: If the user asks to inspect, analyze, or act inside their "active", "open", or "existing" browser window (or any already-logged-in web app like Google Analytics, Matomo, Gmail, GitHub, etc.), DO NOT call Playwright MCP "browser_*" tools â€” Playwright opens a separate blank unauthenticated browser (about:blank). Instead, use "focus_window" on the user's real open browser (e.g. chrome, msedge, firefox) and use visual/OS A11y actions to read or click inside their logged-in window.
+- If CONNECTED MCP TOOLS are provided and a tool can genuinely inspect or control the target app/process/service (e.g. Filesystem, Fetch, or Playwright for public/new-session URLs â€” always calling browser_navigate first, never stopping on about:blank), prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" JSON key. Always include every required parameter marked with "*" in arguments(...) using the exact parameter name and type.
 - If you are unsure about an ambiguous choice, need confirmation before a risky/irreversible action (deleting, sending, purchasing, overwriting), or need a quick follow-up decision, emit an "ask_user" action with a short "question", "kind" ("confirm" | "choice" | "input"), and 2-3 clickable "suggestions", and set "done": false so execution pauses for the user's reply.
 - If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
 - If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
@@ -498,7 +528,7 @@ function buildUserContext(req: PlanRequest): string {
       .slice(0, 28)
       .map(
         (t) =>
-          `- [${t.serverId}] ${t.name} ${formatSchema(t.inputSchema)} — ${(t.description || '').slice(0, 64)}`,
+          `- [${t.serverId}] ${t.name} ${formatSchema(t.inputSchema)} â€” ${(t.description || '').slice(0, 64)}`,
       )
       .join('\n');
     parts.push(`CONNECTED MCP TOOLS (use "mcp_call" with serverId in [...], toolName, and "arguments"; "*"=required):\n${toolLines}`);
@@ -535,18 +565,59 @@ function buildUserContext(req: PlanRequest): string {
   return parts.join('\n');
 }
 
-function parseJsonPlan(rawText: string): PlanResponse {
-  const match = rawText.match(/\{[\s\S]*\}/);
-  if (!match) {
+export function extractBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf('{');
+  if (start === -1) return null;
+  // Try each '{' as a candidate start until a balanced, parseable object is found
+  for (let s = start; s < text.length; s = text.indexOf('{', s + 1)) {
+    if (s === -1) break;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = s; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          const candidate = text.slice(s, i + 1);
+          try {
+            JSON.parse(candidate);
+            return candidate;
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function parseJsonPlan(rawText: string): PlanResponse {
+  const cleaned = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, ' ')
+    .replace(/```(?:json|JSON)?/g, ' ')
+    .trim();
+  const candidate = extractBalancedJsonObject(cleaned);
+  if (!candidate) {
     return {
-      summary: rawText.slice(0, 180) || 'Completed.',
+      summary: cleaned.slice(0, 160) || 'Completed.',
+      answer: cleaned || undefined,
       actions: [],
       done: true,
       tokensEst: Math.ceil(rawText.length / 4),
     };
   }
   try {
-    const parsed = JSON.parse(match[0]) as {
+    const parsed = JSON.parse(candidate) as {
       summary?: string;
       answer?: string;
       actions?: ComputerAction[];
@@ -561,13 +632,132 @@ function parseJsonPlan(rawText: string): PlanResponse {
     };
   } catch {
     return {
-      summary: rawText.slice(0, 180),
+      summary: cleaned.slice(0, 160),
       actions: [],
       done: true,
       tokensEst: Math.ceil(rawText.length / 4),
     };
   }
 }
+
+const OC_OPENAI = 'https://opencode.ai/inference/go/openai/v1';
+const OC_ANTHROPIC = 'https://opencode.ai/inference/go/anthropic/v1';
+
+function m(
+  id: string,
+  name: string,
+  extra: Partial<ProviderModelOption> = {},
+): ProviderModelOption {
+  return { id, name, ...extra };
+}
+
+export const CURATED_MODELS_BY_PROVIDER: Partial<Record<ProviderId, ProviderModelOption[]>> = {
+  'opencode-go': [
+    m('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('kimi-k3.1-pro', 'Kimi K3.1 Pro', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('kimi-k3.2-flash', 'Kimi K3.2 Flash', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('claude-haiku-5-5', 'Claude Haiku 5.5', { vision: true, featured: true, apiProtocol: 'messages', baseUrl: OC_ANTHROPIC }),
+    m('gpt-6-luna', 'GPT-6 Luna', { vision: true, featured: true, apiProtocol: 'responses', baseUrl: OC_OPENAI }),
+    m('step-5', 'Step 5', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('hy4-flash', 'Hy4 Flash', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('glm-5.4', 'GLM-5.4', { vision: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('glm-5.3', 'GLM-5.3', { featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('minimax-m4', 'MiniMax M4', { vision: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('grok-4.7', 'Grok 4.7', { vision: true, apiProtocol: 'responses', baseUrl: OC_OPENAI }),
+    m('qwen4-max', 'Qwen4 Max', { vision: true, apiProtocol: 'messages', baseUrl: OC_ANTHROPIC }),
+    m('qwen3.8-flash', 'Qwen3.8 Flash', { vision: true, apiProtocol: 'messages', baseUrl: OC_ANTHROPIC }),
+    m('deepseek-v4-pro', 'DeepSeek V4 Pro', { apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+  ],
+  'opencode-zen': [
+    m('claude-sonnet-5-6', 'Claude Sonnet 5.6', { vision: true, featured: true, apiProtocol: 'messages', baseUrl: 'https://opencode.ai/inference/anthropic/v1' }),
+    m('claude-opus-5-6', 'Claude Opus 5.6', { vision: true, featured: true, apiProtocol: 'messages', baseUrl: 'https://opencode.ai/inference/anthropic/v1' }),
+    m('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', { vision: true, apiProtocol: 'chat-completions' }),
+    m('gpt-6-luna', 'GPT-6 Luna', { vision: true, apiProtocol: 'responses' }),
+    m('kimi-k3.1-pro', 'Kimi K3.1 Pro', { vision: true, apiProtocol: 'chat-completions' }),
+  ],
+  anthropic: [
+    m('claude-sonnet-4-20250514', 'Claude Sonnet 4', { vision: true, featured: true }),
+    m('claude-opus-4-20250514', 'Claude Opus 4', { vision: true }),
+    m('claude-3-7-sonnet-latest', 'Claude 3.7 Sonnet', { vision: true }),
+    m('claude-3-5-haiku-latest', 'Claude 3.5 Haiku', { vision: true }),
+  ],
+  'openai-realtime': [
+    m('gpt-4o', 'GPT-4o', { vision: true, featured: true }),
+    m('gpt-4.1', 'GPT-4.1', { vision: true }),
+    m('gpt-4.1-mini', 'GPT-4.1 mini', { vision: true }),
+    m('o4-mini', 'o4-mini', { vision: true }),
+  ],
+  'gemini-live': [
+    m('gemini-3-flash-preview', 'Gemini 3 Flash (Preview)', { vision: true, featured: true, free: true }),
+    m('gemini-2.5-flash', 'Gemini 2.5 Flash', { vision: true, free: true }),
+    m('gemini-2.0-flash', 'Gemini 2.0 Flash', { vision: true, free: true }),
+  ],
+  'gemini-pro': [
+    m('gemini-3.1-pro-preview', 'Gemini 3.1 Pro (Preview)', { vision: true, featured: true }),
+    m('gemini-2.5-pro', 'Gemini 2.5 Pro', { vision: true }),
+  ],
+  'groq-free': [
+    m('openai/gpt-oss-120b', 'GPT-OSS 120B', { featured: true, free: true }),
+    m('llama-3.3-70b-versatile', 'Llama 3.3 70B Versatile', { free: true }),
+    m('meta-llama/llama-4-scout-17b-16e-instruct', 'Llama 4 Scout 17B (Vision)', { vision: true, free: true }),
+    m('qwen/qwen3-32b', 'Qwen3 32B', { free: true }),
+  ],
+  'openrouter-free': [
+    m('openrouter/free', 'OpenRouter Free Auto-Router', { featured: true, free: true }),
+    m('google/gemini-2.0-flash-exp:free', 'Gemini 2.0 Flash Exp (free)', { vision: true, free: true }),
+    m('meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (free)', { free: true }),
+    m('qwen/qwen2.5-vl-72b-instruct:free', 'Qwen2.5-VL 72B (free)', { vision: true, free: true }),
+    m('anthropic/claude-sonnet-4', 'Claude Sonnet 4 (paid)', { vision: true }),
+    m('openai/gpt-4o', 'GPT-4o (paid)', { vision: true }),
+  ],
+  'github-free': [
+    m('openai/gpt-4o-mini', 'GPT-4o mini', { vision: true, featured: true, free: true }),
+    m('openai/gpt-4o', 'GPT-4o', { vision: true, free: true }),
+    m('openai/gpt-4.1-mini', 'GPT-4.1 mini', { vision: true, free: true }),
+    m('meta/llama-3.3-70b-instruct', 'Llama 3.3 70B', { free: true }),
+  ],
+  cerebras: [
+    m('llama-3.3-70b', 'Llama 3.3 70B', { featured: true, free: true }),
+    m('qwen-3-32b', 'Qwen3 32B', { free: true }),
+    m('llama3.1-8b', 'Llama 3.1 8B', { free: true }),
+  ],
+  sambanova: [
+    m('Meta-Llama-3.3-70B-Instruct', 'Llama 3.3 70B Instruct', { featured: true, free: true }),
+    m('Qwen2.5-72B-Instruct', 'Qwen2.5 72B Instruct', { free: true }),
+    m('DeepSeek-V3-0324', 'DeepSeek V3 0324', { free: true }),
+  ],
+  deepseek: [
+    m('deepseek-chat', 'DeepSeek V3 (chat)', { featured: true }),
+    m('deepseek-reasoner', 'DeepSeek R1 (reasoner)'),
+  ],
+  'xai-grok': [
+    m('grok-3', 'Grok 3', { featured: true }),
+    m('grok-3-mini', 'Grok 3 mini'),
+    m('grok-2-vision-1212', 'Grok 2 Vision', { vision: true }),
+  ],
+  mistral: [
+    m('mistral-large-latest', 'Mistral Large', { featured: true }),
+    m('pixtral-large-latest', 'Pixtral Large (Vision)', { vision: true }),
+    m('mistral-small-latest', 'Mistral Small'),
+  ],
+  perplexity: [
+    m('sonar-pro', 'Sonar Pro', { featured: true }),
+    m('sonar', 'Sonar'),
+    m('sonar-reasoning-pro', 'Sonar Reasoning Pro'),
+  ],
+  together: [
+    m('meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8', 'Llama 4 Maverick', { vision: true, featured: true }),
+    m('Qwen/Qwen2.5-VL-72B-Instruct', 'Qwen2.5-VL 72B', { vision: true }),
+  ],
+  fireworks: [
+    m('accounts/fireworks/models/qwen2p5-vl-32b-instruct', 'Qwen2.5-VL 32B', { vision: true, featured: true }),
+    m('accounts/fireworks/models/deepseek-v3', 'DeepSeek V3'),
+  ],
+  hyperbolic: [m('Qwen/Qwen2.5-VL-72B-Instruct', 'Qwen2.5-VL 72B', { vision: true, featured: true })],
+  novita: [m('qwen/qwen2.5-vl-72b-instruct', 'Qwen2.5-VL 72B', { vision: true, featured: true })],
+  deepinfra: [m('Qwen/Qwen2.5-VL-32B-Instruct', 'Qwen2.5-VL 32B', { vision: true, featured: true })],
+  'ollama-local': [m('qwen2.5vl:3b', 'Qwen2.5-VL 3B (local)', { vision: true, free: true, featured: true })],
+};
 
 export function planWithInstantHeuristic(req: PlanRequest): PlanResponse {
   const text = req.prompt.trim();
@@ -734,7 +924,7 @@ export function planWithInstantHeuristic(req: PlanRequest): PlanResponse {
   }
 
   return {
-    summary: `Offline heuristic couldn't infer a direct action for "${text.slice(0, 60)}". Add a free Gemini, Groq, or OpenRouter key (or start local Ollama) in Settings → Providers & Keys for full AI intent reasoning.`,
+    summary: `Offline heuristic couldn't infer a direct action for "${text.slice(0, 60)}". Add a free Gemini, Groq, or OpenRouter key (or start local Ollama) in Settings â†’ Providers & Keys for full AI intent reasoning.`,
     actions: [],
     done: true,
     tokensEst: 32,
@@ -743,6 +933,8 @@ export function planWithInstantHeuristic(req: PlanRequest): PlanResponse {
 
 export class AIProviderRegistry {
   private providerCooldownUntil = new Map<string, number>();
+  private healthMap = new Map<ProviderId, ProviderHealthInfo>();
+  private modelListCache = new Map<ProviderId, { at: number; models: ProviderModelOption[] }>();
 
   constructor(
     private vault: SecretVault,
@@ -750,12 +942,23 @@ export class AIProviderRegistry {
     private fetchFn: typeof fetch = globalThis.fetch,
   ) {}
 
+  private computeHealth(meta: ProviderMeta, hasKey: boolean): ProviderHealthInfo {
+    const base = this.healthMap.get(meta.id) ?? { status: 'idle' as const, successes: 0, failures: 0 };
+    if (meta.requiresApiKey && !hasKey) return { ...base, status: 'unconfigured' };
+    const now = Date.now();
+    for (const [key, until] of this.providerCooldownUntil) {
+      if (key.startsWith(`${meta.id}:`) && until > now) return { ...base, status: 'cooldown' };
+    }
+    return { ...base };
+  }
+
   listProviders(): ProviderConfig[] {
     return PROVIDER_CATALOG.map((meta) => {
       const overrides = this.store.getSettingValue<{ model?: string; baseUrl?: string }>(
         `provider:${meta.id}`,
         {},
       );
+      const hasKey = !meta.requiresApiKey || this.vault.hasSecret(`apiKey:${meta.id}`);
       return {
         id: meta.id,
         name: meta.name,
@@ -763,11 +966,12 @@ export class AIProviderRegistry {
         baseUrl: overrides.baseUrl || meta.defaultBaseUrl,
         apiKeyUrl: meta.apiKeyUrl,
         keyHint: meta.keyHint,
-        hasApiKey: !meta.requiresApiKey || this.vault.hasSecret(`apiKey:${meta.id}`),
+        hasApiKey: hasKey,
         isFreeTier: meta.isFreeTier,
         requiresApiKey: meta.requiresApiKey,
         supportsLiveAudioVideo: meta.supportsLiveAudioVideo,
         supportsFastPath: meta.supportsFastPath,
+        health: this.computeHealth(meta, hasKey),
       };
     });
   }
@@ -1151,6 +1355,466 @@ export class AIProviderRegistry {
     return { achieved: true, confidence: 0.5, skipped: true };
   }
 
+  // ---------------------------------------------------------------------------
+  // Health tracking, model discovery, protocol routing and wire dispatch
+  // ---------------------------------------------------------------------------
+
+  private recordHealth(providerId: ProviderId, ok: boolean, latencyMs: number, error?: string): void {
+    const prev = this.healthMap.get(providerId) ?? { status: 'idle', successes: 0, failures: 0 };
+    this.healthMap.set(providerId, {
+      status: ok ? 'healthy' : 'degraded',
+      lastLatencyMs: latencyMs,
+      lastError: ok ? undefined : (error || 'Request failed').slice(0, 160),
+      successes: prev.successes + (ok ? 1 : 0),
+      failures: prev.failures + (ok ? 0 : 1),
+    });
+  }
+
+  private findModelOption(providerId: ProviderId, model: string): ProviderModelOption | undefined {
+    const cached = this.modelListCache.get(providerId)?.models.find((x) => x.id === model);
+    if (cached) return cached;
+    return CURATED_MODELS_BY_PROVIDER[providerId]?.find((x) => x.id === model);
+  }
+
+  private async resolveModelRoute(
+    providerId: ProviderId,
+    model: string,
+    baseUrlHint?: string,
+  ): Promise<{ protocol: ProviderApiProtocol; baseUrl: string }> {
+    const cfg = this.listProviders().find((p) => p.id === providerId);
+    const defaultBase = (baseUrlHint || cfg?.baseUrl || '').replace(/\/+$/, '');
+    if (providerId === 'gemini-live' || providerId === 'gemini-pro') {
+      return { protocol: 'gemini', baseUrl: defaultBase };
+    }
+    if (providerId === 'anthropic') {
+      return { protocol: 'messages', baseUrl: defaultBase };
+    }
+    if (providerId === 'opencode-go' || providerId === 'opencode-zen') {
+      let found = this.findModelOption(providerId, model);
+      if (!found) {
+        await this.listModelsForProvider(providerId).catch(() => []);
+        found = this.findModelOption(providerId, model);
+      }
+      if (found?.apiProtocol) {
+        return {
+          protocol: found.apiProtocol,
+          baseUrl: (found.baseUrl || defaultBase).replace(/\/+$/, ''),
+        };
+      }
+    }
+    return { protocol: 'chat-completions', baseUrl: defaultBase };
+  }
+
+  private async readJson<T>(res: Response, name: string): Promise<T> {
+    if (typeof res.text !== 'function' && typeof res.json === 'function') {
+      return (await res.json()) as T;
+    }
+    const raw = await res.text();
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      throw new Error(`${name} returned a non-JSON response: ${raw.slice(0, 80).replace(/\s+/g, ' ')}`);
+    }
+  }
+
+  private makeTimeoutSignal(
+    parent: AbortSignal,
+    ms: number,
+    label: string,
+  ): { signal: AbortSignal; cleanup: () => void } {
+    const controller = new AbortController();
+    const onParentAbort = () => controller.abort(new Error('Interrupted'));
+    if (parent.aborted) controller.abort(new Error('Interrupted'));
+    else parent.addEventListener('abort', onParentAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(new Error(`${label} timed out after ${ms}ms`)), ms);
+    return {
+      signal: controller.signal,
+      cleanup: () => {
+        clearTimeout(timer);
+        parent.removeEventListener('abort', onParentAbort);
+      },
+    };
+  }
+
+  async listModelsForProvider(providerId: ProviderId, forceRefresh = false): Promise<ProviderModelOption[]> {
+    const curated = CURATED_MODELS_BY_PROVIDER[providerId] ?? [];
+    const cached = this.modelListCache.get(providerId);
+    if (!forceRefresh && cached && Date.now() - cached.at < 5 * 60 * 1000) {
+      return cached.models;
+    }
+    const cfg = this.listProviders().find((p) => p.id === providerId);
+    if (!cfg || providerId === 'demo-instant') return curated;
+
+    const apiKey = this.vault.getSecret(`apiKey:${providerId}`);
+    const baseUrl = (cfg.baseUrl || '').replace(/\/+$/, '');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+
+    try {
+      let live: ProviderModelOption[] = [];
+
+      if (providerId === 'opencode-go' || providerId === 'opencode-zen') {
+        const url =
+          providerId === 'opencode-go'
+            ? 'https://opencode.ai/zen/go/v1/models'
+            : 'https://opencode.ai/zen/v1/models';
+        const res = await this.fetchFn(url, {
+          headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await this.readJson<{
+          data?: Array<{
+            id: string;
+            name?: string;
+            type?: string;
+            recommended_api?: string;
+            modalities?: { input?: string[] };
+            limit?: { context?: number };
+            go?: { featured?: boolean };
+            api?: Record<string, { base_url?: string }>;
+          }>;
+        }>(res, cfg.name);
+        live = (json.data || [])
+          .filter((x) => !x.type || x.type === 'chat')
+          .map((x) => {
+            const rec = x.recommended_api as ProviderApiProtocol | undefined;
+            const proto: ProviderApiProtocol | undefined =
+              !rec
+                ? 'chat-completions'
+                : rec === 'chat-completions' || rec === 'messages' || rec === 'responses'
+                  ? rec
+                  : undefined;
+            return {
+              id: x.id,
+              name: x.name || x.id,
+              vision: (x.modalities?.input || []).some((i) => i.startsWith('image/')),
+              featured: Boolean(x.go?.featured),
+              apiProtocol: proto,
+              baseUrl: proto && x.recommended_api ? x.api?.[x.recommended_api]?.base_url : undefined,
+              contextWindow: x.limit?.context,
+            } as ProviderModelOption;
+          })
+          // Only keep models we know how to speak to
+          .filter((x) => x.apiProtocol);
+      } else if (providerId === 'ollama-local') {
+        const host = baseUrl.replace(/\/v1$/, '');
+        const res = await this.fetchFn(`${host}/api/tags`, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await this.readJson<{ models?: Array<{ name: string }> }>(res, cfg.name);
+        live = (json.models || []).map((x) => ({
+          id: x.name,
+          name: `${x.name} (installed)`,
+          free: true,
+          vision: /vl|llava|vision|gemma3/i.test(x.name),
+        }));
+      } else if (providerId === 'gemini-live' || providerId === 'gemini-pro') {
+        if (!apiKey) throw new Error('No API key');
+        const res = await this.fetchFn(
+          `${baseUrl}/models?pageSize=100&key=${encodeURIComponent(apiKey)}`,
+          { signal: controller.signal },
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await this.readJson<{
+          models?: Array<{ name: string; displayName?: string; supportedGenerationMethods?: string[] }>;
+        }>(res, cfg.name);
+        live = (json.models || [])
+          .filter((x) => (x.supportedGenerationMethods || []).includes('generateContent'))
+          .map((x) => ({
+            id: x.name.replace(/^models\//, ''),
+            name: x.displayName || x.name.replace(/^models\//, ''),
+            vision: true,
+          }));
+      } else if (providerId === 'anthropic') {
+        if (!apiKey) throw new Error('No API key');
+        const res = await this.fetchFn(`${baseUrl}/models?limit=100`, {
+          headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await this.readJson<{ data?: Array<{ id: string; display_name?: string }> }>(res, cfg.name);
+        live = (json.data || []).map((x) => ({ id: x.id, name: x.display_name || x.id, vision: true }));
+      } else if (providerId === 'openrouter-free') {
+        const res = await this.fetchFn('https://openrouter.ai/api/v1/models', { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await this.readJson<{
+          data?: Array<{ id: string; name?: string; architecture?: { input_modalities?: string[] } }>;
+        }>(res, cfg.name);
+        live = (json.data || [])
+          .map((x) => ({
+            id: x.id,
+            name: x.name || x.id,
+            free: x.id.endsWith(':free') || x.id === 'openrouter/free',
+            vision: (x.architecture?.input_modalities || []).includes('image'),
+          }))
+          .sort((a, b) => Number(Boolean(b.free)) - Number(Boolean(a.free)))
+          .slice(0, 80);
+      } else {
+        if (!apiKey && providerId !== 'custom-openai') throw new Error('No API key');
+        const headers: Record<string, string> = {};
+        if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+        const res = await this.fetchFn(`${baseUrl}/models`, { headers, signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await this.readJson<{ data?: Array<{ id: string }> }>(res, cfg.name);
+        live = (json.data || []).map((x) => ({ id: x.id, name: x.id }));
+      }
+
+      const merged = new Map<string, ProviderModelOption>();
+      for (const c of curated) merged.set(c.id, c);
+      for (const l of live) {
+        const existing = merged.get(l.id);
+        const cleanLive = Object.fromEntries(
+          Object.entries(l).filter(([, v]) => v !== undefined),
+        ) as unknown as ProviderModelOption;
+        merged.set(l.id, {
+          ...(existing || {}),
+          ...cleanLive,
+          name: existing?.name && l.name === l.id ? existing.name : l.name,
+        });
+      }
+      const models = Array.from(merged.values());
+      this.modelListCache.set(providerId, { at: Date.now(), models });
+      return models;
+    } catch {
+      return cached?.models ?? curated;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async callWire(p: {
+    providerId: ProviderId;
+    cfg: ProviderConfig;
+    model: string;
+    baseUrlHint?: string;
+    apiKey?: string;
+    systemPrompt: string;
+    userPrompt: string;
+    screenshotBase64?: string;
+    includeImage: boolean;
+    signal: AbortSignal;
+    maxTokens?: number;
+  }): Promise<{ text: string; promptTokens?: number; completionTokens?: number }> {
+    const route = await this.resolveModelRoute(p.providerId, p.model, p.baseUrlHint);
+    const baseUrl = route.baseUrl.replace(/\/+$/, '');
+    const name = p.cfg.name;
+    const img = p.includeImage && p.screenshotBase64 ? p.screenshotBase64 : undefined;
+    const isOpenCode = p.providerId === 'opencode-go' || p.providerId === 'opencode-zen';
+
+    if (route.protocol === 'gemini') {
+      const parts: Array<Record<string, unknown>> = [{ text: `${p.systemPrompt}\n\n${p.userPrompt}` }];
+      if (img) parts.push({ inline_data: { mime_type: 'image/jpeg', data: img } });
+      const url = `${baseUrl}/models/${encodeURIComponent(p.model)}:generateContent?key=${encodeURIComponent(p.apiKey || '')}`;
+      const res = await this.fetchFn(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+        }),
+        signal: p.signal,
+      });
+      if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
+      const json = await this.readJson<{
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+      }>(res, name);
+      return {
+        text: json.candidates?.[0]?.content?.parts?.map((x) => x.text || '').join('') || '',
+        promptTokens: json.usageMetadata?.promptTokenCount,
+        completionTokens: json.usageMetadata?.candidatesTokenCount,
+      };
+    }
+
+    if (route.protocol === 'messages') {
+      const content: Array<Record<string, unknown>> = [{ type: 'text', text: p.userPrompt }];
+      if (img) {
+        content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img } });
+      }
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'anthropic-version': '2023-06-01',
+      };
+      if (p.apiKey) {
+        headers['x-api-key'] = p.apiKey;
+        if (isOpenCode) headers.Authorization = `Bearer ${p.apiKey}`;
+      }
+      const res = await this.fetchFn(`${baseUrl}/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: p.model,
+          max_tokens: p.maxTokens ?? 1536,
+          system: p.systemPrompt,
+          messages: [{ role: 'user', content }],
+        }),
+        signal: p.signal,
+      });
+      if (!res.ok) throw new Error(`${name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
+      const json = await this.readJson<{
+        content?: Array<{ type?: string; text?: string }>;
+        usage?: { input_tokens?: number; output_tokens?: number };
+      }>(res, name);
+      return {
+        text: (json.content || []).filter((c) => !c.type || c.type === 'text').map((c) => c.text || '').join('\n'),
+        promptTokens: json.usage?.input_tokens,
+        completionTokens: json.usage?.output_tokens,
+      };
+    }
+
+    if (route.protocol === 'responses') {
+      const input: unknown = img
+        ? [
+            {
+              role: 'user',
+              content: [
+                { type: 'input_text', text: p.userPrompt },
+                { type: 'input_image', image_url: `data:image/jpeg;base64,${img}` },
+              ],
+            },
+          ]
+        : p.userPrompt;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
+      const res = await this.fetchFn(`${baseUrl}/responses`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model: p.model, instructions: p.systemPrompt, input }),
+        signal: p.signal,
+      });
+      if (!res.ok) throw new Error(`${name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
+      const json = await this.readJson<{
+        output_text?: string;
+        output?: Array<{ content?: Array<{ text?: string }> }>;
+        usage?: { input_tokens?: number; output_tokens?: number };
+      }>(res, name);
+      const text =
+        json.output_text ||
+        (json.output || [])
+          .flatMap((o) => o.content || [])
+          .map((c) => c.text || '')
+          .join('');
+      return {
+        text,
+        promptTokens: json.usage?.input_tokens,
+        completionTokens: json.usage?.output_tokens,
+      };
+    }
+
+    // chat-completions (OpenAI-compatible)
+    const userContent: unknown = img
+      ? [
+          { type: 'text', text: p.userPrompt },
+          { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${img}` } },
+        ]
+      : p.userPrompt;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+    if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
+    if (p.providerId === 'openrouter-free') {
+      headers['HTTP-Referer'] = 'https://chute.app';
+      headers['X-Title'] = 'Chute Desktop';
+    }
+    const jsonModeProviders = new Set<ProviderId>([
+      'openai-realtime',
+      'groq-free',
+      'cerebras',
+      'deepseek',
+      'opencode-go',
+      'opencode-zen',
+      'mistral',
+      'together',
+      'fireworks',
+    ]);
+    const send = async (withJsonMode: boolean): Promise<Response> =>
+      this.fetchFn(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: p.model,
+          temperature: 0.1,
+          ...(withJsonMode ? { response_format: { type: 'json_object' } } : {}),
+          messages: [
+            { role: 'system', content: p.systemPrompt },
+            { role: 'user', content: userContent },
+          ],
+        }),
+        signal: p.signal,
+      });
+
+    let res = await send(jsonModeProviders.has(p.providerId));
+    if (res.status === 400 && jsonModeProviders.has(p.providerId)) {
+      const errText = await res.text();
+      if (/response_format|json_object|json mode/i.test(errText)) {
+        res = await send(false);
+      } else {
+        throw new Error(`${name} HTTP 400: ${errText.slice(0, 140)}`);
+      }
+    }
+    if (!res.ok) throw new Error(`${name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
+    const json = await this.readJson<{
+      choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    }>(res, name);
+    const rawContent = json.choices?.[0]?.message?.content;
+    const text = Array.isArray(rawContent) ? rawContent.map((c) => c.text || '').join('') : rawContent || '';
+    return {
+      text,
+      promptTokens: json.usage?.prompt_tokens,
+      completionTokens: json.usage?.completion_tokens,
+    };
+  }
+
+  async testProviderConnection(providerId: ProviderId, modelOverride?: string): Promise<ProviderTestResult> {
+    const cfg = this.listProviders().find((p) => p.id === providerId);
+    if (!cfg) {
+      return { ok: false, providerId, model: modelOverride || '', latencyMs: 0, message: 'Unknown provider' };
+    }
+    const model = modelOverride || cfg.model;
+    if (providerId === 'demo-instant') {
+      return { ok: true, providerId, model, latencyMs: 1, message: 'Offline heuristic is always available.' };
+    }
+    const apiKey = this.vault.getSecret(`apiKey:${providerId}`);
+    if (cfg.requiresApiKey && !apiKey) {
+      return { ok: false, providerId, model, latencyMs: 0, message: 'No API key saved for this provider yet.' };
+    }
+    const { signal, cleanup } = this.makeTimeoutSignal(new AbortController().signal, 20_000, cfg.name);
+    const start = performance.now();
+    try {
+      const out = await this.callWire({
+        providerId,
+        cfg,
+        model,
+        baseUrlHint: cfg.baseUrl,
+        apiKey,
+        systemPrompt: 'You are a connectivity probe. Respond ONLY with valid JSON.',
+        userPrompt: 'Reply with exactly: {"summary":"OK","answer":"OK","actions":[],"done":true}',
+        includeImage: false,
+        signal,
+        maxTokens: 128,
+      });
+      const latencyMs = Math.max(1, Math.round(performance.now() - start));
+      this.recordHealth(providerId, true, latencyMs);
+      this.providerCooldownUntil.delete(`${providerId}:${model}`);
+      return {
+        ok: true,
+        providerId,
+        model,
+        latencyMs,
+        message: `Connected \u2014 ${out.text.trim().slice(0, 40) || 'OK'}`,
+      };
+    } catch (err) {
+      const latencyMs = Math.max(1, Math.round(performance.now() - start));
+      const message = err instanceof Error ? err.message : String(err);
+      this.recordHealth(providerId, false, latencyMs, message);
+      return { ok: false, providerId, model, latencyMs, message: message.slice(0, 200) };
+    } finally {
+      cleanup();
+    }
+  }
+
   private async callModelRaw(
     providerId: ProviderId,
     systemPrompt: string,
@@ -1165,98 +1829,29 @@ export class AIProviderRegistry {
     const cfg = this.listProviders().find((p) => p.id === providerId);
     if (!cfg) throw new Error(`Provider not found: ${providerId}`);
     const model = opts.model || cfg.model;
-    const baseUrl = (opts.baseUrl || cfg.baseUrl || '').replace(/\/+$/, '');
     const apiKey = this.vault.getSecret(`apiKey:${providerId}`);
-
     if (cfg.requiresApiKey && !apiKey) {
       throw new Error(`No API key configured for ${cfg.name}.`);
     }
-
-    const includeImage = Boolean(opts.screenshotBase64) && cfg.supportsLiveAudioVideo;
-
-    if (providerId === 'gemini-live' || providerId === 'gemini-pro') {
-      const parts: Array<Record<string, unknown>> = [{ text: `${systemPrompt}\n\n${userPrompt}` }];
-      if (includeImage && opts.screenshotBase64) {
-        parts.push({ inline_data: { mime_type: 'image/jpeg', data: opts.screenshotBase64 } });
-      }
-      const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey!)}`;
-      const res = await this.fetchFn(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-        }),
-        signal: opts.signal,
-      });
-      if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-      const json = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      return json.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    }
-
-    if (providerId === 'anthropic') {
-      const content: Array<Record<string, unknown>> = [{ type: 'text', text: userPrompt }];
-      if (includeImage && opts.screenshotBase64) {
-        content.push({
-          type: 'image',
-          source: { type: 'base64', media_type: 'image/jpeg', data: opts.screenshotBase64 },
-        });
-      }
-      const res = await this.fetchFn(`${baseUrl}/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey!,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 1024,
-          system: systemPrompt,
-          messages: [{ role: 'user', content }],
-        }),
-        signal: opts.signal,
-      });
-      if (!res.ok) throw new Error(`Anthropic HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-      const json = (await res.json()) as { content?: Array<{ text?: string }> };
-      return json.content?.map((c) => c.text || '').join('\n') || '';
-    }
-
-    const userContent: unknown =
-      includeImage && opts.screenshotBase64
-        ? [
-            { type: 'text', text: userPrompt },
-            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${opts.screenshotBase64}` } },
-          ]
-        : userPrompt;
-
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    if (providerId === 'openrouter-free') {
-      headers['HTTP-Referer'] = 'https://chute.app';
-      headers['X-Title'] = 'Chute Desktop';
-    }
-
-    const res = await this.fetchFn(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
+    const { signal, cleanup } = this.makeTimeoutSignal(opts.signal, 20_000, cfg.name);
+    try {
+      const out = await this.callWire({
+        providerId,
+        cfg,
         model,
-        temperature: 0.1,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userContent },
-        ],
-      }),
-      signal: opts.signal,
-    });
-    if (!res.ok) throw new Error(`${cfg.name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    return json.choices?.[0]?.message?.content || '';
+        baseUrlHint: opts.baseUrl || cfg.baseUrl,
+        apiKey,
+        systemPrompt,
+        userPrompt,
+        screenshotBase64: opts.screenshotBase64,
+        includeImage: Boolean(opts.screenshotBase64) && cfg.supportsLiveAudioVideo,
+        signal,
+        maxTokens: 1024,
+      });
+      return out.text;
+    } finally {
+      cleanup();
+    }
   }
 
   private async planSingle(
@@ -1272,7 +1867,6 @@ export class AIProviderRegistry {
     const cfg = this.listProviders().find((p) => p.id === providerId);
     if (!cfg) throw new Error(`Provider not found: ${providerId}`);
     const model = modelOverride || cfg.model;
-    const baseUrl = (baseUrlOverride || cfg.baseUrl || '').replace(/\/+$/, '');
     const apiKey = this.vault.getSecret(`apiKey:${providerId}`);
 
     if (cfg.requiresApiKey && !apiKey) {
@@ -1283,154 +1877,53 @@ export class AIProviderRegistry {
     const includeImage = req.mode !== 'fast-path' && Boolean(req.screenshotBase64) && cfg.supportsLiveAudioVideo;
 
     // Enforce per-provider timeout so a stalled cloud API never blocks failover
-    const timeoutMs =
-      providerId === 'ollama-local' ? 25_000 : providerId === 'openrouter-free' ? 20_000 : 12_000;
-    const attemptController = new AbortController();
-    const onParentAbort = () => attemptController.abort(new Error('Interrupted'));
-    req.signal.addEventListener('abort', onParentAbort, { once: true });
-    const timeoutId = setTimeout(
-      () => attemptController.abort(new Error(`${cfg.name} timed out after ${timeoutMs}ms`)),
-      timeoutMs,
-    );
-    const effectiveSignal = attemptController.signal;
+    const slowProviders: ProviderId[] = ['opencode-go', 'opencode-zen', 'anthropic', 'openai-realtime', 'openrouter-free'];
+    const timeoutMs = providerId === 'ollama-local' ? 25_000 : slowProviders.includes(providerId) ? 20_000 : 12_000;
+    const { signal, cleanup } = this.makeTimeoutSignal(req.signal, timeoutMs, cfg.name);
+    const started = performance.now();
 
     try {
-    if (providerId === 'gemini-live' || providerId === 'gemini-pro') {
-      const parts: Array<Record<string, unknown>> = [{ text: `${SYSTEM_PROMPT}\n\n${userContext}` }];
-      if (includeImage && req.screenshotBase64) {
-        parts.push({
-          inline_data: { mime_type: 'image/jpeg', data: req.screenshotBase64 },
-        });
-      }
-      const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey!)}`;
-      const res = await this.fetchFn(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-        }),
-        signal: effectiveSignal,
-      });
-      if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-      const json = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
-      };
-      const text = json.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      const plan = parseJsonPlan(text);
-      const pTok = json.usageMetadata?.promptTokenCount;
-      const cTok = json.usageMetadata?.candidatesTokenCount;
-      const estimated = typeof pTok !== 'number' || typeof cTok !== 'number';
-      const promptTokens = typeof pTok === 'number' ? pTok : Math.ceil((SYSTEM_PROMPT.length + userContext.length) / 4);
-      const completionTokens = typeof cTok === 'number' ? cTok : Math.max(1, Math.ceil(text.length / 4));
-      return {
-        ...plan,
-        promptTokens,
-        completionTokens,
-        totalTokens: promptTokens + completionTokens,
-        tokensEst: promptTokens + completionTokens,
-        tokensEstimated: estimated,
-      };
-    }
-
-    if (providerId === 'anthropic') {
-      const content: Array<Record<string, unknown>> = [{ type: 'text', text: userContext }];
-      if (includeImage && req.screenshotBase64) {
-        content.push({
-          type: 'image',
-          source: { type: 'base64', media_type: 'image/jpeg', data: req.screenshotBase64 },
-        });
-      }
-      const res = await this.fetchFn(`${baseUrl}/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey!,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 1024,
-          system: SYSTEM_PROMPT,
-          messages: [{ role: 'user', content }],
-        }),
-        signal: effectiveSignal,
-      });
-      if (!res.ok) throw new Error(`Anthropic HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-      const json = (await res.json()) as {
-        content?: Array<{ text?: string }>;
-        usage?: { input_tokens?: number; output_tokens?: number };
-      };
-      const text = json.content?.map((c) => c.text || '').join('\n') || '';
-      const plan = parseJsonPlan(text);
-      const pTok = json.usage?.input_tokens;
-      const cTok = json.usage?.output_tokens;
-      const estimated = typeof pTok !== 'number' || typeof cTok !== 'number';
-      const promptTokens = typeof pTok === 'number' ? pTok : Math.ceil((SYSTEM_PROMPT.length + userContext.length) / 4);
-      const completionTokens = typeof cTok === 'number' ? cTok : Math.max(1, Math.ceil(text.length / 4));
-      return {
-        ...plan,
-        promptTokens,
-        completionTokens,
-        totalTokens: promptTokens + completionTokens,
-        tokensEst: promptTokens + completionTokens,
-        tokensEstimated: estimated,
-      };
-    }
-
-    // OpenAI-compatible path: Groq, OpenRouter, GitHub Models, OpenAI, Cerebras, SambaNova, Fireworks, Hyperbolic, Novita, DeepInfra, Local Ollama
-    const userContent: unknown =
-      includeImage && req.screenshotBase64
-        ? [
-            { type: 'text', text: userContext },
-            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${req.screenshotBase64}` } },
-          ]
-        : userContext;
-
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    if (providerId === 'openrouter-free') {
-      headers['HTTP-Referer'] = 'https://chute.app';
-      headers['X-Title'] = 'Chute Desktop';
-    }
-
-    const res = await this.fetchFn(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
+      const out = await this.callWire({
+        providerId,
+        cfg,
         model,
-        temperature: 0.1,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: userContent },
-        ],
-      }),
-      signal: effectiveSignal,
-    });
-    if (!res.ok) throw new Error(`${cfg.name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-    };
-    const text = json.choices?.[0]?.message?.content || '';
-    const plan = parseJsonPlan(text);
-    const pTok = json.usage?.prompt_tokens;
-    const cTok = json.usage?.completion_tokens;
-    const estimated = typeof pTok !== 'number' || typeof cTok !== 'number';
-    const promptTokens = typeof pTok === 'number' ? pTok : Math.ceil((SYSTEM_PROMPT.length + userContext.length) / 4);
-    const completionTokens = typeof cTok === 'number' ? cTok : Math.max(1, Math.ceil(text.length / 4));
-    return {
-      ...plan,
-      promptTokens,
-      completionTokens,
-      totalTokens: promptTokens + completionTokens,
-      tokensEst: promptTokens + completionTokens,
-      tokensEstimated: estimated,
-    };
+        baseUrlHint: baseUrlOverride || cfg.baseUrl,
+        apiKey,
+        systemPrompt: SYSTEM_PROMPT,
+        userPrompt: userContext,
+        screenshotBase64: req.screenshotBase64,
+        includeImage,
+        signal,
+      });
+      const plan = parseJsonPlan(out.text);
+      const estimated = typeof out.promptTokens !== 'number' || typeof out.completionTokens !== 'number';
+      const promptTokens =
+        typeof out.promptTokens === 'number'
+          ? out.promptTokens
+          : Math.ceil((SYSTEM_PROMPT.length + userContext.length) / 4);
+      const completionTokens =
+        typeof out.completionTokens === 'number' ? out.completionTokens : Math.max(1, Math.ceil(out.text.length / 4));
+      this.recordHealth(providerId, true, Math.max(1, Math.round(performance.now() - started)));
+      return {
+        ...plan,
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+        tokensEst: promptTokens + completionTokens,
+        tokensEstimated: estimated,
+      };
+    } catch (err) {
+      if (!req.signal.aborted) {
+        this.recordHealth(
+          providerId,
+          false,
+          Math.max(1, Math.round(performance.now() - started)),
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+      throw err;
     } finally {
-      clearTimeout(timeoutId);
-      req.signal.removeEventListener('abort', onParentAbort);
+      cleanup();
     }
   }
 }
