@@ -927,7 +927,7 @@ export function planWithInstantHeuristic(req: PlanRequest): PlanResponse {
   }
 
   return {
-    summary: `Offline heuristic couldn't infer a direct action for "${text.slice(0, 60)}". Add a free Gemini, Groq, or OpenRouter key (or start local Ollama) in Settings â†’ Providers & Keys for full AI intent reasoning.`,
+    summary: `Offline heuristic couldn't infer a direct action for "${text.slice(0, 60)}". Add a free Gemini, Groq, or OpenRouter key (or start local Ollama) in Settings → Providers & Keys for full AI intent reasoning.`,
     actions: [],
     done: true,
     tokensEst: 32,

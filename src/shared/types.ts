@@ -292,7 +292,50 @@ export type OrbStyleId =
   | 'cyber-cat'
   | 'zen-drop';
 
-export type TtsProviderId = 'edge-neural' | 'local-kokoro' | 'system-natural' | 'openai-tts';
+export type TtsProviderId =
+  | 'edge-neural'
+  | 'groq-orpheus'
+  | 'gemini-tts'
+  | 'openai-tts'
+  | 'elevenlabs-tts'
+  | 'cartesia-sonic'
+  | 'deepgram-aura'
+  | 'local-kokoro'
+  | 'local-piper'
+  | 'system-natural';
+
+export type SttProviderId =
+  | 'browser-webspeech'
+  | 'groq-whisper'
+  | 'openai-whisper'
+  | 'local-whisper';
+
+export interface TtsProviderMeta {
+  id: TtsProviderId;
+  name: string;
+  tier:
+    | 'free-cloud'
+    | 'free-tier-key'
+    | 'cloud-only'
+    | 'local-ultra-realistic'
+    | 'local-ultra-light'
+    | 'offline-os';
+  badge: string;
+  description: string;
+  requiresKey: boolean;
+  reusesAiProviderKey?: ProviderId;
+  apiKeyUrl?: string;
+  hasKey: boolean;
+  isLocal: boolean;
+}
+
+export interface SttTranscribeResult {
+  ok: boolean;
+  text: string;
+  providerUsed: SttProviderId;
+  latencyMs: number;
+  error?: string;
+}
 
 export interface TtsVoiceOption {
   id: string;
@@ -310,6 +353,7 @@ export interface TtsSynthesizeResult {
   mimeType?: string;
   fallbackToSystem?: boolean;
   voiceId?: string;
+  latencyMs?: number;
   error?: string;
 }
 
@@ -453,7 +497,19 @@ export interface AppSettings {
   ttsProvider: TtsProviderId;
   ttsVoice: string;
   ttsRate: number;
+  ttsVolume: number;
+  ttsPitch: number;
   ttsLocalBaseUrl: string;
+  ttsPiperBaseUrl: string;
+  ttsStreamSentences: boolean;
+  voiceConversationMode: boolean;
+  voiceBargeIn: boolean;
+  voiceVadSensitivity: number;
+  voiceSilenceMs: number;
+  voiceLanguage: string;
+  voiceSttEngine: SttProviderId;
+  voiceLocalSttBaseUrl: string;
+  voiceChimesEnabled: boolean;
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;

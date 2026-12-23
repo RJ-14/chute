@@ -17,6 +17,7 @@ import type {
   ProviderId,
   SessionStreamEvent,
   SkillCategory,
+  SttProviderId,
   TtsProviderId,
   UpdateState,
 } from '../shared/types';
@@ -75,7 +76,10 @@ const CHANNELS = {
   WINDOW_SET_HUD_LEVEL: 'chute:window:set-hud-level',
   WINDOW_TOGGLE_HIDE: 'chute:window:toggle-hide',
   TTS_VOICES: 'chute:tts:voices',
+  TTS_PROVIDERS: 'chute:tts:providers',
+  TTS_SET_KEY: 'chute:tts:set-key',
   TTS_SYNTHESIZE: 'chute:tts:synthesize',
+  TTS_TRANSCRIBE: 'chute:tts:transcribe',
   OVERLAY_SET_CAPTION: 'chute:overlay:set-caption',
   SYSTEM_OPEN_EXTERNAL: 'chute:system:open-external',
   UPDATER_STATUS: 'chute:updater:status',
@@ -162,8 +166,22 @@ const api: ChuteBridgeAPI = {
     ipcRenderer.invoke(CHANNELS.WINDOW_SET_HUD_LEVEL, level),
   toggleHideHud: () => ipcRenderer.invoke(CHANNELS.WINDOW_TOGGLE_HIDE),
   listTtsVoices: () => ipcRenderer.invoke(CHANNELS.TTS_VOICES),
-  synthesizeSpeech: (req: { text: string; provider?: TtsProviderId; voice?: string; rate?: number }) =>
-    ipcRenderer.invoke(CHANNELS.TTS_SYNTHESIZE, req),
+  listTtsProviders: () => ipcRenderer.invoke(CHANNELS.TTS_PROVIDERS),
+  setTtsApiKey: (provider: TtsProviderId, apiKey: string) =>
+    ipcRenderer.invoke(CHANNELS.TTS_SET_KEY, provider, apiKey),
+  synthesizeSpeech: (req: {
+    text: string;
+    provider?: TtsProviderId;
+    voice?: string;
+    rate?: number;
+    pitch?: number;
+  }) => ipcRenderer.invoke(CHANNELS.TTS_SYNTHESIZE, req),
+  transcribeAudio: (req: {
+    audioBase64: string;
+    mimeType: string;
+    language?: string;
+    engine?: SttProviderId;
+  }) => ipcRenderer.invoke(CHANNELS.TTS_TRANSCRIBE, req),
   setCaption: (text: string | null, subtitle?: string) =>
     ipcRenderer.invoke(CHANNELS.OVERLAY_SET_CAPTION, text, subtitle),
   openExternal: (url: string) => ipcRenderer.invoke(CHANNELS.SYSTEM_OPEN_EXTERNAL, url),

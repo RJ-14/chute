@@ -40,6 +40,11 @@ export const SettingsDrawer: React.FC = () => {
     hubLoading,
     learningApp,
     ttsVoices,
+    ttsProviders,
+    isSpeaking,
+    lastTtsNotice,
+    setTtsApiKey,
+    stopSpeaking,
     localModelStatus,
     localModelCatalog,
     downloadProgress,
@@ -545,8 +550,14 @@ export const SettingsDrawer: React.FC = () => {
           <VoiceTtsPanel
             settings={settings}
             voices={ttsVoices}
+            providers={ttsProviders}
+            isSpeaking={isSpeaking}
+            lastNotice={lastTtsNotice}
             onUpdateSettings={(patch) => updateSettings(patch)}
             onTestVoice={(provider, voice, rate) => testVoice(provider, voice, rate)}
+            onSaveTtsKey={(provider, key) => setTtsApiKey(provider, key)}
+            onOpenKeyPage={(url) => openProviderKeyPage(url)}
+            onStopSpeaking={() => stopSpeaking()}
           />
         )}
 

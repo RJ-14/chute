@@ -10,6 +10,7 @@ import {
   nativeImage,
   safeStorage,
   screen,
+  session,
   shell,
   Tray,
 } from 'electron';
@@ -24,6 +25,7 @@ import {
   MemoryCategory,
   ProviderId,
   SkillCategory,
+  SttProviderId,
   TtsProviderId,
 } from '../shared/types';
 import { nextExecutionMode } from '../shared/modes';
@@ -587,10 +589,31 @@ function registerIpcHandlers(): void {
     return ttsService.listVoices();
   });
 
+  ipcMain.handle(IPC_CHANNELS.TTS_PROVIDERS, async () => {
+    return ttsService.listProviders();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TTS_SET_KEY, async (_ev, provider: TtsProviderId, apiKey: string) => {
+    return ttsService.setApiKey(provider, apiKey);
+  });
+
   ipcMain.handle(
     IPC_CHANNELS.TTS_SYNTHESIZE,
-    async (_ev, req: { text: string; provider?: TtsProviderId; voice?: string; rate?: number }) => {
+    async (
+      _ev,
+      req: { text: string; provider?: TtsProviderId; voice?: string; rate?: number; pitch?: number },
+    ) => {
       return ttsService.synthesize(req);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.TTS_TRANSCRIBE,
+    async (
+      _ev,
+      req: { audioBase64: string; mimeType: string; language?: string; engine?: SttProviderId },
+    ) => {
+      return ttsService.transcribe(req);
     },
   );
 
@@ -713,6 +736,16 @@ function registerIpcHandlers(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  if (session?.defaultSession?.setPermissionRequestHandler) {
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+      if (permission === 'media' || permission === 'mediaKeySystem') {
+        callback(true);
+        return;
+      }
+      callback(false);
+    });
+  }
+
   if (process.platform === 'darwin' && app.dock) {
     const appIcon = getAppIcon();
     if (appIcon) app.dock.setIcon(appIcon);

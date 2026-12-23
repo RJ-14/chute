@@ -31,11 +31,17 @@ import {
   StoredActionRecord,
   SystemIntegrationStatus,
   TtsProviderId,
+  TtsProviderMeta,
   TtsVoiceOption,
   UpdateState,
 } from '../../shared/types';
 import { nextExecutionMode } from '../../shared/modes';
-import { playSpeech, stopSpeechPlayback } from '../audio/ttsPlayer';
+import {
+  onSpeakingStateChange,
+  playSpeech,
+  SpeechPlaybackOutcome,
+  stopSpeechPlayback,
+} from '../audio/ttsPlayer';
 
 interface ChuteUIState {
   settings: AppSettings;
@@ -49,6 +55,9 @@ interface ChuteUIState {
   hubLoading: boolean;
   learningApp: boolean;
   ttsVoices: TtsVoiceOption[];
+  ttsProviders: TtsProviderMeta[];
+  isSpeaking: boolean;
+  lastTtsNotice: { ok: boolean; text: string } | null;
   localModelStatus: LocalModelRuntimeStatus | null;
   localModelCatalog: LocalModelCatalogItem[];
   downloadProgress: Record<string, LocalModelDownloadProgress>;
@@ -79,7 +88,9 @@ interface ChuteUIState {
   setMode: (mode: ExecutionModeId) => Promise<void>;
   cycleMode: () => Promise<void>;
   setHudLevel: (level: HudDisplayLevel) => Promise<void>;
-  testVoice: (provider: TtsProviderId, voice: string, rate: number) => Promise<void>;
+  testVoice: (provider: TtsProviderId, voice: string, rate: number) => Promise<SpeechPlaybackOutcome>;
+  setTtsApiKey: (provider: TtsProviderId, apiKey: string) => Promise<void>;
+  stopSpeaking: () => void;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   configureProvider: (id: ProviderId, apiKey?: string, model?: string, baseUrl?: string) => Promise<void>;
   loadProviderModels: (providerId: ProviderId, forceRefresh?: boolean) => Promise<void>;
@@ -148,9 +159,21 @@ const FALLBACK_SETTINGS: AppSettings = {
   orbStyle: 'chute-pilot',
   autoOrbMode: true,
   ttsProvider: 'edge-neural',
-  ttsVoice: 'en-US-AvaMultilingualNeural',
+  ttsVoice: 'en-US-EmmaMultilingualNeural',
   ttsRate: 1.05,
+  ttsVolume: 0.95,
+  ttsPitch: 1.0,
   ttsLocalBaseUrl: 'http://localhost:8880/v1',
+  ttsPiperBaseUrl: 'http://localhost:5000',
+  ttsStreamSentences: true,
+  voiceConversationMode: false,
+  voiceBargeIn: true,
+  voiceVadSensitivity: 0.045,
+  voiceSilenceMs: 1300,
+  voiceLanguage: 'en-US',
+  voiceSttEngine: 'browser-webspeech',
+  voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
+  voiceChimesEnabled: true,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
   modeCycleHotkey: 'CommandOrControl+Shift+M',
@@ -184,6 +207,9 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   hubLoading: false,
   learningApp: false,
   ttsVoices: [],
+  ttsProviders: [],
+  isSpeaking: false,
+  lastTtsNotice: null,
   localModelStatus: null,
   localModelCatalog: [],
   downloadProgress: {},
@@ -211,6 +237,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   mcpServers: [],
 
   hydrate: async () => {
+    onSpeakingStateChange((speaking) => set({ isSpeaking: speaking }));
     const api = window.chute;
     if (!api) return;
     const [
@@ -220,6 +247,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       memories,
       skills,
       ttsVoices,
+      ttsProviders,
       localModelStatus,
       localModelCatalog,
       capabilities,
@@ -237,6 +265,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       api.listMemories(),
       api.listSkills(),
       api.listTtsVoices(),
+      api.listTtsProviders ? api.listTtsProviders() : Promise.resolve([]),
       api.getLocalModelStatus(),
       api.getLocalModelCatalog(),
       api.getOSCapabilities(),
@@ -255,6 +284,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       memories,
       skills,
       ttsVoices,
+      ttsProviders,
       localModelStatus,
       localModelCatalog,
       capabilities,
@@ -315,9 +345,48 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   testVoice: async (provider, voice, rate) => {
+    const s = get().settings;
     const sample = 'Hi! Chute is ready at the speed of thought. Your site had 1,420 visits this week.';
     window.chute?.setCaption(sample, `Voice Preview · ${provider}`);
-    await playSpeech(sample, { provider, voice, rate });
+    const outcome = await playSpeech(sample, {
+      provider,
+      voice,
+      rate,
+      pitch: s.ttsPitch,
+      volume: s.ttsVolume,
+      streamSentences: false,
+    });
+    if (outcome.fellBack) {
+      set({
+        lastTtsNotice: {
+          ok: false,
+          text: `Fell back to OS voice (${outcome.voiceUsed}): ${outcome.error || 'Engine unavailable'}`,
+        },
+      });
+    } else {
+      const ms = outcome.latencyMs ? ` · ${outcome.latencyMs}ms` : '';
+      set({
+        lastTtsNotice: {
+          ok: true,
+          text: `Played via ${outcome.providerUsed} (${outcome.voiceUsed})${ms}`,
+        },
+      });
+    }
+    return outcome;
+  },
+
+  setTtsApiKey: async (provider, apiKey) => {
+    const api = window.chute;
+    if (!api?.setTtsApiKey) return;
+    const ttsProviders = await api.setTtsApiKey(provider, apiKey);
+    set({
+      ttsProviders,
+      lastTtsNotice: { ok: true, text: `Saved API key for ${provider} in OS keychain.` },
+    });
+  },
+
+  stopSpeaking: () => {
+    stopSpeechPlayback();
   },
 
   updateSettings: async (patch) => {
@@ -646,11 +715,22 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     }
 
     if (settings.voiceFeedback && res.status === 'completed') {
-      void playSpeech(res.answerText || res.summary, {
+      const outcome = await playSpeech(res.answerText || res.summary, {
         provider: settings.ttsProvider,
         voice: settings.ttsVoice,
         rate: settings.ttsRate,
+        pitch: settings.ttsPitch,
+        volume: settings.ttsVolume,
+        streamSentences: settings.ttsStreamSentences,
       });
+      if (outcome.fellBack && outcome.error) {
+        set({
+          lastTtsNotice: {
+            ok: false,
+            text: `Fell back to OS voice: ${outcome.error}`,
+          },
+        });
+      }
     }
   },
 

@@ -1,16 +1,77 @@
 import { TtsProviderId } from '../../shared/types';
 
+export interface SystemVoiceOption {
+  id: string;
+  name: string;
+  lang: string;
+}
+
+export interface SpeechPlaybackOptions {
+  provider?: TtsProviderId;
+  voice?: string;
+  rate?: number;
+  pitch?: number;
+  volume?: number;
+  streamSentences?: boolean;
+}
+
+export interface SpeechPlaybackOutcome {
+  ok: boolean;
+  providerUsed: TtsProviderId;
+  voiceUsed: string;
+  fellBack: boolean;
+  latencyMs?: number;
+  error?: string;
+  interrupted?: boolean;
+}
+
 let activeAudio: HTMLAudioElement | null = null;
+let activeObjectUrl: string | null = null;
+let speakingState = false;
+let playbackToken = 0;
+const speakingListeners = new Set<(speaking: boolean) => void>();
+
+function setSpeaking(next: boolean): void {
+  if (speakingState === next) return;
+  speakingState = next;
+  for (const cb of speakingListeners) {
+    try {
+      cb(next);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+export function isSpeaking(): boolean {
+  return speakingState;
+}
+
+export function onSpeakingStateChange(cb: (speaking: boolean) => void): () => void {
+  speakingListeners.add(cb);
+  return () => {
+    speakingListeners.delete(cb);
+  };
+}
 
 export function stopSpeechPlayback(): void {
+  playbackToken++;
   if (activeAudio) {
     try {
       activeAudio.pause();
-      activeAudio.currentTime = 0;
+      activeAudio.src = '';
     } catch {
       // Ignore cleanup errors
     }
     activeAudio = null;
+  }
+  if (activeObjectUrl) {
+    try {
+      URL.revokeObjectURL(activeObjectUrl);
+    } catch {
+      // Ignore URL cleanup errors
+    }
+    activeObjectUrl = null;
   }
   if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
     try {
@@ -19,18 +80,39 @@ export function stopSpeechPlayback(): void {
       // Ignore TTS cancel errors
     }
   }
+  setSpeaking(false);
 }
 
-function pickBestSystemVoice(): SpeechSynthesisVoice | null {
+export function listSystemVoices(): SystemVoiceOption[] {
+  if (typeof window === 'undefined' || typeof window.speechSynthesis === 'undefined') return [];
+  try {
+    return window.speechSynthesis.getVoices().map((v) => ({
+      id: v.voiceURI || v.name,
+      name: v.name,
+      lang: v.lang,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function pickSystemVoice(requestedVoice?: string): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || typeof window.speechSynthesis === 'undefined') return null;
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
+
+  if (requestedVoice && requestedVoice !== 'auto-natural') {
+    const exact = voices.find((v) => v.voiceURI === requestedVoice || v.name === requestedVoice);
+    if (exact) return exact;
+    const partial = voices.find((v) => v.name.toLowerCase().includes(requestedVoice.toLowerCase()));
+    if (partial) return partial;
+  }
 
   // Prefer realistic Neural / Natural OS voices over legacy robotic voices
   const preferredPatterns = [
     /natural/i,
     /neural/i,
-    /ava|aria|jenny|andrew|sonia|fenna/i,
+    /emma|ava|aria|jenny|andrew|sonia|fenna/i,
     /samantha|zoe|allison|google us english/i,
   ];
   for (const rx of preferredPatterns) {
@@ -40,55 +122,248 @@ function pickBestSystemVoice(): SpeechSynthesisVoice | null {
   return voices.find((v) => v.lang.toLowerCase().startsWith('en')) || voices[0];
 }
 
-function speakWithSystemVoice(text: string, rate = 1.05): void {
-  if (typeof window === 'undefined' || typeof window.speechSynthesis === 'undefined') return;
-  try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    const voice = pickBestSystemVoice();
-    if (voice) utter.voice = voice;
-    utter.rate = Math.max(0.7, Math.min(1.5, rate));
-    utter.pitch = 1.0;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    // Ignore browser speech errors
+function speakWithSystemVoice(
+  text: string,
+  opts: { voice?: string; rate?: number; pitch?: number; volume?: number },
+  token: number,
+): Promise<string> {
+  return new Promise((resolve) => {
+    if (
+      token !== playbackToken ||
+      typeof window === 'undefined' ||
+      typeof window.speechSynthesis === 'undefined'
+    ) {
+      resolve('none');
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      const voice = pickSystemVoice(opts.voice);
+      if (voice) utter.voice = voice;
+      utter.rate = Math.max(0.7, Math.min(1.5, opts.rate ?? 1.05));
+      utter.pitch = Math.max(0.7, Math.min(1.3, opts.pitch ?? 1.0));
+      utter.volume = Math.max(0, Math.min(1, opts.volume ?? 0.95));
+      const voiceLabel = voice?.name || 'System Default';
+      let done = false;
+      const finish = () => {
+        if (!done) {
+          done = true;
+          resolve(voiceLabel);
+        }
+      };
+      utter.onend = finish;
+      utter.onerror = finish;
+      setSpeaking(true);
+      window.speechSynthesis.speak(utter);
+      // Safety fallback in environments that never fire onend
+      setTimeout(finish, Math.max(2500, Math.min(25_000, text.length * 110)));
+    } catch {
+      resolve('System Default');
+    }
+  });
+}
+
+function playAudioBlob(
+  audioBase64: string,
+  mimeType: string,
+  volume: number,
+  token: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (token !== playbackToken) {
+      resolve(false);
+      return;
+    }
+    try {
+      const binary = atob(audioBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: mimeType || 'audio/mpeg' });
+      const url = URL.createObjectURL(blob);
+      activeObjectUrl = url;
+      const audio = new Audio(url);
+      audio.volume = Math.max(0, Math.min(1, volume));
+      activeAudio = audio;
+
+      let settled = false;
+      const cleanup = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (activeAudio === audio) activeAudio = null;
+        if (activeObjectUrl === url) {
+          try {
+            URL.revokeObjectURL(url);
+          } catch {}
+          activeObjectUrl = null;
+        }
+        resolve(ok);
+      };
+
+      audio.onended = () => cleanup(true);
+      audio.onerror = () => cleanup(false);
+      setSpeaking(true);
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => cleanup(false));
+      }
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+export function splitIntoSpeechChunks(text: string, maxChars = 220): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  const sentences = clean.match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g) || [clean];
+  const chunks: string[] = [];
+  let buf = '';
+
+  for (const s of sentences) {
+    const trimmed = s.trim();
+    if (!trimmed) continue;
+    if (!buf) {
+      buf = trimmed;
+    } else if (buf.length + 1 + trimmed.length <= maxChars) {
+      buf = `${buf} ${trimmed}`;
+    } else {
+      chunks.push(buf);
+      buf = trimmed;
+    }
   }
+  if (buf) chunks.push(buf);
+  return chunks;
 }
 
 export async function playSpeech(
   text: string,
-  opts?: { provider?: TtsProviderId; voice?: string; rate?: number },
-): Promise<void> {
+  opts?: SpeechPlaybackOptions,
+): Promise<SpeechPlaybackOutcome> {
   const clean = text.trim();
-  if (!clean) return;
-  stopSpeechPlayback();
-
-  const api = window.chute;
-  if (!api?.synthesizeSpeech) {
-    speakWithSystemVoice(clean, opts?.rate ?? 1.05);
-    return;
+  if (!clean) {
+    return { ok: false, providerUsed: opts?.provider ?? 'system-natural', voiceUsed: '', fellBack: false };
   }
 
-  try {
-    const res = await api.synthesizeSpeech({
-      text: clean,
-      provider: opts?.provider,
-      voice: opts?.voice,
-      rate: opts?.rate,
+  stopSpeechPlayback();
+  const token = playbackToken;
+  const requestedProvider: TtsProviderId = opts?.provider ?? 'edge-neural';
+  const requestedVoice = opts?.voice ?? 'en-US-EmmaMultilingualNeural';
+  const rate = opts?.rate ?? 1.05;
+  const pitch = opts?.pitch ?? 1.0;
+  const volume = opts?.volume ?? 0.95;
+
+  const api = typeof window !== 'undefined' ? window.chute : undefined;
+  if (!api?.synthesizeSpeech || requestedProvider === 'system-natural') {
+    const voiceUsed = await speakWithSystemVoice(clean, { voice: requestedVoice, rate, pitch, volume }, token);
+    if (token === playbackToken) setSpeaking(false);
+    return {
+      ok: true,
+      providerUsed: 'system-natural',
+      voiceUsed,
+      fellBack: requestedProvider !== 'system-natural',
+      interrupted: token !== playbackToken,
+    };
+  }
+
+  const chunks =
+    opts?.streamSentences !== false ? splitIntoSpeechChunks(clean, 220) : [clean];
+
+  let lastProvider: TtsProviderId = requestedProvider;
+  let lastVoice = requestedVoice;
+  let fellBack = false;
+  let firstLatencyMs: number | undefined;
+  let lastError: string | undefined;
+
+  // Prefetch next sentence while current sentence plays for crisp conversational turn-taking
+  const synth = (chunk: string) =>
+    api.synthesizeSpeech({
+      text: chunk,
+      provider: requestedProvider,
+      voice: requestedVoice,
+      rate,
+      pitch,
     });
 
-    if (res.ok && res.audioBase64 && !res.fallbackToSystem) {
-      const mime = res.mimeType || 'audio/mpeg';
-      const audio = new Audio(`data:${mime};base64,${res.audioBase64}`);
-      activeAudio = audio;
-      await audio.play().catch(() => {
-        speakWithSystemVoice(clean, opts?.rate ?? 1.05);
-      });
-      return;
-    }
+  let nextPromise = synth(chunks[0]);
 
-    speakWithSystemVoice(clean, opts?.rate ?? 1.05);
-  } catch {
-    speakWithSystemVoice(clean, opts?.rate ?? 1.05);
+  try {
+    for (let i = 0; i < chunks.length; i++) {
+      if (token !== playbackToken) {
+        return {
+          ok: true,
+          providerUsed: lastProvider,
+          voiceUsed: lastVoice,
+          fellBack,
+          latencyMs: firstLatencyMs,
+          interrupted: true,
+        };
+      }
+
+      const res = await nextPromise;
+      if (token !== playbackToken) {
+        return {
+          ok: true,
+          providerUsed: lastProvider,
+          voiceUsed: lastVoice,
+          fellBack,
+          latencyMs: firstLatencyMs,
+          interrupted: true,
+        };
+      }
+
+      if (i + 1 < chunks.length) {
+        nextPromise = synth(chunks[i + 1]);
+      }
+
+      if (firstLatencyMs === undefined && typeof res.latencyMs === 'number') {
+        firstLatencyMs = res.latencyMs;
+      }
+
+      if (res.ok && res.audioBase64 && !res.fallbackToSystem) {
+        lastProvider = res.providerUsed;
+        lastVoice = res.voiceId || requestedVoice;
+        const played = await playAudioBlob(
+          res.audioBase64,
+          res.mimeType || 'audio/mpeg',
+          volume,
+          token,
+        );
+        if (!played && token === playbackToken) {
+          fellBack = true;
+          lastError = 'Audio element playback blocked or failed; used OS voice.';
+          lastProvider = 'system-natural';
+          lastVoice = await speakWithSystemVoice(chunks[i], { voice: 'auto-natural', rate, pitch, volume }, token);
+        }
+      } else {
+        fellBack = true;
+        lastError = res.error;
+        lastProvider = 'system-natural';
+        lastVoice = await speakWithSystemVoice(chunks[i], { voice: 'auto-natural', rate, pitch, volume }, token);
+      }
+    }
+  } catch (err) {
+    if (token === playbackToken) {
+      fellBack = true;
+      lastError = err instanceof Error ? err.message : String(err);
+      lastProvider = 'system-natural';
+      lastVoice = await speakWithSystemVoice(clean, { voice: 'auto-natural', rate, pitch, volume }, token);
+    }
+  } finally {
+    if (token === playbackToken) setSpeaking(false);
   }
+
+  return {
+    ok: true,
+    providerUsed: lastProvider,
+    voiceUsed: lastVoice,
+    fellBack,
+    latencyMs: firstLatencyMs,
+    error: lastError,
+    interrupted: token !== playbackToken,
+  };
 }

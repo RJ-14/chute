@@ -28,8 +28,11 @@ import {
   SessionStreamEvent,
   SkillCategory,
   StoredActionRecord,
+  SttProviderId,
+  SttTranscribeResult,
   SystemIntegrationStatus,
   TtsProviderId,
+  TtsProviderMeta,
   TtsSynthesizeResult,
   TtsVoiceOption,
   UpdateState,
@@ -87,7 +90,10 @@ export const IPC_CHANNELS = {
   WINDOW_SET_HUD_LEVEL: 'chute:window:set-hud-level',
   WINDOW_TOGGLE_HIDE: 'chute:window:toggle-hide',
   TTS_VOICES: 'chute:tts:voices',
+  TTS_PROVIDERS: 'chute:tts:providers',
+  TTS_SET_KEY: 'chute:tts:set-key',
   TTS_SYNTHESIZE: 'chute:tts:synthesize',
+  TTS_TRANSCRIBE: 'chute:tts:transcribe',
   OVERLAY_SET_CAPTION: 'chute:overlay:set-caption',
   SYSTEM_OPEN_EXTERNAL: 'chute:system:open-external',
   UPDATER_STATUS: 'chute:updater:status',
@@ -193,7 +199,21 @@ export interface ChuteBridgeAPI {
   setHudLevel: (level: HudDisplayLevel) => Promise<AppSettings>;
   toggleHideHud: () => Promise<void>;
   listTtsVoices: () => Promise<TtsVoiceOption[]>;
-  synthesizeSpeech: (req: { text: string; provider?: TtsProviderId; voice?: string; rate?: number }) => Promise<TtsSynthesizeResult>;
+  listTtsProviders: () => Promise<TtsProviderMeta[]>;
+  setTtsApiKey: (provider: TtsProviderId, apiKey: string) => Promise<TtsProviderMeta[]>;
+  synthesizeSpeech: (req: {
+    text: string;
+    provider?: TtsProviderId;
+    voice?: string;
+    rate?: number;
+    pitch?: number;
+  }) => Promise<TtsSynthesizeResult>;
+  transcribeAudio: (req: {
+    audioBase64: string;
+    mimeType: string;
+    language?: string;
+    engine?: SttProviderId;
+  }) => Promise<SttTranscribeResult>;
   setCaption: (text: string | null, subtitle?: string) => Promise<{ ok: boolean }>;
   openExternal: (url: string) => Promise<{ ok: boolean; error?: string }>;
   getUpdateState: () => Promise<UpdateState>;
