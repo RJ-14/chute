@@ -404,6 +404,7 @@ export class SessionOrchestrator {
             {
               prompt: req.prompt,
               mode,
+              sessionId,
               a11y: a11ySnapshot,
               screenshotBase64,
               stepNumber: step,
@@ -794,6 +795,7 @@ export class SessionOrchestrator {
             goal: req.prompt,
             claimedSummary: plan.summary,
             claimedAnswer: plan.answer,
+            sessionId,
             previousSteps,
             a11y: verifyA11y,
             screenshotBase64: verifyScreenshot,

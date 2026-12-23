@@ -149,11 +149,15 @@ describe('OpenCode Go/Zen, Dynamic Model Discovery & Provider Health', () => {
     const r1 = await registry.plan('opencode-go', {
       prompt: 'hi',
       mode: 'fast-path',
+      sessionId: 'conv-42',
       signal: new AbortController().signal,
     });
     expect(r1.summary).toBe('via chat');
     expect(calls[0].url).toBe('https://opencode.ai/inference/go/openai/v1/chat/completions');
     expect(calls[0].headers.Authorization).toBe('Bearer oc-test-key');
+    expect(calls[0].headers['x-opencode-session']).toBe('ses_conv-42');
+    expect(calls[0].headers['x-opencode-request']).toMatch(/^req_/);
+    expect(calls[0].headers['x-opencode-client']).toBe('chute');
     expect(calls[0].body.response_format).toEqual({ type: 'json_object' });
 
     // 2. claude-haiku-5-5 -> messages
@@ -161,6 +165,7 @@ describe('OpenCode Go/Zen, Dynamic Model Discovery & Provider Health', () => {
     const r2 = await registry.plan('opencode-go', {
       prompt: 'hi',
       mode: 'fast-path',
+      sessionId: 'conv-42',
       signal: new AbortController().signal,
     });
     expect(r2.summary).toBe('via messages');
@@ -168,17 +173,24 @@ describe('OpenCode Go/Zen, Dynamic Model Discovery & Provider Health', () => {
     expect(calls[1].headers['x-api-key']).toBe('oc-test-key');
     expect(calls[1].headers.Authorization).toBe('Bearer oc-test-key');
     expect(calls[1].headers['anthropic-version']).toBe('2023-06-01');
+    expect(calls[1].headers['x-opencode-session']).toBe('ses_conv-42');
+    expect(calls[1].headers['x-opencode-request']).toMatch(/^req_/);
+    expect(calls[1].headers['x-opencode-client']).toBe('chute');
 
     // 3. gpt-6-luna -> responses
     registry.configureProvider('opencode-go', { model: 'gpt-6-luna' });
     const r3 = await registry.plan('opencode-go', {
       prompt: 'hi',
       mode: 'fast-path',
+      sessionId: 'conv-42',
       signal: new AbortController().signal,
     });
     expect(r3.summary).toBe('via responses');
     expect(calls[2].url).toBe('https://opencode.ai/inference/go/openai/v1/responses');
     expect(calls[2].headers.Authorization).toBe('Bearer oc-test-key');
+    expect(calls[2].headers['x-opencode-session']).toBe('ses_conv-42');
+    expect(calls[2].headers['x-opencode-request']).toMatch(/^req_/);
+    expect(calls[2].headers['x-opencode-client']).toBe('chute');
     expect(calls[2].body.instructions).toBeDefined();
     expect(calls[2].body.input).toBeDefined();
   });
@@ -202,17 +214,22 @@ describe('OpenCode Go/Zen, Dynamic Model Discovery & Provider Health', () => {
   });
 
   it('tracks provider health via testProviderConnection for both success and 401 failure', async () => {
-    const okFetch = vi.fn(async () =>
-      makeResponse(200, {
+    let probeHeaders: Record<string, string> = {};
+    const okFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      probeHeaders = (init?.headers || {}) as Record<string, string>;
+      return makeResponse(200, {
         choices: [{ message: { content: '{"summary":"OK","answer":"OK","actions":[],"done":true}' } }],
-      }),
-    );
+      });
+    });
     const { vault, registry } = await createRegistry(okFetch as unknown as typeof fetch);
     vault.setSecret('apiKey:opencode-go', 'oc-valid-key');
 
     const okRes = await registry.testProviderConnection('opencode-go');
     expect(okRes.ok).toBe(true);
     expect(okRes.latencyMs).toBeGreaterThanOrEqual(1);
+    expect(probeHeaders['x-opencode-session']).toMatch(/^ses_probe_/);
+    expect(probeHeaders['x-opencode-request']).toMatch(/^req_/);
+    expect(probeHeaders['x-opencode-client']).toBe('chute');
     expect(registry.listProviders().find((p) => p.id === 'opencode-go')?.health?.status).toBe('healthy');
 
     const failFetch = vi.fn(async () => makeResponse(401, { error: 'Invalid API key' }));

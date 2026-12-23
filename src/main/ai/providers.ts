@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import {
   A11ySnapshot,
   ChuteSkill,
@@ -20,6 +21,7 @@ import { LocalStore } from '../db/store';
 export interface PlanRequest {
   prompt: string;
   mode: ExecutionModeId;
+  sessionId?: string;
   a11y?: A11ySnapshot;
   screenshotBase64?: string;
   stepNumber?: number;
@@ -36,6 +38,7 @@ export interface VerifyRequest {
   goal: string;
   claimedSummary: string;
   claimedAnswer?: string;
+  sessionId?: string;
   previousSteps: string[];
   a11y?: A11ySnapshot;
   screenshotBase64?: string;
@@ -90,12 +93,12 @@ interface ProviderMeta {
 const PROVIDER_CATALOG: ProviderMeta[] = [
   {
     id: 'opencode-go',
-    name: 'OpenCode Go (Subscription â€” 30+ Frontier Models)',
+    name: 'OpenCode Go (Subscription — 30+ Frontier Models)',
     defaultModel: 'deepseek-v4.1-flash',
     defaultBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
     apiKeyUrl: 'https://opencode.ai/console',
     keyHint:
-      'OpenCode Go / Go Plus API key from opencode.ai/console â€” unlocks DeepSeek V4.1 Flash, Claude Haiku 5.5, GPT-6 Luna, Kimi K3.1 Pro & more.',
+      'OpenCode Go / Go Plus API key from opencode.ai/console — unlocks DeepSeek V4.1 Flash, Claude Haiku 5.5, GPT-6 Luna, Kimi K3.1 Pro & more.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -108,7 +111,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultBaseUrl: 'https://opencode.ai/zen/v1',
     apiKeyUrl: 'https://opencode.ai/console',
     keyHint:
-      'OpenCode Zen API key from opencode.ai/console â€” pay-as-you-go access to Claude, GPT, Gemini, DeepSeek & more.',
+      'OpenCode Zen API key from opencode.ai/console — pay-as-you-go access to Claude, GPT, Gemini, DeepSeek & more.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -120,7 +123,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'gemini-3-flash-preview',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     apiKeyUrl: 'https://aistudio.google.com/apikey',
-    keyHint: 'Free tier in Google AI Studio â€” no credit card required.',
+    keyHint: 'Free tier in Google AI Studio — no credit card required.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -132,7 +135,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'openai/gpt-oss-120b',
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
     apiKeyUrl: 'https://console.groq.com/keys',
-    keyHint: 'Free tier in GroqCloud Console â€” ultra-fast GPT-OSS 120B & Qwen.',
+    keyHint: 'Free tier in GroqCloud Console — ultra-fast GPT-OSS 120B & Qwen.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -144,7 +147,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'openai/gpt-4o-mini',
     defaultBaseUrl: 'https://models.github.ai/inference',
     apiKeyUrl: 'https://github.com/settings/tokens',
-    keyHint: 'Free with any GitHub account â€” create a PAT with models:read.',
+    keyHint: 'Free with any GitHub account — create a PAT with models:read.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -168,7 +171,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'qwen2.5:7b',
     defaultBaseUrl: 'http://localhost:11434/v1',
     apiKeyUrl: 'https://ollama.com/download',
-    keyHint: '100% free & offline â€” no API key needed, just install Ollama.',
+    keyHint: '100% free & offline — no API key needed, just install Ollama.',
     isFreeTier: true,
     requiresApiKey: false,
     supportsLiveAudioVideo: false,
@@ -178,7 +181,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     id: 'demo-instant',
     name: 'Chute Instant (Zero-Dep Heuristic)',
     defaultModel: 'local-fast-router-v1',
-    keyHint: 'Built-in zero-config local router â€” no key or downloads required.',
+    keyHint: 'Built-in zero-config local router — no key or downloads required.',
     isFreeTier: true,
     requiresApiKey: false,
     supportsLiveAudioVideo: true,
@@ -190,7 +193,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'gpt-4o',
     defaultBaseUrl: 'https://api.openai.com/v1',
     apiKeyUrl: 'https://platform.openai.com/api-keys',
-    keyHint: 'OpenAI API key â€” supports GPT-4o, GPT-4.1, and o4-mini.',
+    keyHint: 'OpenAI API key — supports GPT-4o, GPT-4.1, and o4-mini.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -202,7 +205,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'claude-sonnet-4-20250514',
     defaultBaseUrl: 'https://api.anthropic.com/v1',
     apiKeyUrl: 'https://console.anthropic.com/settings/keys',
-    keyHint: 'Anthropic Console key â€” top-tier computer use & reasoning.',
+    keyHint: 'Anthropic Console key — top-tier computer use & reasoning.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -214,7 +217,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'gemini-3.1-pro-preview',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     apiKeyUrl: 'https://aistudio.google.com/apikey',
-    keyHint: 'Google AI Studio Pro / Paid tier â€” maximum multimodal reasoning.',
+    keyHint: 'Google AI Studio Pro / Paid tier — maximum multimodal reasoning.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -226,7 +229,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'deepseek-chat',
     defaultBaseUrl: 'https://api.deepseek.com/v1',
     apiKeyUrl: 'https://platform.deepseek.com/api_keys',
-    keyHint: 'DeepSeek API key â€” ultra-low-cost frontier reasoning.',
+    keyHint: 'DeepSeek API key — ultra-low-cost frontier reasoning.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -238,7 +241,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'grok-3',
     defaultBaseUrl: 'https://api.x.ai/v1',
     apiKeyUrl: 'https://console.x.ai/',
-    keyHint: 'xAI Console key â€” fast Grok 3 & vision models.',
+    keyHint: 'xAI Console key — fast Grok 3 & vision models.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -262,7 +265,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'sonar-pro',
     defaultBaseUrl: 'https://api.perplexity.ai',
     apiKeyUrl: 'https://www.perplexity.ai/settings/api',
-    keyHint: 'Perplexity API key â€” live web-grounded answers & research.',
+    keyHint: 'Perplexity API key — live web-grounded answers & research.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -274,7 +277,7 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModel: 'meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8',
     defaultBaseUrl: 'https://api.together.xyz/v1',
     apiKeyUrl: 'https://api.together.xyz/settings/api-keys',
-    keyHint: 'Together AI key â€” fast hosted open-weight frontier models.',
+    keyHint: 'Together AI key — fast hosted open-weight frontier models.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -282,11 +285,11 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'cerebras',
-    name: 'Cerebras Inference (Free Tier â€” 2,000+ tok/s)',
+    name: 'Cerebras Inference (Free Tier — 2,000+ tok/s)',
     defaultModel: 'llama-3.3-70b',
     defaultBaseUrl: 'https://api.cerebras.ai/v1',
     apiKeyUrl: 'https://cloud.cerebras.ai/platform',
-    keyHint: 'Free wafer-scale API tier â€” arguably the fastest LLM inference on Earth.',
+    keyHint: 'Free wafer-scale API tier — arguably the fastest LLM inference on Earth.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -294,11 +297,11 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'sambanova',
-    name: 'SambaNova Cloud (Free Tier â€” Ultra-Fast RDU)',
+    name: 'SambaNova Cloud (Free Tier — Ultra-Fast RDU)',
     defaultModel: 'Meta-Llama-3.3-70B-Instruct',
     defaultBaseUrl: 'https://api.sambanova.ai/v1',
     apiKeyUrl: 'https://cloud.sambanova.ai/apis',
-    keyHint: 'Free tier on custom RDU silicon â€” ultra-low latency Llama & Qwen.',
+    keyHint: 'Free tier on custom RDU silicon — ultra-low latency Llama & Qwen.',
     isFreeTier: true,
     requiresApiKey: true,
     supportsLiveAudioVideo: false,
@@ -318,11 +321,11 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'hyperbolic',
-    name: 'Hyperbolic (Decentralized GPU â€” Qwen2.5-VL 72B)',
+    name: 'Hyperbolic (Decentralized GPU — Qwen2.5-VL 72B)',
     defaultModel: 'Qwen/Qwen2.5-VL-72B-Instruct',
     defaultBaseUrl: 'https://api.hyperbolic.xyz/v1',
     apiKeyUrl: 'https://app.hyperbolic.xyz/settings',
-    keyHint: 'Lesser-known decentralized GPU cloud â€” strong 72B vision at low cost.',
+    keyHint: 'Lesser-known decentralized GPU cloud — strong 72B vision at low cost.',
     isFreeTier: false,
     requiresApiKey: true,
     supportsLiveAudioVideo: true,
@@ -458,11 +461,11 @@ Respond ONLY with valid JSON matching this schema:
 }
 Rules:
 - Be FAST: keep "wait" <= 500ms (avoid long 2000-3000ms waits) and batch obvious sequential actions in one step when safe.
-- To read or summarize any public webpage, blog, or docs URL, prefer { "type": "fetch_url", "url": "https://..." } with "done": false â€” it extracts clean readable text & article links in <300ms without guessing CSS selectors or scrolling.
+- To read or summarize any public webpage, blog, or docs URL, prefer { "type": "fetch_url", "url": "https://..." } with "done": false — it extracts clean readable text & article links in <300ms without guessing CSS selectors or scrolling.
 - To open a saved document (or when the user confirms "Yes, open it"), emit { "type": "open_file", "path": "<filename.md>" } (bare filenames resolve inside ~/Documents/Chute/).
-- NEVER write template placeholders like "{{title1}}", "{{excerpt1}}", "[TBD]", or "TODO" in "save_document" or "answer". NEVER emit "save_document" in the same step as an "mcp_call" that fetches the data â€” first run the fetching "mcp_call" with "done": false, inspect the real returned data on the next step, and ONLY THEN call "save_document" with real extracted content.
-- IMPORTANT BROWSER RULE: If the user asks to inspect, analyze, or act inside their "active", "open", or "existing" browser window (or any already-logged-in web app like Google Analytics, Matomo, Gmail, GitHub, etc.), DO NOT call Playwright MCP "browser_*" tools â€” Playwright opens a separate blank unauthenticated browser (about:blank). Instead, use "focus_window" on the user's real open browser (e.g. chrome, msedge, firefox) and use visual/OS A11y actions to read or click inside their logged-in window.
-- If CONNECTED MCP TOOLS are provided and a tool can genuinely inspect or control the target app/process/service (e.g. Filesystem, Fetch, or Playwright for public/new-session URLs â€” always calling browser_navigate first, never stopping on about:blank), prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" JSON key. Always include every required parameter marked with "*" in arguments(...) using the exact parameter name and type.
+- NEVER write template placeholders like "{{title1}}", "{{excerpt1}}", "[TBD]", or "TODO" in "save_document" or "answer". NEVER emit "save_document" in the same step as an "mcp_call" that fetches the data — first run the fetching "mcp_call" with "done": false, inspect the real returned data on the next step, and ONLY THEN call "save_document" with real extracted content.
+- IMPORTANT BROWSER RULE: If the user asks to inspect, analyze, or act inside their "active", "open", or "existing" browser window (or any already-logged-in web app like Google Analytics, Matomo, Gmail, GitHub, etc.), DO NOT call Playwright MCP "browser_*" tools — Playwright opens a separate blank unauthenticated browser (about:blank). Instead, use "focus_window" on the user's real open browser (e.g. chrome, msedge, firefox) and use visual/OS A11y actions to read or click inside their logged-in window.
+- If CONNECTED MCP TOOLS are provided and a tool can genuinely inspect or control the target app/process/service (e.g. Filesystem, Fetch, or Playwright for public/new-session URLs — always calling browser_navigate first, never stopping on about:blank), prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" JSON key. Always include every required parameter marked with "*" in arguments(...) using the exact parameter name and type.
 - If you are unsure about an ambiguous choice, need confirmation before a risky/irreversible action (deleting, sending, purchasing, overwriting), or need a quick follow-up decision, emit an "ask_user" action with a short "question", "kind" ("confirm" | "choice" | "input"), and 2-3 clickable "suggestions", and set "done": false so execution pauses for the user's reply.
 - If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
 - If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
@@ -528,7 +531,7 @@ function buildUserContext(req: PlanRequest): string {
       .slice(0, 28)
       .map(
         (t) =>
-          `- [${t.serverId}] ${t.name} ${formatSchema(t.inputSchema)} â€” ${(t.description || '').slice(0, 64)}`,
+          `- [${t.serverId}] ${t.name} ${formatSchema(t.inputSchema)} — ${(t.description || '').slice(0, 64)}`,
       )
       .join('\n');
     parts.push(`CONNECTED MCP TOOLS (use "mcp_call" with serverId in [...], toolName, and "arguments"; "*"=required):\n${toolLines}`);
@@ -1327,6 +1330,7 @@ export class AIProviderRegistry {
             model: cand.model,
             baseUrl: cand.baseUrl,
             screenshotBase64: req.screenshotBase64,
+            sessionId: req.sessionId,
             signal: req.signal,
           },
         );
@@ -1592,6 +1596,7 @@ export class AIProviderRegistry {
     userPrompt: string;
     screenshotBase64?: string;
     includeImage: boolean;
+    sessionId?: string;
     signal: AbortSignal;
     maxTokens?: number;
   }): Promise<{ text: string; promptTokens?: number; completionTokens?: number }> {
@@ -1600,6 +1605,12 @@ export class AIProviderRegistry {
     const name = p.cfg.name;
     const img = p.includeImage && p.screenshotBase64 ? p.screenshotBase64 : undefined;
     const isOpenCode = p.providerId === 'opencode-go' || p.providerId === 'opencode-zen';
+    const applyOpenCodeHeaders = (headers: Record<string, string>) => {
+      if (!isOpenCode) return;
+      headers['x-opencode-session'] = `ses_${(p.sessionId || crypto.randomUUID()).replace(/^ses_/, '')}`;
+      headers['x-opencode-request'] = `req_${crypto.randomUUID()}`;
+      headers['x-opencode-client'] = 'chute';
+    };
 
     if (route.protocol === 'gemini') {
       const parts: Array<Record<string, unknown>> = [{ text: `${p.systemPrompt}\n\n${p.userPrompt}` }];
@@ -1639,6 +1650,7 @@ export class AIProviderRegistry {
         headers['x-api-key'] = p.apiKey;
         if (isOpenCode) headers.Authorization = `Bearer ${p.apiKey}`;
       }
+      applyOpenCodeHeaders(headers);
       const res = await this.fetchFn(`${baseUrl}/messages`, {
         method: 'POST',
         headers,
@@ -1676,6 +1688,7 @@ export class AIProviderRegistry {
         : p.userPrompt;
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
+      applyOpenCodeHeaders(headers);
       const res = await this.fetchFn(`${baseUrl}/responses`, {
         method: 'POST',
         headers,
@@ -1713,6 +1726,7 @@ export class AIProviderRegistry {
       Accept: 'application/json',
     };
     if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
+    applyOpenCodeHeaders(headers);
     if (p.providerId === 'openrouter-free') {
       headers['HTTP-Referer'] = 'https://chute.app';
       headers['X-Title'] = 'Chute Desktop';
@@ -1792,6 +1806,7 @@ export class AIProviderRegistry {
         systemPrompt: 'You are a connectivity probe. Respond ONLY with valid JSON.',
         userPrompt: 'Reply with exactly: {"summary":"OK","answer":"OK","actions":[],"done":true}',
         includeImage: false,
+        sessionId: `probe_${crypto.randomUUID()}`,
         signal,
         maxTokens: 128,
       });
@@ -1823,6 +1838,7 @@ export class AIProviderRegistry {
       model?: string;
       baseUrl?: string;
       screenshotBase64?: string;
+      sessionId?: string;
       signal: AbortSignal;
     },
   ): Promise<string> {
@@ -1845,6 +1861,7 @@ export class AIProviderRegistry {
         userPrompt,
         screenshotBase64: opts.screenshotBase64,
         includeImage: Boolean(opts.screenshotBase64) && cfg.supportsLiveAudioVideo,
+        sessionId: opts.sessionId,
         signal,
         maxTokens: 1024,
       });
@@ -1893,6 +1910,7 @@ export class AIProviderRegistry {
         userPrompt: userContext,
         screenshotBase64: req.screenshotBase64,
         includeImage,
+        sessionId: req.sessionId,
         signal,
       });
       const plan = parseJsonPlan(out.text);
