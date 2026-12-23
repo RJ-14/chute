@@ -568,6 +568,7 @@
         <nav class="nav-links">
           <a href="#modes">Modes</a>
           <a href="#features">Features</a>
+          <a href="#providers">AI Models</a>
           <a href="#skills">Skill Hub</a>
           <a href="#downloads">Downloads</a>
           <a href="#build">Build</a>
@@ -724,6 +725,101 @@
             <p>
               Minimizes to a stylish animated Orb with clickable questions, receives automatic GitHub updates, shows
               frosted-glass Live Captions, and defaults to safe <code>DRY-RUN</code> with instant <code>Esc</code> stop.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Honest AI Provider & Model Guide -->
+      <section id="providers">
+        <div class="sec-head">
+          <h2>Which AI providers &amp; models work best?</h2>
+          <p>
+            Chute lets you plug in almost anything — here is the honest breakdown of what actually delivers a fast,
+            reliable desktop-agent experience.
+          </p>
+        </div>
+
+        <div class="warning-banner" style="max-width: 960px; margin: 0 auto 26px">
+          <strong>Honest Reality Check on Free Providers:</strong> Chute includes free cloud failover tiers
+          (<code>Gemini Free</code>, <code>Groq Free</code>, <code>OpenRouter :free</code>,
+          <code>GitHub Models</code>) so anyone can test it for $0 —
+          <strong>but free tiers noticeably degrade the experience.</strong> Multi-step computer use sends screenshots
+          and UI trees back-to-back, quickly triggering <code>HTTP 429</code> rate limits, 5–20s+ queue latency spikes,
+          vision throttling, and mid-task failovers. For smooth, snappy Skydive-like control, use a paid API key, an
+          OpenCode Go subscription, or a local GPU model.
+        </div>
+
+        <div class="grid">
+          <div class="card" style="border-color: rgba(52, 211, 153, 0.4)">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+              <span class="tag" style="color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35)">BEST OVERALL</span>
+              <span style="font-size: 11px; color: #94a3b8; font-family: monospace">Paid API</span>
+            </div>
+            <h3>Anthropic Claude</h3>
+            <p>
+              <code>claude-sonnet-4</code> / <code>claude-opus-4</code> — Gold standard for GUI/browser reasoning,
+              collapsed sidebars, and multi-step accuracy with the fewest misclicks.
+            </p>
+          </div>
+
+          <div class="card" style="border-color: rgba(56, 189, 248, 0.4)">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+              <span class="tag" style="color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35)">SNAPPY &amp; STRICT</span>
+              <span style="font-size: 11px; color: #94a3b8; font-family: monospace">Paid API</span>
+            </div>
+            <h3>OpenAI</h3>
+            <p>
+              <code>gpt-4.1</code> / <code>gpt-4o</code> — Fastest strict structured JSON compliance and crisp
+              low-latency vision for responsive live clicking.
+            </p>
+          </div>
+
+          <div class="card" style="border-color: rgba(167, 139, 250, 0.4)">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+              <span class="tag" style="color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35)">BEST VALUE</span>
+              <span style="font-size: 11px; color: #94a3b8; font-family: monospace">Subscription</span>
+            </div>
+            <h3>OpenCode Go</h3>
+            <p>
+              <code>deepseek-v4.1-flash</code>, <code>claude-haiku-5-5</code>, <code>gpt-6-luna</code>,
+              <code>kimi-k3.1-pro</code> — 30+ frontier models under one subscription with zero free-tier 429 walls.
+            </p>
+          </div>
+
+          <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+              <span class="tag">STRONG VISION</span>
+              <span style="font-size: 11px; color: #94a3b8; font-family: monospace">Paid Billing</span>
+            </div>
+            <h3>Google Gemini (Paid)</h3>
+            <p>
+              <code>gemini-2.5-pro</code> / <code>gemini-3-flash-preview</code> — Great multimodal vision and huge
+              context once billing removes free-tier throttling.
+            </p>
+          </div>
+
+          <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+              <span class="tag">PRIVATE &amp; OFFLINE</span>
+              <span style="font-size: 11px; color: #94a3b8; font-family: monospace">$0 · Local GPU</span>
+            </div>
+            <h3>Local Ollama</h3>
+            <p>
+              <code>qwen2.5vl:7b</code> (Hybrid) or <code>qwen2.5:14b</code> (Fast-Path) — Zero rate limits and full
+              privacy. Best on 16GB+ Apple Silicon or a dedicated GPU (slow on CPU-only).
+            </p>
+          </div>
+
+          <div class="card" style="border-color: rgba(251, 191, 36, 0.3)">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+              <span class="tag" style="color: #fde68a; border-color: rgba(251, 191, 36, 0.35)">TESTING ONLY</span>
+              <span style="font-size: 11px; color: #94a3b8; font-family: monospace">Free Cloud</span>
+            </div>
+            <h3>Free Cloud Tiers</h3>
+            <p>
+              Gemini Free, Groq Free, OpenRouter <code>:free</code>, GitHub Models — Handy for trying Chute out, but
+              expect frequent <code>429</code> limits, long latency spikes, and rougher multi-step navigation.
             </p>
           </div>
         </div>

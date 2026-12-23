@@ -6,7 +6,7 @@
 
 ### Cross-platform real-time computer-use assistant engineered for **speed of thought**
 
-[![Release](https://img.shields.io/github/v/release/RJ-14/chute?include_prereleases&style=flat-square&color=38bdf8)](https://github.com/RJ-14/chute/releases/latest)
+[![Release](https://img.shields.io/github/v/release/RJ-14/chute?include_prereleases&style=flat-square&color=38bdf8)](https://github.com/RJ-14/chute/releases)
 [![Build & Release](https://img.shields.io/github/actions/workflow/status/RJ-14/chute/release.yml?style=flat-square&label=Cross-Platform%20Builds)](https://github.com/RJ-14/chute/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-a78bfa?style=flat-square)](#-download--releases)
@@ -17,7 +17,7 @@
 
 > [!WARNING]
 > **Highly Experimental Software — Use at Your Own Risk.**
-> Chute is an early-stage, experimental open-source project (`v0.2.0-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
+> Chute is an early-stage, experimental open-source project (`v0.5.x-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
 
 ---
 
@@ -60,16 +60,25 @@ Switch execution methods instantaneously from the floating HUD or with **`Ctrl/C
 - Runs multi-step **Observe → Plan → Act → Re-Observe** cycles (up to 12 configurable steps).
 - A **separate Supervisor/Verifier model** automatically checks the updated screen whenever the primary model claims to be done — if your goal isn't achieved yet, it steers the primary model with concrete next instructions until the outcome is verified (`✓ Verified`).
 
-### 🔁 User-Definable Pro & Free-Model Failover Chain
-Automatically falls over from most competent to least competent on rate limits (`429`), errors, or missing keys:
-1. **Google Gemini 3 Flash** *(Free Tier — Vision + Fast)*
-2. **Groq GPT-OSS 120B** *(Free Tier — Ultra-Fast)*
-3. **GitHub Models GPT-4o-mini** *(Free Tier — Vision)*
-4. **OpenRouter Free Auto-Router** *(Free Tier)*
-5. **Local Ollama** *(100% Free & Offline — includes built-in model downloader & activator)*
-6. **Chute Instant Heuristic** *(Zero-dependency offline fallback)*
+### 🤖 Best AI Providers & Models (Honest Guide)
 
-Also supports **Pro & Frontier subscriptions** out of the box: **Google Gemini 3.1 Pro**, **OpenAI Pro (`gpt-4o`)**, **Anthropic Claude Pro (`claude-sonnet-4`)**, **DeepSeek**, **xAI Grok**, **Mistral**, **Perplexity**, **Together AI**, and **Custom OpenAI-Compatible** endpoints (LiteLLM / vLLM / Azure / Pro proxies). One-click **`Get Key ↗`** buttons inside Settings open each provider's exact API key page, and keys are encrypted in your OS keychain (`safeStorage`).
+> [!IMPORTANT]
+> **Reality Check on Free AI Providers:** Chute ships with free cloud failover tiers so anyone can try it for \$0, **but free providers noticeably hurt the day-to-day experience.** Multi-step computer use fires screenshots and accessibility trees back-to-back, which quickly hits free-tier `HTTP 429` rate limits, triggers 5–20s+ queue latency per step, and forces mid-task failovers that lose context or fail clicks. **If you want Chute to feel genuinely fast and reliable (like Skydive), use a paid API key, an OpenCode Go subscription, or a local GPU model.**
+
+| Provider | Recommended Model(s) | Experience & Reliability | Honest Trade-off |
+|---|---|---|---|
+| **Anthropic (Paid API)** | `claude-sonnet-4` / `claude-opus-4` | **Best overall** for GUI, browser & multi-step reasoning | Paid per token, but fewest wasted steps & misclicks |
+| **OpenAI (Paid API)** | `gpt-4.1` / `gpt-4o` | **Snappiest** strict JSON + fast low-latency vision | Paid per token; ultra-consistent tool & schema compliance |
+| **OpenCode Go (Subscription)** | `deepseek-v4.1-flash`, `claude-haiku-5-5`, `gpt-6-luna`, `kimi-k3.1-pro` | **Best value** — 30+ frontier models under one subscription | Far more reliable than free tiers without per-request 429 walls |
+| **Google Gemini (Paid / Billing)** | `gemini-2.5-pro` / `gemini-3-flash-preview` | **Strong vision & huge context** once off free-tier quotas | Cheap & fast on paid tier; free tier throttles aggressively |
+| **Local Ollama (GPU / Apple Silicon)** | `qwen2.5vl:7b` (Hybrid) / `qwen2.5:14b` (Fast-Path) | **Free, private, zero rate limits** | Needs 16GB+ Apple Silicon or dedicated GPU; slow on CPU-only |
+| **Free Cloud Tiers** *(Gemini Free, Groq Free, OpenRouter `:free`, GitHub Models)* | Auto-chained via Failover | **Testing & quick single-step tasks only** | Frequent `429` limits, long latency spikes & vision caps hurt multi-step flows |
+
+### 🔁 User-Definable Pro & Free-Model Failover Chain
+- **Auto-Populated Model Dropdowns & Live Health Checks**: Pick models directly from each provider's live `/models` catalog, click **Test** to measure latency, view live health pills (`Healthy`, `Cooldown`, `Degraded`), and click **Put #1 in Failover Chain**.
+- **Built-in Multi-Protocol OpenCode Go & Zen Support**: Automatically routes `chat-completions`, Anthropic `messages`, and OpenAI `responses` models with session-sticky headers (`x-opencode-session`).
+- **Default Free Fallback Order** (when no paid/sub key is configured): Google Gemini Free → Groq Free → GitHub Models → OpenRouter `:free` → Local Ollama → Chute Instant Heuristic.
+- One-click **`Get Key ↗`** buttons inside Settings open each provider's exact API key page, and keys are encrypted locally in your OS keychain (`safeStorage`).
 
 ### 🎯 App Learning, Skills System & Cloudflare D1 Skill Hub
 - **Built-in Starter Skills**: Ships with ready-to-use UI & shortcut skills for **Logic Pro (macOS)**, **Final Cut Pro (macOS)**, **Browser & Simple Games** (with `drag` and sustained `key_hold` actions), and **Web Reader & Document Saver**.
@@ -83,7 +92,9 @@ Also supports **Pro & Frontier subscriptions** out of the box: **Google Gemini 3
 
 ### 💬 Stylish Live Captions, Realistic TTS, Verbosity & Full History
 - Direct textual answers (e.g., analytics visits, dashboard summaries, saved file paths) appear in a frosted-glass **Live Captions** pill at the bottom of your screen.
-- Configurable realistic TTS with **Edge Neural Voices** (free cloud, multilingual English & Dutch), **Kokoro / Piper Local TTS** (free offline), **OS Natural Voices**, and **OpenAI TTS**.
+- Configurable natural conversation voice pipeline with **10 TTS engines** (Edge Neural v2, Groq Orpheus, Gemini TTS, ElevenLabs Flash v2.5, Cartesia Sonic 2, Deepgram Aura 2, OpenAI `gpt-4o-mini-tts`, local Kokoro-82M, local ultra-light Piper, and OS System Voices), **sentence-chunked streaming**, **live mic VAD barge-in**, **hands-free conversation mode**, and **Whisper STT** (Web Speech / Groq / OpenAI / Local).
+- **Ultrawide & HiDPI Precision Browsing**: Deep Windows browser UIA indexing, active URL extraction, automatic `image`/`norm1000` coordinate scaling, A11y label snapping, stuck-loop detection, and a built-in Universal Web & Dashboard Navigator skill.
+- **MCP Server & Client**: Control Chute remotely over MCP or connect external MCP servers directly inside Settings.
 - **3-Level Collapsible HUD**: **Full HUD** (`880px`) → **Compact Bar** (`560×74px`) → **Side Screen Indicator** (`44×104px` glowing edge pill — click anytime to uncollapse).
 - **Verbosity Levels & Full History Trace**: Switch between `Minimal`, `Normal`, and `Detailed Trace`, and expand any past session in **History → Trace** to inspect every prompt, answer, latency, and executed action — with one-click **Rerun**, **Edit**, and **Delete**.
 
@@ -91,7 +102,7 @@ Also supports **Pro & Frontier subscriptions** out of the box: **Google Gemini 3
 
 ## 📦 Download & Releases
 
-Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically built via GitHub Actions and published on the [**Releases Page**](https://github.com/RJ-14/chute/releases/latest):
+Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically built via GitHub Actions and published on the [**Releases Page**](https://github.com/RJ-14/chute/releases):
 
 | Platform | Artifacts | Requirements / Notes |
 |---|---|---|
