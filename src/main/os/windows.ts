@@ -1,3 +1,7 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
 import { A11yNode, A11ySnapshot, ComputerAction, OSCapabilities, OpenWindowInfo } from '../../shared/types';
@@ -11,6 +15,8 @@ interface PendingRequest {
 
 const POWERSHELL_WORKER_SCRIPT = `
 $ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
@@ -405,10 +411,18 @@ export class WindowsDriver implements OSDriver {
     }
 
     this.readyPromise = new Promise<void>((resolve, reject) => {
-      const encoded = Buffer.from(POWERSHELL_WORKER_SCRIPT, 'utf16le').toString('base64');
+      const hash = crypto
+        .createHash('sha1')
+        .update(POWERSHELL_WORKER_SCRIPT)
+        .digest('hex')
+        .slice(0, 12);
+      const scriptPath = path.join(os.tmpdir(), `chute-win32-worker-${hash}.ps1`);
+      if (!fs.existsSync(scriptPath)) {
+        fs.writeFileSync(scriptPath, `\uFEFF${POWERSHELL_WORKER_SCRIPT}`, 'utf8');
+      }
       const child = spawn(
         'powershell.exe',
-        ['-NoLogo', '-NoProfile', '-InputFormat', 'None', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+        ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
         {
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
@@ -429,6 +443,18 @@ export class WindowsDriver implements OSDriver {
           reject(new Error(`Windows UIA worker timed out during startup${stderrBuf ? `: ${stderrBuf.slice(0, 200)}` : ''}`));
         }
       }, 10000);
+
+      child.on('error', (err) => {
+        clearTimeout(bootTimer);
+        this.worker = null;
+        this.readyPromise = null;
+        for (const req of this.pending.values()) {
+          clearTimeout(req.timer);
+          req.reject(err);
+        }
+        this.pending.clear();
+        if (!isReady) reject(err);
+      });
 
       rl.on('line', (line) => {
         const trimmed = line.trim();

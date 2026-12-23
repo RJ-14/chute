@@ -6,7 +6,7 @@ import { AIProviderRegistry } from '../src/main/ai/providers';
 import { SessionOrchestrator, isLoggedInOrActiveBrowserGoal } from '../src/main/engine/orchestrator';
 import { SkillManager } from '../src/main/skills/manager';
 import { OSDriver } from '../src/main/os/driver';
-import { toSendKeys, toVirtualKeyCode } from '../src/main/os/windows';
+import { toSendKeys, toVirtualKeyCode, WindowsDriver } from '../src/main/os/windows';
 import {
   A11ySnapshot,
   ComputerAction,
@@ -929,4 +929,19 @@ describe('Round 4: Complex Autonomous Edge Cases & Stress Tests (Tasks 16–20)'
     expect(saved).not.toContain('{{count}}');
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  it.runIf(process.platform === 'win32')(
+    'T21: boots real Windows UIA worker via temp -File with zero ENAMETOOLONG',
+    async () => {
+      const driver = new WindowsDriver();
+      try {
+        const snap = await driver.inspectA11yTree();
+        expect(snap.windowTitle).not.toBe('Desktop (Fallback)');
+        expect(snap.screen?.width).toBeGreaterThan(0);
+      } finally {
+        driver.dispose();
+      }
+    },
+    15_000,
+  );
 });
