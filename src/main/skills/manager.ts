@@ -34,9 +34,21 @@ export class SkillManager {
 
     return enabled
       .filter((skill) => {
-        const appLow = skill.appName.toLowerCase();
+        const appTokens = skill.appName
+          .toLowerCase()
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
         const nameLow = skill.name.toLowerCase();
-        if (appLow && hay.includes(appLow)) return true;
+        if (appTokens.some((tok) => hay.includes(tok))) return true;
+        if (
+          skill.category === 'browser' &&
+          /\b(browser|chrome|edge|firefox|website|dashboard|matomo|analytics|sidebar|menu|tab|url|login|cookie)\b/i.test(
+            hay,
+          )
+        ) {
+          return true;
+        }
         if (skill.category === 'game' && /\b(game|play|2048|snake|tetris|wordle|jump|wasd)\b/i.test(hay)) {
           return true;
         }

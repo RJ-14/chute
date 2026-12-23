@@ -403,7 +403,7 @@ export const HudApp: React.FC = () => {
             <ChuteLogo className="w-6 h-6 shrink-0 drop-shadow-[0_0_10px_rgba(56,189,248,0.4)]" />
             <div className="flex items-baseline gap-1.5">
               <span className="text-xs font-bold tracking-[0.12em] text-slate-50 whitespace-nowrap">CHUTE</span>
-              <span className="text-[9px] font-mono text-slate-500 whitespace-nowrap">v0.4</span>
+              <span className="text-[9px] font-mono text-slate-500 whitespace-nowrap">v0.5</span>
             </div>
             <button
               type="button"

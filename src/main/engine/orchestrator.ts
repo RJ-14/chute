@@ -11,6 +11,7 @@ import {
   OverlayAnnotation,
   OverlayState,
   ReasoningStepRecord,
+  ScreenGeometry,
   SessionStreamEvent,
 } from '../../shared/types';
 import { EXECUTION_MODES } from '../../shared/modes';
@@ -26,8 +27,32 @@ export interface OrchestratorHooks {
   onSessionEvent?: (event: SessionStreamEvent) => void;
   onOverlayUpdate?: (state: OverlayState) => void;
   captureScreenshotBase64?: () => Promise<string | undefined>;
+  captureScreenshotWithMeta?: () => Promise<{ base64: string; geometry: ScreenGeometry } | undefined>;
   openFile?: (filePath: string) => Promise<string | void>;
   documentsDir?: string;
+}
+
+export function isLoggedInOrActiveBrowserGoal(prompt: string): boolean {
+  return /\b(open browser|active browser|existing browser|my chrome|my browser|my edge|my firefox|already open|logged[- ]?in|matomo|analytics\.omnisyncfi|google analytics|gmail|outlook|slack|stripe dashboard|notion)\b/i.test(
+    prompt,
+  );
+}
+
+function normalizeLabel(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/\b(menu|button|link|icon|tab|item|field|input|dropdown|toggle|checkbox)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function computeScreenFingerprint(snapshot?: A11ySnapshot): string {
+  if (!snapshot) return '';
+  const topNodes = snapshot.nodes
+    .slice(0, 8)
+    .map((n) => `${n.role}:${n.name.slice(0, 24)}`)
+    .join('|');
+  return `${snapshot.windowTitle}|${snapshot.activeUrl || ''}|${topNodes}`;
 }
 
 export class SessionOrchestrator {
@@ -328,6 +353,7 @@ export class SessionOrchestrator {
       let totalCompletionTokens = 0;
       let anyTokensEstimated = false;
       const reasoningTrace: ReasoningStepRecord[] = [];
+      const recentClicks: Array<{ x: number; y: number; label: string; fingerprint: string }> = [];
       let lastPlanSummary = '';
       let lastPlanAnswer: string | undefined;
       let lastUsedProviderId: SendCommandResponse['usedProviderId'];
@@ -353,6 +379,7 @@ export class SessionOrchestrator {
         // Phase 1: Mode-aware speculative context capture
         let a11ySnapshot: A11ySnapshot | undefined;
         let screenshotBase64 = step === 1 ? req.screenshotBase64 : undefined;
+        let screenGeometry: ScreenGeometry | undefined;
 
         const tasks: Promise<void>[] = [];
         if (modeDef.usesAccessibilityTree) {
@@ -362,16 +389,28 @@ export class SessionOrchestrator {
             }),
           );
         }
-        if (modeDef.usesVideoStream && !screenshotBase64 && this.hooks.captureScreenshotBase64) {
-          tasks.push(
-            this.hooks.captureScreenshotBase64().then((img) => {
-              screenshotBase64 = img;
-            }),
-          );
+        if (modeDef.usesVideoStream && !screenshotBase64) {
+          if (this.hooks.captureScreenshotWithMeta) {
+            tasks.push(
+              this.hooks.captureScreenshotWithMeta().then((res) => {
+                if (res) {
+                  screenshotBase64 = res.base64;
+                  screenGeometry = res.geometry;
+                }
+              }),
+            );
+          } else if (this.hooks.captureScreenshotBase64) {
+            tasks.push(
+              this.hooks.captureScreenshotBase64().then((img) => {
+                screenshotBase64 = img;
+              }),
+            );
+          }
         }
 
         await Promise.all(tasks);
         if (signal.aborted) throw new Error('Interrupted');
+        const currentFingerprint = computeScreenFingerprint(a11ySnapshot);
 
         const activeSkills = this.skills
           ? this.skills.findRelevantSkills(req.prompt, a11ySnapshot?.windowTitle, a11ySnapshot?.processName)
@@ -407,6 +446,7 @@ export class SessionOrchestrator {
               sessionId,
               a11y: a11ySnapshot,
               screenshotBase64,
+              screenGeometry,
               stepNumber: step,
               previousSteps,
               verifierFeedback,
@@ -502,9 +542,32 @@ export class SessionOrchestrator {
             }
           }
 
-          const action = this.resolveElementCoordinates(normalizedRaw, a11ySnapshot);
+          const action = this.resolveElementCoordinates(normalizedRaw, a11ySnapshot, screenGeometry);
           const actionStart = performance.now();
           const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
+
+          // Stuck-loop detection: clicking same spot or same label twice with unchanged screen
+          if (action.type === 'click') {
+            const labelKey = normalizeLabel(action.label || '');
+            const prevSame = recentClicks.find(
+              (c) =>
+                c.fingerprint === currentFingerprint &&
+                currentFingerprint !== '' &&
+                (Math.hypot(c.x - action.x, c.y - action.y) <= 40 ||
+                  (labelKey.length >= 3 && c.label === labelKey)),
+            );
+            if (prevSame) {
+              const warning = `[STUCK LOOP DETECTED]: Previous click at (${prevSame.x}, ${prevSame.y})${prevSame.label ? ` ("${prevSame.label}")` : ''} did NOT change the screen. STOP clicking that area. Pivot immediately: use an elementId from UI Nodes, press Ctrl+F -> type target text -> Esc -> Enter, edit the URL with Ctrl+L, expand a collapsed sidebar toggle, or ask_user if blocked by login.`;
+              previousSteps.push(warning);
+              mcpNeedsRetry = true;
+            }
+            recentClicks.push({
+              x: action.x,
+              y: action.y,
+              label: labelKey,
+              fingerprint: currentFingerprint,
+            });
+          }
 
           if (!guardrail.allowed) {
             const rec: ExecutedActionRecord = {
@@ -520,10 +583,16 @@ export class SessionOrchestrator {
             continue;
           }
 
+          const dipScale = screenGeometry?.scaleFactor || a11ySnapshot?.screen?.scaleFactor || 1;
           if (action.type === 'annotate') {
             annotations.push({
               id: crypto.randomUUID(),
-              bounds: action.bounds,
+              bounds: {
+                x: Math.round(action.bounds.x / dipScale),
+                y: Math.round(action.bounds.y / dipScale),
+                width: Math.round(action.bounds.width / dipScale),
+                height: Math.round(action.bounds.height / dipScale),
+              },
               label: action.label,
               color: action.color || '#38bdf8',
               createdAt: Date.now(),
@@ -534,8 +603,8 @@ export class SessionOrchestrator {
               status: 'acting',
               cursor: {
                 visible: true,
-                x: action.x,
-                y: action.y,
+                x: Math.round(action.x / dipScale),
+                y: Math.round(action.y / dipScale),
                 clicking: action.type === 'click',
                 label: action.label,
               },
@@ -615,6 +684,31 @@ export class SessionOrchestrator {
           } else if (action.type === 'mcp_call') {
             if (!this.mcpClient) {
               throw new Error('MCP client manager is not initialized');
+            }
+            if (
+              action.toolName.startsWith('browser_') &&
+              action.toolName !== 'browser_close' &&
+              isLoggedInOrActiveBrowserGoal(req.prompt)
+            ) {
+              const blockMsg =
+                '[BLOCKED PLAYWRIGHT ON LOGGED-IN BROWSER TASK]: Do NOT use Playwright MCP browser_* tools for logged-in or already-open browser tasks (Playwright opens an empty unauthenticated about:blank window). Use focus_window on the user\'s real Chrome/Edge window, then navigate using UI Nodes elementId, Ctrl+F -> text -> Esc -> Enter, or Ctrl+L.';
+              previousSteps.push(blockMsg);
+              const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
+              this.store.recordAction(assistantInteraction.id, action, 'blocked', durationMs, blockMsg);
+              stepActionsLog.push({
+                type: action.type,
+                status: 'blocked',
+                durationMs,
+                label: action.toolName,
+                error: blockMsg,
+              });
+              emit({
+                interactionId: assistantInteraction.id,
+                status: 'thinking',
+                message: 'Blocked blank Playwright launch — switching to your real logged-in browser...',
+              });
+              mcpNeedsRetry = true;
+              continue;
             }
             const mcpArgs =
               action.arguments ??
@@ -781,12 +875,24 @@ export class SessionOrchestrator {
 
           let verifyA11y: A11ySnapshot | undefined;
           let verifyScreenshot: string | undefined;
+          let verifyGeometry: ScreenGeometry | undefined;
           const vTasks: Promise<void>[] = [];
           if (modeDef.usesAccessibilityTree) {
             vTasks.push(this.osDriver.inspectA11yTree().then((s) => { verifyA11y = s; }));
           }
-          if (modeDef.usesVideoStream && this.hooks.captureScreenshotBase64) {
-            vTasks.push(this.hooks.captureScreenshotBase64().then((img) => { verifyScreenshot = img; }));
+          if (modeDef.usesVideoStream) {
+            if (this.hooks.captureScreenshotWithMeta) {
+              vTasks.push(
+                this.hooks.captureScreenshotWithMeta().then((res) => {
+                  if (res) {
+                    verifyScreenshot = res.base64;
+                    verifyGeometry = res.geometry;
+                  }
+                }),
+              );
+            } else if (this.hooks.captureScreenshotBase64) {
+              vTasks.push(this.hooks.captureScreenshotBase64().then((img) => { verifyScreenshot = img; }));
+            }
           }
           await Promise.all(vTasks);
           if (signal.aborted) throw new Error('Interrupted');
@@ -799,6 +905,7 @@ export class SessionOrchestrator {
             previousSteps,
             a11y: verifyA11y,
             screenshotBase64: verifyScreenshot,
+            screenGeometry: verifyGeometry,
             primaryProviderId: lastUsedProviderId,
             verifierProvider: settings.verifierProvider,
             signal,
@@ -970,30 +1077,140 @@ export class SessionOrchestrator {
     }
   }
 
-  private resolveElementCoordinates(action: ComputerAction, snapshot?: A11ySnapshot): ComputerAction {
-    if (!snapshot) return action;
-    if (action.type === 'click' && action.elementId) {
-      const node = snapshot.nodes.find((n) => n.id === action.elementId);
-      if (node) {
-        return {
-          ...action,
-          x: Math.round(node.bounds.x + node.bounds.width / 2),
-          y: Math.round(node.bounds.y + node.bounds.height / 2),
-          label: action.label || node.name,
-        };
+  private resolveElementCoordinates(
+    action: ComputerAction,
+    snapshot?: A11ySnapshot,
+    geometry?: ScreenGeometry,
+  ): ComputerAction {
+    if (action.type === 'click' && snapshot) {
+      // 1) Explicit elementId match (0px error)
+      if (action.elementId) {
+        const node = snapshot.nodes.find((n) => n.id === action.elementId);
+        if (node) {
+          return {
+            ...action,
+            x: Math.round(node.bounds.x + node.bounds.width / 2),
+            y: Math.round(node.bounds.y + node.bounds.height / 2),
+            coordSpace: 'screen',
+            label: action.label || node.name,
+          };
+        }
+      }
+      // 2) A11y label snap for interactive elements when model omitted elementId
+      if (!action.elementId && action.label) {
+        const target = normalizeLabel(action.label);
+        if (target.length >= 3) {
+          const interactive = new Set([
+            'Hyperlink',
+            'MenuItem',
+            'Button',
+            'TabItem',
+            'TreeItem',
+            'ListItem',
+            'Edit',
+            'ComboBox',
+            'CheckBox',
+            'RadioButton',
+            'HeaderItem',
+          ]);
+          const matched =
+            snapshot.nodes.find(
+              (n) => interactive.has(n.role) && normalizeLabel(n.name) === target,
+            ) ||
+            snapshot.nodes.find((n) => {
+              if (!interactive.has(n.role) || n.name.length > 60) return false;
+              const nn = normalizeLabel(n.name);
+              return nn.length >= 3 && (nn.includes(target) || target.includes(nn));
+            });
+          if (matched) {
+            return {
+              ...action,
+              x: Math.round(matched.bounds.x + matched.bounds.width / 2),
+              y: Math.round(matched.bounds.y + matched.bounds.height / 2),
+              coordSpace: 'screen',
+              elementId: matched.id,
+              label: action.label || matched.name,
+            };
+          }
+        }
       }
     }
-    if (action.type === 'highlight_element') {
+
+    if (action.type === 'highlight_element' && snapshot) {
       const node = snapshot.nodes.find((n) => n.id === action.elementId);
       if (node) {
         return {
           type: 'annotate',
           bounds: node.bounds,
+          coordSpace: 'screen',
           label: action.label || node.name,
           color: '#34d399',
         };
       }
     }
+
+    // 3) Coordinate space scaling (norm1000 / image -> physical screen pixels)
+    if (!geometry || geometry.screenWidth <= 0 || geometry.screenHeight <= 0) {
+      return action;
+    }
+
+    const scalePoint = (x: number, y: number, space?: ComputerAction extends never ? never : string) => {
+      if (space === 'norm1000') {
+        return {
+          x: Math.round((x * geometry.screenWidth) / 1000),
+          y: Math.round((y * geometry.screenHeight) / 1000),
+        };
+      }
+      if (space === 'image' && geometry.imageWidth > 0 && geometry.imageHeight > 0) {
+        return {
+          x: Math.round((x * geometry.screenWidth) / geometry.imageWidth),
+          y: Math.round((y * geometry.screenHeight) / geometry.imageHeight),
+        };
+      }
+      if (
+        !space &&
+        geometry.imageWidth > 0 &&
+        geometry.imageHeight > 0 &&
+        geometry.screenWidth > geometry.imageWidth * 1.15 &&
+        x <= geometry.imageWidth &&
+        y <= geometry.imageHeight
+      ) {
+        return {
+          x: Math.round((x * geometry.screenWidth) / geometry.imageWidth),
+          y: Math.round((y * geometry.screenHeight) / geometry.imageHeight),
+        };
+      }
+      return { x: Math.round(x), y: Math.round(y) };
+    };
+
+    if (action.type === 'click' || action.type === 'move' || action.type === 'scroll') {
+      const pt = scalePoint(action.x, action.y, action.coordSpace);
+      return { ...action, x: pt.x, y: pt.y, coordSpace: 'screen' };
+    }
+    if (action.type === 'drag') {
+      const from = scalePoint(action.fromX, action.fromY, action.coordSpace);
+      const to = scalePoint(action.toX, action.toY, action.coordSpace);
+      return { ...action, fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, coordSpace: 'screen' };
+    }
+    if (action.type === 'annotate') {
+      const p1 = scalePoint(action.bounds.x, action.bounds.y, action.coordSpace);
+      const p2 = scalePoint(
+        action.bounds.x + action.bounds.width,
+        action.bounds.y + action.bounds.height,
+        action.coordSpace,
+      );
+      return {
+        ...action,
+        bounds: {
+          x: p1.x,
+          y: p1.y,
+          width: Math.max(1, p2.x - p1.x),
+          height: Math.max(1, p2.y - p1.y),
+        },
+        coordSpace: 'screen',
+      };
+    }
+
     return action;
   }
 }

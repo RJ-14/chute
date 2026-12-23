@@ -14,6 +14,7 @@ import {
   ProviderId,
   ProviderModelOption,
   ProviderTestResult,
+  ScreenGeometry,
 } from '../../shared/types';
 import { SecretVault } from '../security/vault';
 import { LocalStore } from '../db/store';
@@ -24,6 +25,7 @@ export interface PlanRequest {
   sessionId?: string;
   a11y?: A11ySnapshot;
   screenshotBase64?: string;
+  screenGeometry?: ScreenGeometry;
   stepNumber?: number;
   previousSteps?: string[];
   verifierFeedback?: string;
@@ -42,6 +44,7 @@ export interface VerifyRequest {
   previousSteps: string[];
   a11y?: A11ySnapshot;
   screenshotBase64?: string;
+  screenGeometry?: ScreenGeometry;
   primaryProviderId?: ProviderId;
   verifierProvider: ProviderId | 'auto';
   signal: AbortSignal;
@@ -468,6 +471,14 @@ Rules:
 - If CONNECTED MCP TOOLS are provided and a tool can genuinely inspect or control the target app/process/service (e.g. Filesystem, Fetch, or Playwright for public/new-session URLs — always calling browser_navigate first, never stopping on about:blank), prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" JSON key. Always include every required parameter marked with "*" in arguments(...) using the exact parameter name and type.
 - If you are unsure about an ambiguous choice, need confirmation before a risky/irreversible action (deleting, sending, purchasing, overwriting), or need a quick follow-up decision, emit an "ask_user" action with a short "question", "kind" ("confirm" | "choice" | "input"), and 2-3 clickable "suggestions", and set "done": false so execution pauses for the user's reply.
 - If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
+- PRECISION CLICKING & UI/UX NAVIGATION PLAYBOOK:
+  - ALWAYS prefer "elementId" from "UI Nodes" (0px error!). If clicking visually from the screenshot without an "elementId", ALWAYS set "coordSpace": "image" with coordinates measured directly on the screenshot image (0..imageWidth, 0..imageHeight) — Chute maps them to exact monitor pixels (critical on ultrawide & HiDPI monitors).
+  - Collapsed sidebars / icon rails / hamburger menus (Matomo, GA4, Stripe, Notion, Grafana, Slack): click the expand toggle, OR press Ctrl+F -> type exact menu text (e.g. "Behaviour" or "Events") -> Esc -> Enter to activate any link with 0px error.
+  - Direct URL / SPA hash navigation: in dashboards, Ctrl+L -> edit/type the URL directly is faster and immune to layout shifts.
+  - Command palettes & global search: try Ctrl+K, /, or Ctrl+P in modern SaaS apps.
+  - Modals, cookie banners, dropdowns & tables: dismiss cookie/consent modals first (elementId or Esc); use ArrowDown/Enter inside custom dropdowns; use PageDown/scroll for below-the-fold data.
+  - Login / 2FA walls: NEVER click empty username/password fields repeatedly — emit "ask_user" (kind: "confirm", suggestions: ["I logged in, continue", "Cancel"]) so the user can sign in.
+  - NEVER repeat a failed click at the same spot when the screen didn't change — pivot immediately to elementId, Ctrl+F+Esc+Enter, or Ctrl+L.
 - If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
 - If Live User Steering instructions are present, prioritize them immediately without losing track of the main goal.
 - If the user reveals a durable preference or recurring fact, you may emit a "remember" action.
@@ -552,8 +563,17 @@ function buildUserContext(req: PlanRequest): string {
       `Open Desktop Windows: ${JSON.stringify(req.a11y.openWindows.slice(0, 12))}`,
     );
   }
+  if (req.screenGeometry) {
+    const g = req.screenGeometry;
+    parts.push(
+      `Display: ${g.screenWidth}x${g.screenHeight} (scale ${g.scaleFactor}x) | Screenshot Image: ${g.imageWidth}x${g.imageHeight} (use "coordSpace": "image" for visual clicks, or prefer "elementId" from UI Nodes)`,
+    );
+  }
+  if (req.a11y?.activeUrl) {
+    parts.push(`Active Browser URL: ${req.a11y.activeUrl}`);
+  }
   if (req.a11y && req.a11y.nodes.length > 0) {
-    const compact = req.a11y.nodes.slice(0, 32).map((n) => [
+    const compact = req.a11y.nodes.slice(0, 65).map((n) => [
       n.id,
       n.role,
       n.name.slice(0, 48),

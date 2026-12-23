@@ -110,4 +110,36 @@ export const BUILTIN_SKILLS: ChuteSkill[] = [
     createdAt: NOW,
     updatedAt: NOW,
   },
+  {
+    id: 'builtin-universal-web-browsing',
+    slug: 'universal-web-browsing',
+    name: 'Universal Web & Dashboard Navigator',
+    appName: 'chrome,msedge,firefox,brave,arc,safari',
+    platform: 'all',
+    category: 'browser',
+    description:
+      'Expert navigation across modern web apps, SaaS dashboards (Matomo, GA4, GitHub, Stripe, Notion), collapsed sidebars, cookie modals, date pickers, and SPAs.',
+    instructions:
+      '1) Always prefer elementId from UI Nodes (0px error). If clicking visually without elementId, ALWAYS set coordSpace: "image" using screenshot coordinates. 2) For collapsed icon-rail sidebars (Matomo, GA4, Grafana, Stripe), never guess repeated icon clicks — either click the sidebar expand toggle, use Ctrl+F -> type menu name -> Esc -> Enter, or edit the URL directly via Ctrl+L. 3) Dismiss cookie/consent banners first via elementId or Esc. 4) Use Ctrl+K or / for SaaS command palettes. 5) For date pickers/custom dropdowns, click the trigger then type or use ArrowDown+Enter. 6) On login/2FA walls, emit ask_user so the user can sign in instead of clicking empty inputs repeatedly.',
+    shortcuts: [
+      { keys: 'Ctrl+L / Cmd+L', action: 'Focus address bar for direct URL/route navigation' },
+      { keys: 'Ctrl+F -> text -> Esc -> Enter', action: 'Keyboard-activate any visible link or menu item with 0px error' },
+      { keys: 'Ctrl+K / /', action: 'Open app command palette / global search' },
+      { keys: 'Alt+Left', action: 'Navigate back' },
+      { keys: 'Ctrl+0', action: 'Reset zoom to 100%' },
+      { keys: 'Ctrl+Tab / Ctrl+Shift+Tab', action: 'Cycle browser tabs' },
+    ],
+    uiHints: [
+      'Matomo: Behaviour -> Events (or URL ?module=CoreHome&action=index#...&category=General_Actions&subcategory=Events_Events)',
+      'GA4: Reports -> Engagement -> Events or search bar at top',
+      'Never repeat a failed click at the same coordinate; switch to elementId, Ctrl+F+Esc+Enter, or Ctrl+L',
+    ],
+    author: 'Chute Team',
+    version: '1.0.0',
+    enabled: true,
+    source: 'builtin',
+    downloads: 340,
+    createdAt: NOW,
+    updatedAt: NOW,
+  },
 ];

@@ -24,6 +24,7 @@ import {
   McpServerConfig,
   MemoryCategory,
   ProviderId,
+  ScreenGeometry,
   SkillCategory,
   SttProviderId,
   TtsProviderId,
@@ -91,19 +92,45 @@ function getAppIcon(): Electron.NativeImage | undefined {
   return img.isEmpty() ? undefined : img;
 }
 
-async function capturePrimaryScreenBase64(): Promise<string | undefined> {
+async function capturePrimaryScreenWithMeta(): Promise<
+  { base64: string; geometry: ScreenGeometry } | undefined
+> {
   try {
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const scaleFactor = primaryDisplay.scaleFactor || 1;
+    const screenWidth = Math.round(primaryDisplay.size.width * scaleFactor);
+    const screenHeight = Math.round(primaryDisplay.size.height * scaleFactor);
+    const maxW = 1920;
+    const ratio = screenWidth > maxW ? maxW / screenWidth : 1;
+    const targetW = Math.max(640, Math.round(screenWidth * ratio));
+    const targetH = Math.max(360, Math.round(screenHeight * ratio));
+
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
-      thumbnailSize: { width: 1280, height: 720 },
+      thumbnailSize: { width: targetW, height: targetH },
     });
     const primary = sources[0];
     if (!primary) return undefined;
-    const jpeg = primary.thumbnail.toJPEG(72);
-    return jpeg.toString('base64');
+    const thumbSize = primary.thumbnail.getSize();
+    const jpeg = primary.thumbnail.toJPEG(84);
+    return {
+      base64: jpeg.toString('base64'),
+      geometry: {
+        screenWidth,
+        screenHeight,
+        imageWidth: thumbSize.width || targetW,
+        imageHeight: thumbSize.height || targetH,
+        scaleFactor,
+      },
+    };
   } catch {
     return undefined;
   }
+}
+
+async function capturePrimaryScreenBase64(): Promise<string | undefined> {
+  const res = await capturePrimaryScreenWithMeta();
+  return res?.base64;
 }
 
 function getTargetBoundsForLevel(
@@ -797,6 +824,7 @@ async function bootstrap(): Promise<void> {
     providers,
     {
       captureScreenshotBase64: capturePrimaryScreenBase64,
+      captureScreenshotWithMeta: capturePrimaryScreenWithMeta,
       openFile: async (filePath: string) => {
         await shell.openPath(filePath);
       },

@@ -42,6 +42,7 @@ public static class ChuteWin32 {
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
   public const uint LEFTDOWN = 0x0002;
   public const uint LEFTUP = 0x0004;
   public const uint RIGHTDOWN = 0x0008;
@@ -79,6 +80,8 @@ public static class ChuteWin32 {
   }
 }
 "@
+
+try { [ChuteWin32]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null } catch {}
 
 function Handle-ChuteCommand($cmd) {
   $id = $cmd.id
@@ -214,17 +217,25 @@ function Handle-ChuteCommand($cmd) {
         }
         $nodes = New-Object System.Collections.ArrayList
         $title = 'Desktop'
+        $activeUrl = ''
+        $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $interactiveRoles = @{
+          Button = $true; Hyperlink = $true; MenuItem = $true; TabItem = $true;
+          Edit = $true; ComboBox = $true; CheckBox = $true; RadioButton = $true;
+          TreeItem = $true; ListItem = $true; HeaderItem = $true; MenuBar = $true;
+          DataItem = $true;
+        }
         try {
           $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
           if ($root) {
             $title = $root.Current.Name
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            # Bounded BFS with ControlViewWalker + 600ms budget so huge Chrome/Electron DOMs finish fast
+            # Deep browser-aware BFS with ControlViewWalker + 950ms budget so Chrome DOM menus/links are indexed
             $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
             $queue = New-Object System.Collections.Queue
             $queue.Enqueue(@{ el = $root; depth = 0 })
             $idx = 0
-            while ($queue.Count -gt 0 -and $nodes.Count -lt 50 -and $idx -lt 180 -and $sw.ElapsedMilliseconds -lt 600) {
+            while ($queue.Count -gt 0 -and $nodes.Count -lt 85 -and $idx -lt 900 -and $sw.ElapsedMilliseconds -lt 950) {
               $item = $queue.Dequeue()
               $cur = $item.el
               $depth = $item.depth
@@ -233,8 +244,16 @@ function Handle-ChuteCommand($cmd) {
                 try {
                   $rect = $cur.Current.BoundingRectangle
                   $name = $cur.Current.Name
-                  if ($rect.Width -gt 4 -and $rect.Height -gt 4 -and -not [double]::IsInfinity($rect.X) -and $name) {
-                    $roleName = ($cur.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', '')
+                  $roleName = ($cur.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', '')
+                  if (-not $activeUrl -and $roleName -eq 'Edit' -and $name -match 'Address and search bar|Search or enter address|URL') {
+                    try {
+                      $vp = $cur.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                      if ($vp -and $vp.Current.Value) { $activeUrl = [string]$vp.Current.Value }
+                    } catch {}
+                  }
+                  $isInteractive = $interactiveRoles.ContainsKey($roleName)
+                  $isMeaningfulText = (($roleName -eq 'Text' -or $roleName -eq 'Header') -and $name -and $name.Length -gt 1 -and $name.Length -lt 120)
+                  if (($isInteractive -or $isMeaningfulText) -and $rect.Width -gt 4 -and $rect.Height -gt 4 -and -not [double]::IsInfinity($rect.X) -and $name) {
                     [void]$nodes.Add(@{
                       id = "uia-$($nodes.Count)"
                       role = $roleName
@@ -251,11 +270,11 @@ function Handle-ChuteCommand($cmd) {
                   }
                 } catch {}
               }
-              if ($depth -lt 4) {
+              if ($depth -lt 12) {
                 try {
                   $child = $walker.GetFirstChild($cur)
                   $siblings = 0
-                  while ($child -ne $null -and $siblings -lt 24) {
+                  while ($child -ne $null -and $siblings -lt 36) {
                     $queue.Enqueue(@{ el = $child; depth = ($depth + 1) })
                     $child = $walker.GetNextSibling($child)
                     $siblings++
@@ -265,7 +284,18 @@ function Handle-ChuteCommand($cmd) {
             }
           }
         } catch {}
-        return @{ id = $id; ok = $true; data = @{ windowTitle = $title; processName = $procName; nodes = @($nodes); openWindows = @($openWindows) } }
+        return @{
+          id = $id
+          ok = $true
+          data = @{
+            windowTitle = $title
+            processName = $procName
+            activeUrl = $activeUrl
+            screen = @{ width = [int]$screenBounds.Width; height = [int]$screenBounds.Height }
+            nodes = @($nodes)
+            openWindows = @($openWindows)
+          }
+        }
       }
     }
     return @{ id = $id; ok = $false; error = "Unknown op: $($cmd.op)" }
@@ -290,7 +320,7 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
 }
 `;
 
-function toVirtualKeyCode(key: string): number {
+export function toVirtualKeyCode(key: string): number {
   const k = key.toLowerCase().trim();
   const map: Record<string, number> = {
     arrowup: 0x26,
@@ -301,6 +331,12 @@ function toVirtualKeyCode(key: string): number {
     left: 0x25,
     arrowright: 0x27,
     right: 0x27,
+    home: 0x24,
+    end: 0x23,
+    pageup: 0x21,
+    pgup: 0x21,
+    pagedown: 0x22,
+    pgdn: 0x22,
     space: 0x20,
     ' ': 0x20,
     enter: 0x0d,
@@ -313,7 +349,7 @@ function toVirtualKeyCode(key: string): number {
   return 0x20;
 }
 
-function toSendKeys(keys: string[]): string {
+export function toSendKeys(keys: string[]): string {
   const modifiers: string[] = [];
   let mainKey = '';
   for (const raw of keys) {
@@ -325,8 +361,21 @@ function toSendKeys(keys: string[]): string {
     else if (k === 'tab') mainKey = '{TAB}';
     else if (k === 'esc' || k === 'escape') mainKey = '{ESC}';
     else if (k === 'backspace') mainKey = '{BACKSPACE}';
-    else if (k === 'delete') mainKey = '{DELETE}';
+    else if (k === 'delete' || k === 'del') mainKey = '{DELETE}';
+    else if (k === 'home') mainKey = '{HOME}';
+    else if (k === 'end') mainKey = '{END}';
+    else if (k === 'pageup' || k === 'pgup') mainKey = '{PGUP}';
+    else if (k === 'pagedown' || k === 'pgdn') mainKey = '{PGDN}';
+    else if (k === 'arrowup' || k === 'up') mainKey = '{UP}';
+    else if (k === 'arrowdown' || k === 'down') mainKey = '{DOWN}';
+    else if (k === 'arrowleft' || k === 'left') mainKey = '{LEFT}';
+    else if (k === 'arrowright' || k === 'right') mainKey = '{RIGHT}';
+    else if (k === 'insert' || k === 'ins') mainKey = '{INSERT}';
+    else if (k === 'space' || raw === ' ') mainKey = ' ';
+    else if (k === 'plus' || k === '+' || k === '=') mainKey = '{+}';
+    else if (k === 'minus' || k === '-') mainKey = '-';
     else if (/^f\d{1,2}$/.test(k)) mainKey = `{${k.toUpperCase()}}`;
+    else if (/[+^%~(){}[\]]/.test(k)) mainKey = `{${k}}`;
     else mainKey = k;
   }
   return `${modifiers.join('')}${mainKey}`;
@@ -438,6 +487,8 @@ export class WindowsDriver implements OSDriver {
       const data = (await this.send({ op: 'inspect' }, 5000)) as {
         windowTitle?: string;
         processName?: string;
+        activeUrl?: string;
+        screen?: { width: number; height: number; scaleFactor?: number };
         nodes?: A11yNode[];
         openWindows?: OpenWindowInfo[];
       };
@@ -445,6 +496,8 @@ export class WindowsDriver implements OSDriver {
         platform: 'win32',
         windowTitle: data?.windowTitle || 'Desktop',
         processName: data?.processName || 'explorer',
+        activeUrl: data?.activeUrl || undefined,
+        screen: data?.screen,
         capturedAt: Date.now(),
         captureDurationMs: Math.max(1, Math.round(performance.now() - start)),
         nodes: Array.isArray(data?.nodes) ? data.nodes : [],

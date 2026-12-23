@@ -114,6 +114,16 @@ export interface OpenWindowInfo {
   bounds?: BoundingBox;
 }
 
+export type CoordSpace = 'screen' | 'image' | 'norm1000';
+
+export interface ScreenGeometry {
+  screenWidth: number;
+  screenHeight: number;
+  imageWidth: number;
+  imageHeight: number;
+  scaleFactor: number;
+}
+
 export interface A11ySnapshot {
   platform: OSPlatform;
   windowTitle: string;
@@ -122,16 +132,35 @@ export interface A11ySnapshot {
   captureDurationMs: number;
   nodes: A11yNode[];
   openWindows?: OpenWindowInfo[];
+  activeUrl?: string;
+  screen?: { width: number; height: number; scaleFactor?: number };
 }
 
 export type ComputerAction =
-  | { type: 'move'; x: number; y: number; label?: string }
-  | { type: 'click'; x: number; y: number; button?: 'left' | 'right' | 'double'; elementId?: string; label?: string }
-  | { type: 'drag'; fromX: number; fromY: number; toX: number; toY: number; durationMs?: number; label?: string }
+  | { type: 'move'; x: number; y: number; coordSpace?: CoordSpace; label?: string }
+  | {
+      type: 'click';
+      x: number;
+      y: number;
+      coordSpace?: CoordSpace;
+      button?: 'left' | 'right' | 'double';
+      elementId?: string;
+      label?: string;
+    }
+  | {
+      type: 'drag';
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+      coordSpace?: CoordSpace;
+      durationMs?: number;
+      label?: string;
+    }
   | { type: 'key_hold'; key: string; durationMs: number }
   | { type: 'type'; text: string; pressEnter?: boolean }
   | { type: 'hotkey'; keys: string[] }
-  | { type: 'scroll'; x: number; y: number; deltaY: number }
+  | { type: 'scroll'; x: number; y: number; deltaY: number; coordSpace?: CoordSpace }
   | { type: 'focus_window'; appName: string; titleContains?: string }
   | { type: 'open_url'; url: string; browser?: string }
   | { type: 'fetch_url'; url: string; label?: string }
@@ -139,7 +168,7 @@ export type ComputerAction =
   | { type: 'save_document'; filename: string; content: string; format?: 'md' | 'txt' | 'json'; openAfterSave?: boolean }
   | { type: 'open_file'; path: string; label?: string }
   | { type: 'remember'; content: string; category?: MemoryCategory; appScope?: string }
-  | { type: 'annotate'; bounds: BoundingBox; label: string; color?: string }
+  | { type: 'annotate'; bounds: BoundingBox; coordSpace?: CoordSpace; label: string; color?: string }
   | { type: 'highlight_element'; elementId: string; label?: string }
   | { type: 'wait'; ms: number }
   | { type: 'speak'; text: string }
