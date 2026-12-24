@@ -1,3 +1,4 @@
+import os from 'node:os';
 // @vitest-environment node
 /** The three drivers must do the same thing for the same action. */
 import fs from 'node:fs';
@@ -108,7 +109,7 @@ describe('Driver parity', () => {
   });
 
   it('replaces a tampered worker script instead of running it', () => {
-    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'chute-ps-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chute-ps-'));
     const file = materializeWorkerScript('Write-Host ok', dir);
     fs.writeFileSync(file, 'evil');
     expect(materializeWorkerScript('Write-Host ok', dir)).toBe(file);

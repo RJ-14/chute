@@ -17,7 +17,7 @@
 
 > [!WARNING]
 > **Highly Experimental Software — Use at Your Own Risk.**
-> Chute is an early-stage, experimental open-source project (`v0.5.x-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
+> Chute is an early-stage, experimental open-source project (`v0.6.x-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
 
 ---
 
@@ -122,7 +122,7 @@ Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically 
 
 ### 1. Prerequisites
 
-- **Node.js** `20+` (tested on Node `22` & `26`)
+- **Node.js** `24` or `26` (LTS)
 - **pnpm** `10+` (`npm install -g pnpm` or `corepack enable`)
 - **Git**
 
@@ -193,7 +193,9 @@ Generated installers are written to the `release/` directory.
 |---|---|
 | `pnpm dev` | Start Vite renderer + Electron desktop app (HUD + Transparent Overlay) |
 | `pnpm typecheck` | Strict TypeScript verification across renderer, preload, and main |
-| `pnpm test` | Run Vitest unit, security, orchestration, and UI test suites |
+| `pnpm test` | Run all unit, functional, parity, security and UI tests |
+| `pnpm test:functional` | Run only the functional suite (six tiers of increasing difficulty) |
+| `CHUTE_LIVE=1 pnpm test:live` | Operate a real window, then the packaged app, on this computer (takes over mouse and keyboard; run `pnpm package:dir` first) |
 | `pnpm build` | Compile production main + renderer bundles |
 | `pnpm package:win` / `mac` / `linux` | Build native platform installers via `electron-builder` |
 | `pnpm package:dir` | Build an unpacked app directory in `release/` |

@@ -229,7 +229,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   sessionDetails: {},
   activeSessionId: undefined,
   status: 'idle',
-  statusMessage: 'Ready at the speed of thought. Speak or type a command.',
+  statusMessage: 'Ready. Speak or type what you want done.',
   lastAnswerText: null,
   lastUsedModelLabel: null,
   lastFailoverUsed: false,
@@ -357,7 +357,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
 
   testVoice: async (provider, voice, rate) => {
     const s = get().settings;
-    const sample = 'Hi! Chute is ready at the speed of thought. Your site had 1,420 visits this week.';
+    const sample = 'Hi! Chute is ready. Your site had 1,420 visits this week.';
     window.chute?.setCaption(sample, `Voice Preview · ${provider}`);
     const outcome = await playSpeech(sample, {
       provider,
