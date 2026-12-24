@@ -22,8 +22,8 @@
       property="og:description"
       content="Open-source Win/Mac/Linux alternative to OpenAI's Skydive with Hybrid A11y + Vision, OpenCode Go & free model failover, 10 TTS engines with live barge-in, ultrawide/HiDPI browsing precision, App Learning + Community Skill Hub, and Live Captions."
     />
-    <meta property="og:image" content="https://chute.omnisyncfi.nl/assets/screenshot-hud-failover.png" />
-    <meta property="og:image:alt" content="Chute floating HUD, Mode Selector, and Free-Model Failover Chain" />
+    <meta property="og:image" content="https://chute.omnisyncfi.nl/assets/screenshot-interface.png" />
+    <meta property="og:image:alt" content="Chute's bar with the settings open, showing the eight animated orbs" />
     <meta property="og:url" content="https://chute.omnisyncfi.nl/" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Chute — Open-Source Alternative to OpenAI's Skydive" />
@@ -31,7 +31,7 @@
       name="twitter:description"
       content="Cross-platform (Win/Mac/Linux) real-time AI desktop agent with OpenCode Go, dynamic model discovery, 10 TTS engines + barge-in VAD, ultrawide browsing precision, MCP, and Live Captions."
     />
-    <meta name="twitter:image" content="https://chute.omnisyncfi.nl/assets/screenshot-hud-failover.png" />
+    <meta name="twitter:image" content="https://chute.omnisyncfi.nl/assets/screenshot-interface.png" />
     <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
     <link rel="icon" href="./favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
@@ -630,8 +630,8 @@
         <div class="hero-shots">
           <div class="shot-frame">
             <img
-              src="./assets/screenshot-hud-failover.png"
-              alt="Chute Floating HUD, Mode Selector, and Free-Model Failover Chain"
+              src="./assets/screenshot-interface.png"
+              alt="Chute's bar with the settings open, showing the eight animated orbs"
             />
           </div>
           <div class="shot-frame">
@@ -648,7 +648,7 @@
         <div class="sec-head">
           <h2>Switch execution strategies on the fly</h2>
           <p>
-            Not every task needs heavy video streaming. Toggle between three speed-of-thought modes live from the HUD or
+            Not every task needs heavy video streaming. Toggle between three speed-of-thought modes live in the settings or
             with <code>Ctrl/Cmd+Shift+M</code>.
           </p>
         </div>
@@ -656,7 +656,7 @@
         <div style="text-align: center">
           <div class="mode-tabs" role="tablist">
             <button class="mode-tab active" data-mode="hybrid" type="button">Hybrid Turbo</button>
-            <button class="mode-tab" data-mode="live-stream" type="button">Live Stream (Skydive)</button>
+            <button class="mode-tab" data-mode="live-stream" type="button">Live Stream</button>
             <button class="mode-tab" data-mode="fast-path" type="button">Fast-Path (A11y / Local)</button>
           </div>
         </div>
@@ -721,10 +721,10 @@
             </p>
           </div>
           <div class="card">
-            <h3>Animated Orb, Auto-Updates &amp; Safety</h3>
+            <h3>One Bar, One Animated Orb</h3>
             <p>
-              Minimizes to a stylish animated Orb with clickable questions, receives automatic GitHub updates, shows
-              frosted-glass Live Captions, and defaults to safe <code>DRY-RUN</code> with instant <code>Esc</code> stop.
+              A single bar that rolls up into an animated orb in eight styles. Starts in preview mode, asks before it sends,
+              pays or deletes, offers undo where possible, and stops at once on <code>Esc</code>.
             </p>
           </div>
         </div>
@@ -1162,7 +1162,7 @@ pnpm package:linux # Linux .AppImage / .deb</code></pre>
           tags: ['OS Accessibility Tree', 'Adaptive Vision Frames'],
         },
         'live-stream': {
-          title: 'Live Stream (Skydive Mode)',
+          title: 'Live Stream',
           desc: 'Streams live visual context with voice barge-in, coordinate-based clicking, and real-time on-screen annotations. Ideal for visual dashboards, design tools, and canvas apps.',
           tags: ['Continuous Vision Context', 'Voice Barge-In', 'Live AI Cursor & Annotations'],
         },
