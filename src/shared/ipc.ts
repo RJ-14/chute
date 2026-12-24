@@ -31,6 +31,8 @@ import {
   StoredActionRecord,
   SttProviderId,
   SttTranscribeResult,
+  TaskShortcut,
+  UndoResult,
   SystemIntegrationStatus,
   TtsProviderId,
   TtsProviderMeta,
@@ -45,6 +47,10 @@ export const IPC_CHANNELS = {
   SESSION_ANSWER_QUESTION: 'chute:session:answer-question',
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
+  SESSION_UNDO: 'chute:session:undo',
+  SHORTCUTS_LIST: 'chute:shortcuts:list',
+  SHORTCUTS_SAVE: 'chute:shortcuts:save',
+  SHORTCUTS_DELETE: 'chute:shortcuts:delete',
   MODE_SET: 'chute:mode:set',
   MODE_CYCLE: 'chute:mode:cycle',
   SETTINGS_GET: 'chute:settings:get',
@@ -124,6 +130,7 @@ export interface SendCommandRequest {
   mode?: ExecutionModeId;
   screenshotBase64?: string;
   dryRun?: boolean;
+  shortcutId?: string;
 }
 
 export interface SendCommandResponse {
@@ -161,6 +168,11 @@ export interface ChuteBridgeAPI {
   steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<{ ok: boolean; queued: boolean }>;
   answerQuestion: (questionId: string, answer: string) => Promise<{ ok: boolean }>;
   interrupt: () => Promise<{ ok: boolean }>;
+  undoLastRun: () => Promise<UndoResult>;
+  listShortcuts: () => Promise<TaskShortcut[]>;
+  /** Saves a finished run under a name; a shortcut with the same name is replaced. */
+  saveShortcut: (req: { name: string; sessionId: string; prompt: string }) => Promise<TaskShortcut[]>;
+  deleteShortcut: (id: string) => Promise<TaskShortcut[]>;
   setMode: (mode: ExecutionModeId) => Promise<AppSettings>;
   cycleMode: () => Promise<AppSettings>;
   getSettings: () => Promise<AppSettings>;

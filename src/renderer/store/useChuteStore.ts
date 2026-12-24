@@ -158,6 +158,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
   dryRun: true,
   guardrailsEnabled: true,
+  confirmRisky: true,
+  setupDone: true,
   voiceFeedback: true,
   liveCaptionsEnabled: true,
   hudLevel: 'full',
@@ -186,7 +188,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   autoUpdateEnabled: true,
   analyticsEnabled: true,
   launchAtStartup: false,
-  mcpServerEnabled: true,
+  mcpServerEnabled: false,
   mcpServerPort: 3847,
 };
 
