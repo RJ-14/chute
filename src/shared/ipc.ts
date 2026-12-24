@@ -132,6 +132,8 @@ export interface SendCommandResponse {
   ttfaMs: number;
   totalMs: number;
   actionsCount: number;
+  /** The run ended without reaching the goal (step limit, repeated failures). */
+  incomplete?: boolean;
   savedFiles?: string[];
   usedProviderId?: ProviderId;
   usedModel?: string;

@@ -8,6 +8,7 @@ import {
   FailoverChainEntry,
   McpToolDefinition,
   MemoryItem,
+  OSPlatform,
   ProviderApiProtocol,
   ProviderConfig,
   ProviderHealthInfo,
@@ -18,6 +19,8 @@ import {
 } from '../../shared/types';
 import { SecretVault } from '../security/vault';
 import { LocalStore } from '../db/store';
+import { buildSystemPrompt, VERIFIER_SYSTEM_PROMPT } from './prompts';
+import { sendWireRequest, WireResult, WireTimeouts } from './wire';
 
 export interface PlanRequest {
   prompt: string;
@@ -33,7 +36,16 @@ export interface PlanRequest {
   memories?: MemoryItem[];
   activeSkills?: ChuteSkill[];
   mcpTools?: McpToolDefinition[];
+  /** Earlier commands of this conversation, oldest first, so "try that again" means something. */
+  recentTurns?: ConversationTurn[];
+  /** Called with the plan's summary as soon as it has streamed in, before the actions are complete. */
+  onSummary?: (summary: string) => void;
   signal: AbortSignal;
+}
+
+export interface ConversationTurn {
+  prompt: string;
+  outcome: string;
 }
 
 export interface VerifyRequest {
@@ -70,6 +82,8 @@ export interface PlanResponse {
   completionTokens?: number;
   totalTokens?: number;
   tokensEstimated?: boolean;
+  /** Time until the model produced its first token, when the provider streams. */
+  firstTokenMs?: number;
 }
 
 export interface FailoverPlanResult extends PlanResponse {
@@ -204,8 +218,8 @@ const PROVIDER_CATALOG: ProviderMeta[] = [
   },
   {
     id: 'anthropic',
-    name: 'Anthropic Claude Pro (Sonnet 4 / Opus 4)',
-    defaultModel: 'claude-sonnet-4-20250514',
+    name: 'Anthropic Claude (Sonnet 5.6 / Haiku 5.5 / Opus 5.6)',
+    defaultModel: 'claude-sonnet-5-6',
     defaultBaseUrl: 'https://api.anthropic.com/v1',
     apiKeyUrl: 'https://console.anthropic.com/settings/keys',
     keyHint: 'Anthropic Console key — top-tier computer use & reasoning.',
@@ -434,76 +448,17 @@ export const DEFAULT_FREE_FAILOVER_CHAIN: FailoverChainEntry[] = [
 
 const FAILOVER_STORE_KEY = 'failover_chain_v2';
 
-const SYSTEM_PROMPT = `You are Chute, an ultra-fast, autonomous multi-step desktop computer-use assistant.
-Infer the user's true goal and either answer their question directly from the screen/context OR take concrete OS actions to accomplish it.
-Respond ONLY with valid JSON matching this schema:
-{
-  "summary": "short status or spoken summary",
-  "answer": "optional clear textual answer to display in Live Captions (e.g. exact analytics numbers, summaries, or saved file path)",
-  "done": true,
-  "actions": [
-    { "type": "focus_window", "appName": "chrome", "titleContains": "optional" },
-    { "type": "open_url", "url": "https://analytics.google.com", "browser": "chrome" },
-    { "type": "fetch_url", "url": "https://omnisyncfi.nl/blog", "label": "Read blog page" },
-    { "type": "annotate", "bounds": { "x": 100, "y": 100, "width": 120, "height": 36 }, "label": "Target", "color": "#38bdf8" },
-    { "type": "click", "x": 160, "y": 118, "button": "left", "elementId": "optional-id", "label": "Target" },
-    { "type": "drag", "fromX": 200, "fromY": 400, "toX": 520, "toY": 400, "durationMs": 250, "label": "Scrub timeline" },
-    { "type": "key_hold", "key": "ArrowRight", "durationMs": 300 },
-    { "type": "type", "text": "hello", "pressEnter": true },
-    { "type": "hotkey", "keys": ["ctrl", "l"] },
-    { "type": "clipboard_write", "text": "long text to paste" },
-    { "type": "save_document", "filename": "summary.md", "content": "# Summary\\n...", "format": "md", "openAfterSave": false },
-    { "type": "open_file", "path": "summary.md", "label": "Open saved summary" },
-    { "type": "remember", "content": "User prefers 7-day analytics window", "category": "preference", "appScope": "chrome" },
-    { "type": "scroll", "x": 500, "y": 500, "deltaY": 240 },
-    { "type": "wait", "ms": 300 },
-    { "type": "speak", "text": "Done!" },
-    { "type": "ask_user", "question": "Should I send this email now?", "context": "Ready to click Send in Gmail", "kind": "confirm", "suggestions": ["Yes, send it", "No, leave as draft"] },
-    { "type": "mcp_call", "serverId": "server-id", "toolName": "tool_name", "arguments": { "key": "value" }, "label": "Call MCP tool" }
-  ]
-}
-Rules:
-- Be FAST: keep "wait" <= 500ms (avoid long 2000-3000ms waits) and batch obvious sequential actions in one step when safe.
-- To read or summarize any public webpage, blog, or docs URL, prefer { "type": "fetch_url", "url": "https://..." } with "done": false — it extracts clean readable text & article links in <300ms without guessing CSS selectors or scrolling.
-- To open a saved document (or when the user confirms "Yes, open it"), emit { "type": "open_file", "path": "<filename.md>" } (bare filenames resolve inside ~/Documents/Chute/).
-- NEVER write template placeholders like "{{title1}}", "{{excerpt1}}", "[TBD]", or "TODO" in "save_document" or "answer". NEVER emit "save_document" in the same step as an "mcp_call" that fetches the data — first run the fetching "mcp_call" with "done": false, inspect the real returned data on the next step, and ONLY THEN call "save_document" with real extracted content.
-- IMPORTANT BROWSER RULE: If the user asks to inspect, analyze, or act inside their "active", "open", or "existing" browser window (or any already-logged-in web app like Google Analytics, Matomo, Gmail, GitHub, etc.), DO NOT call Playwright MCP "browser_*" tools — Playwright opens a separate blank unauthenticated browser (about:blank). Instead, use "focus_window" on the user's real open browser (e.g. chrome, msedge, firefox) and use visual/OS A11y actions to read or click inside their logged-in window.
-- If CONNECTED MCP TOOLS are provided and a tool can genuinely inspect or control the target app/process/service (e.g. Filesystem, Fetch, or Playwright for public/new-session URLs — always calling browser_navigate first, never stopping on about:blank), prefer "mcp_call" with the exact "serverId", "toolName", and "arguments" JSON key. Always include every required parameter marked with "*" in arguments(...) using the exact parameter name and type.
-- If you are unsure about an ambiguous choice, need confirmation before a risky/irreversible action (deleting, sending, purchasing, overwriting), or need a quick follow-up decision, emit an "ask_user" action with a short "question", "kind" ("confirm" | "choice" | "input"), and 2-3 clickable "suggestions", and set "done": false so execution pauses for the user's reply.
-- If the user asks to read/summarize information on screen or a website and save it to a document, use "save_document" with clean Markdown/TXT content and report the result in "answer".
-- PRECISION CLICKING & UI/UX NAVIGATION PLAYBOOK:
-  - ALWAYS prefer "elementId" from "UI Nodes" (0px error!). If clicking visually from the screenshot without an "elementId", ALWAYS set "coordSpace": "image" with coordinates measured directly on the screenshot image (0..imageWidth, 0..imageHeight) — Chute maps them to exact monitor pixels (critical on ultrawide & HiDPI monitors).
-  - Collapsed sidebars / icon rails / hamburger menus (Matomo, GA4, Stripe, Notion, Grafana, Slack): click the expand toggle, OR press Ctrl+F -> type exact menu text (e.g. "Behaviour" or "Events") -> Esc -> Enter to activate any link with 0px error.
-  - Direct URL / SPA hash navigation: in dashboards, Ctrl+L -> edit/type the URL directly is faster and immune to layout shifts.
-  - Command palettes & global search: try Ctrl+K, /, or Ctrl+P in modern SaaS apps.
-  - Modals, cookie banners, dropdowns & tables: dismiss cookie/consent modals first (elementId or Esc); use ArrowDown/Enter inside custom dropdowns; use PageDown/scroll for below-the-fold data.
-  - Login / 2FA walls: NEVER click empty username/password fields repeatedly — emit "ask_user" (kind: "confirm", suggestions: ["I logged in, continue", "Cancel"]) so the user can sign in.
-  - NEVER repeat a failed click at the same spot when the screen didn't change — pivot immediately to elementId, Ctrl+F+Esc+Enter, or Ctrl+L.
-- If Active Skills are provided for the current app (e.g., Logic Pro, Final Cut Pro, browser games), follow their shortcuts and UI hints closely.
-- If Live User Steering instructions are present, prioritize them immediately without losing track of the main goal.
-- If the user reveals a durable preference or recurring fact, you may emit a "remember" action.
-- Set "done": false when more stages are needed after the UI updates; set "done": true once achieved.`;
-
-const VERIFIER_SYSTEM_PROMPT = `You are Chute's independent Supervisor/Verifier model.
-Your job is to inspect the CURRENT screen/Accessibility Tree and judge strictly whether the user's goal has ACTUALLY been achieved.
-Respond ONLY with valid JSON matching this schema:
-{
-  "achieved": false,
-  "confidence": 0.9,
-  "answer": "optional exact textual answer if the requested data/result is already visible on screen",
-  "steering": "clear, concrete next instruction for the primary agent if achieved is false (what is still missing and exactly what to click/open/check next)"
-}
-Rules:
-- Be honest and strict: if the user asked for specific data (e.g., analytics visits for a specific site) and the screen is still on about:blank, a new empty browser, a login page, wrong property, wrong tab, or hasn't answered the question yet, set "achieved": false and give concise, actionable "steering" (for logged-in dashboards, instruct the agent to focus the user's real open Chrome/Edge window instead of Playwright).
-- If the requested result IS clearly visible on screen, set "achieved": true and extract the exact answer into "answer".
-- If the task was an action (like opening a site or clicking a button) and it clearly completed, set "achieved": true.`;
-
 function buildUserContext(req: PlanRequest): string {
   const parts: string[] = [
     `Execution Mode: ${req.mode}`,
     `Step: ${req.stepNumber ?? 1}`,
-    `User Goal: ${req.prompt}`,
   ];
+  if (req.recentTurns && req.recentTurns.length > 0) {
+    parts.push(
+      `Conversation so far:\n${req.recentTurns.map((t) => `User: ${t.prompt.slice(0, 300)}\nChute: ${t.outcome.slice(0, 400)}`).join('\n')}`,
+    );
+  }
+  parts.push(`User Goal: ${req.prompt}`);
   if (req.liveSteering && req.liveSteering.length > 0) {
     parts.push(
       `LIVE USER STEERING (FOLLOW IMMEDIATELY):\n${req.liveSteering.map((s) => `- ${s}`).join('\n')}`,
@@ -566,33 +521,93 @@ function buildUserContext(req: PlanRequest): string {
     parts.push(`Completed Previous Steps:\n${compacted.join('\n')}`);
   }
   if (req.a11y?.openWindows && req.a11y.openWindows.length > 0) {
-    parts.push(
-      `Open Desktop Windows: ${JSON.stringify(req.a11y.openWindows.slice(0, 12))}`,
-    );
+    const windows = req.a11y.openWindows.slice(0, 12).map((w) => [w.processName, w.title.slice(0, 80)]);
+    parts.push(`Open Desktop Windows [app,title]: ${JSON.stringify(windows)}`);
   }
-  if (req.screenGeometry) {
-    const g = req.screenGeometry;
+  // One coordinate system per request, for the controls and for the model's own actions.
+  const g = req.screenGeometry;
+  if (g) {
     parts.push(
-      `Display: ${g.screenWidth}x${g.screenHeight} (scale ${g.scaleFactor}x) | Screenshot Image: ${g.imageWidth}x${g.imageHeight} (use "coordSpace": "image" for visual clicks, or prefer "elementId" from UI Nodes)`,
+      `Coordinates: ${g.imageWidth}x${g.imageHeight} image pixels ("coordSpace": "image") of a ${g.screenWidth}x${g.screenHeight} display, for the UI Nodes below and for your actions. ${req.screenshotBase64 ? 'The screenshot is attached.' : 'No screenshot is attached: rely on the UI Nodes.'}`,
     );
   }
   if (req.a11y?.activeUrl) {
     parts.push(`Active Browser URL: ${req.a11y.activeUrl}`);
   }
+  if (req.a11y) {
+    parts.push(`Active Window: "${req.a11y.windowTitle}" (${req.a11y.processName})`);
+  }
   if (req.a11y && req.a11y.nodes.length > 0) {
-    const compact = req.a11y.nodes.slice(0, 65).map((n) => [
-      n.id,
-      n.role,
-      n.name.slice(0, 48),
-      Math.round(n.bounds.x + n.bounds.width / 2),
-      Math.round(n.bounds.y + n.bounds.height / 2),
-    ]);
-    parts.push(
-      `Active Window: "${req.a11y.windowTitle}" (${req.a11y.processName})`,
-      `UI Nodes [id,role,name,cx,cy]: ${JSON.stringify(compact)}`,
-    );
+    const compact = req.a11y.nodes.slice(0, 90).map((n) => {
+      const c = screenToImage(n.bounds.x + n.bounds.width / 2, n.bounds.y + n.bounds.height / 2, g);
+      const row: Array<string | number> = [n.id, n.role, n.name.slice(0, 60), c.x, c.y];
+      const state = [n.value && `value=${n.value.slice(0, 40)}`, n.focused && 'focused', n.enabled === false && 'disabled']
+        .filter(Boolean)
+        .join(' ');
+      if (state) row.push(state);
+      return row;
+    });
+    parts.push(`UI Nodes [id,role,name,cx,cy,state?]: ${JSON.stringify(compact)}`);
+  } else if (req.a11y?.accessibilityDenied) {
+    parts.push('UI Nodes: unavailable, the user has not granted Accessibility access. Only answers from the screenshot are possible.');
   }
   return parts.join('\n');
+}
+
+/** Maps a point from the driver's screen space onto the screenshot the model is looking at. */
+export function screenToImage(x: number, y: number, g?: ScreenGeometry): { x: number; y: number } {
+  if (!g || g.screenWidth <= 0 || g.screenHeight <= 0) return { x: Math.round(x), y: Math.round(y) };
+  return {
+    x: Math.round(((x - (g.originX ?? 0)) * g.imageWidth) / g.screenWidth),
+    y: Math.round(((y - (g.originY ?? 0)) * g.imageHeight) / g.screenHeight),
+  };
+}
+
+const VISION_MODEL = /claude|gemini|gemma-?[3-9]|gpt-4o|gpt-4\.1|gpt-[5-9]|\bo[34]\b|o4-mini|[-_/.]?vl\b|vl[:-]|vision|llava|pixtral|scout|maverick|kimi-k[3-9]|grok-[4-9]/i;
+
+/** Models that think before they answer unless told to keep it short. */
+const REASONING_MODEL = /claude-(sonnet|opus|haiku|fable)-[5-9]|claude-(sonnet|opus)-4-[6-9]|gpt-oss|gpt-[5-9]|^o[134]|\/o[134]|deepseek-(v[4-9]|r1|reasoner)|kimi-k[2-9]|glm-[5-9]|qwen-?[3-9]|grok-[4-9]|gemini-(2\.5|[3-9])|minimax-m|step-|hy\d/i;
+
+const JSON_MODE_PROVIDERS = new Set<ProviderId>([
+  'openai-realtime', 'groq-free', 'cerebras', 'deepseek', 'opencode-go', 'opencode-zen', 'mistral', 'together', 'fireworks',
+]);
+
+/** Commands the offline router can carry out literally; anything else needs a model that understands it. */
+const LITERAL_COMMAND = /^(?:please\s+)?(?:click|double\s*-?click|right\s*-?click|press|hotkey|type|write|enter|scroll|open|go to|focus|switch to|highlight|annotate|show)\b/i;
+
+const PLAN_TIMEOUTS: WireTimeouts = { firstByteMs: 12_000, idleMs: 10_000, totalMs: 45_000 };
+/** A local model may have to be loaded from disk first. */
+const LOCAL_TIMEOUTS: WireTimeouts = { firstByteMs: 45_000, idleMs: 20_000, totalMs: 120_000 };
+const VERIFY_TIMEOUTS: WireTimeouts = { firstByteMs: 6_000, idleMs: 5_000, totalMs: 10_000 };
+/** Room for hidden reasoning plus a saved document; a tight limit cuts the JSON off half-way. */
+const PLAN_MAX_TOKENS = 8192;
+
+/** True once the streamed text holds a whole plan, so nobody waits for trailing chatter. */
+function isCompleteJson(text: string): boolean {
+  if (!text.trimEnd().replace(/`+$/, '').trimEnd().endsWith('}')) return false;
+  const visible = text.replace(/<think>[\s\S]*?<\/think>/gi, ' ');
+  if (/<think>/i.test(visible)) return false;
+  const first = visible.slice(visible.indexOf('{'));
+  try {
+    const parsed = JSON.parse(first.replace(/```\s*$/, '')) as Record<string, unknown>;
+    return 'summary' in parsed || 'actions' in parsed || 'achieved' in parsed;
+  } catch {
+    return false;
+  }
+}
+
+function readStreamedSummary(text: string): string | undefined {
+  const m = /"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
+  if (!m) return undefined;
+  try {
+    return JSON.parse(`"${m[1]}"`) as string;
+  } catch {
+    return undefined;
+  }
+}
+
+function hostPlatform(): OSPlatform {
+  return process.platform === 'darwin' || process.platform === 'linux' ? process.platform : 'win32';
 }
 
 export function extractBalancedJsonObject(text: string): string | null {
@@ -638,6 +653,9 @@ export function parseJsonPlan(rawText: string): PlanResponse {
     .trim();
   const candidate = extractBalancedJsonObject(cleaned);
   if (!candidate) {
+    // Half a plan is not an answer: showing it as "Completed" hid that nothing had been done.
+    if (!cleaned) throw new Error('Model returned an empty response');
+    if (/^\{/.test(cleaned)) throw new Error('Model response was cut off (not valid JSON)');
     return {
       summary: cleaned.slice(0, 160) || 'Completed.',
       answer: cleaned || undefined,
@@ -706,10 +724,10 @@ export const CURATED_MODELS_BY_PROVIDER: Partial<Record<ProviderId, ProviderMode
     m('kimi-k3.1-pro', 'Kimi K3.1 Pro', { vision: true, apiProtocol: 'chat-completions' }),
   ],
   anthropic: [
-    m('claude-sonnet-4-20250514', 'Claude Sonnet 4', { vision: true, featured: true }),
-    m('claude-opus-4-20250514', 'Claude Opus 4', { vision: true }),
-    m('claude-3-7-sonnet-latest', 'Claude 3.7 Sonnet', { vision: true }),
-    m('claude-3-5-haiku-latest', 'Claude 3.5 Haiku', { vision: true }),
+    m('claude-sonnet-5-6', 'Claude Sonnet 5.6', { vision: true, featured: true }),
+    m('claude-haiku-5-5', 'Claude Haiku 5.5 (fastest)', { vision: true, featured: true }),
+    m('claude-opus-5-6', 'Claude Opus 5.6', { vision: true }),
+    m('claude-fable-5-2', 'Claude Fable 5.2', { vision: true }),
   ],
   'openai-realtime': [
     m('gpt-4o', 'GPT-4o', { vision: true, featured: true }),
@@ -964,6 +982,7 @@ export function planWithInstantHeuristic(req: PlanRequest): PlanResponse {
 export class AIProviderRegistry {
   private providerCooldownUntil = new Map<string, number>();
   private healthMap = new Map<ProviderId, ProviderHealthInfo>();
+  private blindModels = new Set<string>();
   private modelListCache = new Map<ProviderId, { at: number; models: ProviderModelOption[] }>();
 
   constructor(
@@ -1154,6 +1173,13 @@ export class AIProviderRegistry {
         }
       }
 
+      if (entry.providerId === 'demo-instant') {
+        // The offline router matches words, not meaning. Letting it take over a task a real model
+        // failed on made it click whatever control shared a word with the prompt.
+        const modelFailed = attempts.some((a) => a.status === 'failed' && a.providerId !== 'ollama-local');
+        if ((req.stepNumber ?? 1) > 1 || (modelFailed && !LITERAL_COMMAND.test(req.prompt.trim()))) continue;
+      }
+
       // Fast-skip cloud providers that require an API key when none is configured
       if (cfg?.requiresApiKey && !cfg.hasApiKey) {
         attempts.push({
@@ -1236,8 +1262,11 @@ export class AIProviderRegistry {
         if (req.signal.aborted) throw err;
         const latencyMs = Math.max(1, Math.round(performance.now() - attemptStart));
         const reason = err instanceof Error ? err.message : String(err);
-        if (/429|rate.?limit|quota|timed?\s*out|abort/i.test(reason)) {
-          this.providerCooldownUntil.set(cooldownKey, Date.now() + 10_000);
+        if (/timed?\s*out/i.test(reason)) {
+          // A model that stalled once will stall again on the next step; do not pay for it every step.
+          this.providerCooldownUntil.set(cooldownKey, Date.now() + 60_000);
+        } else if (/429|rate.?limit|quota|abort|HTTP 5\d\d/i.test(reason)) {
+          this.providerCooldownUntil.set(cooldownKey, Date.now() + 15_000);
         } else if (/401|403|404|not valid json/i.test(reason)) {
           this.providerCooldownUntil.set(cooldownKey, Date.now() + 60_000);
         }
@@ -1331,14 +1360,18 @@ export class AIProviderRegistry {
         });
       }
     } else {
-      const usable = chain.filter((e) => {
+      const reachable = chain.filter((e) => {
         const cfg = providerMap.get(e.providerId);
-        return Boolean(cfg && (!cfg.requiresApiKey || cfg.hasApiKey));
+        const cooling = (this.providerCooldownUntil.get(`${e.providerId}:${e.model}`) ?? 0) > Date.now();
+        return Boolean(cfg && (!cfg.requiresApiKey || cfg.hasApiKey)) && !cooling;
       });
+      // A text-only model judging a screen it cannot see rejects finished work, over and over.
+      const seeing = reachable.filter((e) => this.modelSupportsVision(e.providerId, e.model));
+      const usable = req.screenshotBase64 ? seeing : reachable;
       // Prefer a different provider than the primary Actor (true cross-model Critic)
       const distinct = usable.filter((e) => e.providerId !== req.primaryProviderId);
       const ordered = [...distinct, ...usable.filter((e) => e.providerId === req.primaryProviderId)];
-      candidates = ordered.map((e) => ({
+      candidates = ordered.slice(0, 2).map((e) => ({
         providerId: e.providerId,
         model: e.model,
         baseUrl: e.baseUrl || providerMap.get(e.providerId)?.baseUrl,
@@ -1358,7 +1391,10 @@ export class AIProviderRegistry {
       verifyContextParts.push(`Primary Agent Claimed Answer: ${req.claimedAnswer}`);
     }
     if (req.previousSteps.length > 0) {
-      verifyContextParts.push(`Steps Taken So Far:\n${req.previousSteps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
+      verifyContextParts.push(`Steps Taken So Far:\n${req.previousSteps
+        .slice(-8)
+        .map((s, i) => `${i + 1}. ${s.slice(0, 700)}`)
+        .join('\n')}`);
     }
     if (req.a11y) {
       verifyContextParts.push(`Current Active Window: "${req.a11y.windowTitle}" (${req.a11y.processName})`);
@@ -1389,11 +1425,12 @@ export class AIProviderRegistry {
             screenshotBase64: req.screenshotBase64,
             sessionId: req.sessionId,
             signal: req.signal,
+            timeouts: VERIFY_TIMEOUTS,
           },
         );
-        const match = rawText.match(/\{[\s\S]*\}/);
+        const match = extractBalancedJsonObject(rawText.replace(/<think>[\s\S]*?<\/think>/gi, ' '));
         if (!match) continue;
-        const parsed = JSON.parse(match[0]) as {
+        const parsed = JSON.parse(match) as {
           achieved?: boolean;
           confidence?: number;
           answer?: string;
@@ -1478,25 +1515,6 @@ export class AIProviderRegistry {
     }
   }
 
-  private makeTimeoutSignal(
-    parent: AbortSignal,
-    ms: number,
-    label: string,
-  ): { signal: AbortSignal; cleanup: () => void } {
-    const controller = new AbortController();
-    const onParentAbort = () => controller.abort(new Error('Interrupted'));
-    if (parent.aborted) controller.abort(new Error('Interrupted'));
-    else parent.addEventListener('abort', onParentAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(new Error(`${label} timed out after ${ms}ms`)), ms);
-    return {
-      signal: controller.signal,
-      cleanup: () => {
-        clearTimeout(timer);
-        parent.removeEventListener('abort', onParentAbort);
-      },
-    };
-  }
-
   async listModelsForProvider(providerId: ProviderId, forceRefresh = false): Promise<ProviderModelOption[]> {
     const curated = CURATED_MODELS_BY_PROVIDER[providerId] ?? [];
     const cached = this.modelListCache.get(providerId);
@@ -1572,8 +1590,8 @@ export class AIProviderRegistry {
       } else if (providerId === 'gemini-live' || providerId === 'gemini-pro') {
         if (!apiKey) throw new Error('No API key');
         const res = await this.fetchFn(
-          `${baseUrl}/models?pageSize=100&key=${encodeURIComponent(apiKey)}`,
-          { signal: controller.signal },
+          `${baseUrl}/models?pageSize=100`,
+          { headers: { 'x-goog-api-key': apiKey }, signal: controller.signal },
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await this.readJson<{
@@ -1637,10 +1655,24 @@ export class AIProviderRegistry {
       this.modelListCache.set(providerId, { at: Date.now(), models });
       return models;
     } catch {
-      return cached?.models ?? curated;
+      // Remember the failure for a minute; otherwise every step would wait for the same dead endpoint.
+      const models = cached?.models ?? curated;
+      this.modelListCache.set(providerId, { at: Date.now() - 4 * 60 * 1000, models });
+      return models;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** Vision is a property of the model, not of the provider: Groq hosts both, and so does Ollama. */
+  modelSupportsVision(providerId: ProviderId, model: string): boolean {
+    if (this.blindModels.has(`${providerId}:${model}`)) return false;
+    const known = this.findModelOption(providerId, model);
+    if (known?.vision !== undefined) return known.vision;
+    if (VISION_MODEL.test(model)) return true;
+    // Curated models without the flag are known to be text-only; for the rest trust the catalog.
+    if (known) return false;
+    return (PROVIDER_CATALOG.find((p) => p.id === providerId)?.supportsLiveAudioVideo ?? false) && providerId === 'custom-openai';
   }
 
   private async callWire(p: {
@@ -1652,190 +1684,56 @@ export class AIProviderRegistry {
     systemPrompt: string;
     userPrompt: string;
     screenshotBase64?: string;
-    includeImage: boolean;
     sessionId?: string;
     signal: AbortSignal;
-    maxTokens?: number;
-  }): Promise<{ text: string; promptTokens?: number; completionTokens?: number }> {
+    maxTokens: number;
+    timeouts: WireTimeouts;
+    onText?: (text: string) => boolean | void;
+  }): Promise<WireResult> {
     const route = await this.resolveModelRoute(p.providerId, p.model, p.baseUrlHint);
-    const baseUrl = route.baseUrl.replace(/\/+$/, '');
-    const name = p.cfg.name;
-    const img = p.includeImage && p.screenshotBase64 ? p.screenshotBase64 : undefined;
-    const isOpenCode = p.providerId === 'opencode-go' || p.providerId === 'opencode-zen';
-    const applyOpenCodeHeaders = (headers: Record<string, string>) => {
-      if (!isOpenCode) return;
-      headers['x-opencode-session'] = `ses_${(p.sessionId || crypto.randomUUID()).replace(/^ses_/, '')}`;
-      headers['x-opencode-request'] = `req_${crypto.randomUUID()}`;
-      headers['x-opencode-client'] = 'chute';
-    };
-
-    if (route.protocol === 'gemini') {
-      const parts: Array<Record<string, unknown>> = [{ text: `${p.systemPrompt}\n\n${p.userPrompt}` }];
-      if (img) parts.push({ inline_data: { mime_type: 'image/jpeg', data: img } });
-      const url = `${baseUrl}/models/${encodeURIComponent(p.model)}:generateContent?key=${encodeURIComponent(p.apiKey || '')}`;
-      const res = await this.fetchFn(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-        }),
-        signal: p.signal,
-      });
-      if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-      const json = await this.readJson<{
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
-      }>(res, name);
-      return {
-        text: json.candidates?.[0]?.content?.parts?.map((x) => x.text || '').join('') || '',
-        promptTokens: json.usageMetadata?.promptTokenCount,
-        completionTokens: json.usageMetadata?.candidatesTokenCount,
-      };
+    const extraHeaders: Record<string, string> = {};
+    if (p.providerId === 'opencode-go' || p.providerId === 'opencode-zen') {
+      extraHeaders['x-opencode-session'] = `ses_${(p.sessionId || crypto.randomUUID()).replace(/^ses_/, '')}`;
+      extraHeaders['x-opencode-request'] = `req_${crypto.randomUUID()}`;
+      extraHeaders['x-opencode-client'] = 'chute';
+      if (route.protocol === 'messages' && p.apiKey) extraHeaders.Authorization = `Bearer ${p.apiKey}`;
     }
-
-    if (route.protocol === 'messages') {
-      const content: Array<Record<string, unknown>> = [{ type: 'text', text: p.userPrompt }];
-      if (img) {
-        content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img } });
-      }
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'anthropic-version': '2023-06-01',
-      };
-      if (p.apiKey) {
-        headers['x-api-key'] = p.apiKey;
-        if (isOpenCode) headers.Authorization = `Bearer ${p.apiKey}`;
-      }
-      applyOpenCodeHeaders(headers);
-      const res = await this.fetchFn(`${baseUrl}/messages`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model: p.model,
-          max_tokens: p.maxTokens ?? 1536,
-          system: p.systemPrompt,
-          messages: [{ role: 'user', content }],
-        }),
-        signal: p.signal,
-      });
-      if (!res.ok) throw new Error(`${name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-      const json = await this.readJson<{
-        content?: Array<{ type?: string; text?: string }>;
-        usage?: { input_tokens?: number; output_tokens?: number };
-      }>(res, name);
-      return {
-        text: (json.content || []).filter((c) => !c.type || c.type === 'text').map((c) => c.text || '').join('\n'),
-        promptTokens: json.usage?.input_tokens,
-        completionTokens: json.usage?.output_tokens,
-      };
-    }
-
-    if (route.protocol === 'responses') {
-      const input: unknown = img
-        ? [
-            {
-              role: 'user',
-              content: [
-                { type: 'input_text', text: p.userPrompt },
-                { type: 'input_image', image_url: `data:image/jpeg;base64,${img}` },
-              ],
-            },
-          ]
-        : p.userPrompt;
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
-      applyOpenCodeHeaders(headers);
-      const res = await this.fetchFn(`${baseUrl}/responses`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ model: p.model, instructions: p.systemPrompt, input }),
-        signal: p.signal,
-      });
-      if (!res.ok) throw new Error(`${name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-      const json = await this.readJson<{
-        output_text?: string;
-        output?: Array<{ content?: Array<{ text?: string }> }>;
-        usage?: { input_tokens?: number; output_tokens?: number };
-      }>(res, name);
-      const text =
-        json.output_text ||
-        (json.output || [])
-          .flatMap((o) => o.content || [])
-          .map((c) => c.text || '')
-          .join('');
-      return {
-        text,
-        promptTokens: json.usage?.input_tokens,
-        completionTokens: json.usage?.output_tokens,
-      };
-    }
-
-    // chat-completions (OpenAI-compatible)
-    const userContent: unknown = img
-      ? [
-          { type: 'text', text: p.userPrompt },
-          { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${img}` } },
-        ]
-      : p.userPrompt;
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    };
-    if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
-    applyOpenCodeHeaders(headers);
     if (p.providerId === 'openrouter-free') {
-      headers['HTTP-Referer'] = 'https://chute.app';
-      headers['X-Title'] = 'Chute Desktop';
+      extraHeaders['HTTP-Referer'] = 'https://chute.omnisyncfi.nl';
+      extraHeaders['X-Title'] = 'Chute';
     }
-    const jsonModeProviders = new Set<ProviderId>([
-      'openai-realtime',
-      'groq-free',
-      'cerebras',
-      'deepseek',
-      'opencode-go',
-      'opencode-zen',
-      'mistral',
-      'together',
-      'fireworks',
-    ]);
-    const send = async (withJsonMode: boolean): Promise<Response> =>
-      this.fetchFn(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
+    const send = (image: string | undefined) =>
+      sendWireRequest(
+        {
+          protocol: route.protocol,
+          baseUrl: route.baseUrl,
           model: p.model,
-          temperature: 0.1,
-          ...(withJsonMode ? { response_format: { type: 'json_object' } } : {}),
-          messages: [
-            { role: 'system', content: p.systemPrompt },
-            { role: 'user', content: userContent },
-          ],
-        }),
-        signal: p.signal,
-      });
-
-    let res = await send(jsonModeProviders.has(p.providerId));
-    if (res.status === 400 && jsonModeProviders.has(p.providerId)) {
-      const errText = await res.text();
-      if (/response_format|json_object|json mode/i.test(errText)) {
-        res = await send(false);
-      } else {
-        throw new Error(`${name} HTTP 400: ${errText.slice(0, 140)}`);
+          name: p.cfg.name,
+          apiKey: p.apiKey,
+          systemPrompt: p.systemPrompt,
+          userPrompt: p.userPrompt,
+          image,
+          maxTokens: p.maxTokens,
+          jsonMode: JSON_MODE_PROVIDERS.has(p.providerId),
+          lowEffort: REASONING_MODEL.test(p.model),
+          extraHeaders,
+          signal: p.signal,
+          timeouts: p.providerId === 'ollama-local' ? LOCAL_TIMEOUTS : p.timeouts,
+          onText: p.onText,
+        },
+        this.fetchFn,
+      );
+    const image = p.screenshotBase64 && this.modelSupportsVision(p.providerId, p.model) ? p.screenshotBase64 : undefined;
+    try {
+      return await send(image);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : '';
+      if (image && /HTTP 4(00|04|15|22)/.test(reason) && /image|vision|multimodal|modalit/i.test(reason)) {
+        this.blindModels.add(`${p.providerId}:${p.model}`);
+        return send(undefined);
       }
+      throw err;
     }
-    if (!res.ok) throw new Error(`${name} HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
-    const json = await this.readJson<{
-      choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-    }>(res, name);
-    const rawContent = json.choices?.[0]?.message?.content;
-    const text = Array.isArray(rawContent) ? rawContent.map((c) => c.text || '').join('') : rawContent || '';
-    return {
-      text,
-      promptTokens: json.usage?.prompt_tokens,
-      completionTokens: json.usage?.completion_tokens,
-    };
   }
 
   async testProviderConnection(providerId: ProviderId, modelOverride?: string): Promise<ProviderTestResult> {
@@ -1851,7 +1749,6 @@ export class AIProviderRegistry {
     if (cfg.requiresApiKey && !apiKey) {
       return { ok: false, providerId, model, latencyMs: 0, message: 'No API key saved for this provider yet.' };
     }
-    const { signal, cleanup } = this.makeTimeoutSignal(new AbortController().signal, 20_000, cfg.name);
     const start = performance.now();
     try {
       const out = await this.callWire({
@@ -1862,10 +1759,10 @@ export class AIProviderRegistry {
         apiKey,
         systemPrompt: 'You are a connectivity probe. Respond ONLY with valid JSON.',
         userPrompt: 'Reply with exactly: {"summary":"OK","answer":"OK","actions":[],"done":true}',
-        includeImage: false,
         sessionId: `probe_${crypto.randomUUID()}`,
-        signal,
-        maxTokens: 128,
+        signal: new AbortController().signal,
+        maxTokens: 1024,
+        timeouts: { firstByteMs: 15_000, idleMs: 10_000, totalMs: 20_000 },
       });
       const latencyMs = Math.max(1, Math.round(performance.now() - start));
       this.recordHealth(providerId, true, latencyMs);
@@ -1882,8 +1779,6 @@ export class AIProviderRegistry {
       const message = err instanceof Error ? err.message : String(err);
       this.recordHealth(providerId, false, latencyMs, message);
       return { ok: false, providerId, model, latencyMs, message: message.slice(0, 200) };
-    } finally {
-      cleanup();
     }
   }
 
@@ -1897,6 +1792,7 @@ export class AIProviderRegistry {
       screenshotBase64?: string;
       sessionId?: string;
       signal: AbortSignal;
+      timeouts?: WireTimeouts;
     },
   ): Promise<string> {
     const cfg = this.listProviders().find((p) => p.id === providerId);
@@ -1906,26 +1802,22 @@ export class AIProviderRegistry {
     if (cfg.requiresApiKey && !apiKey) {
       throw new Error(`No API key configured for ${cfg.name}.`);
     }
-    const { signal, cleanup } = this.makeTimeoutSignal(opts.signal, 20_000, cfg.name);
-    try {
-      const out = await this.callWire({
-        providerId,
-        cfg,
-        model,
-        baseUrlHint: opts.baseUrl || cfg.baseUrl,
-        apiKey,
-        systemPrompt,
-        userPrompt,
-        screenshotBase64: opts.screenshotBase64,
-        includeImage: Boolean(opts.screenshotBase64) && cfg.supportsLiveAudioVideo,
-        sessionId: opts.sessionId,
-        signal,
-        maxTokens: 1024,
-      });
-      return out.text;
-    } finally {
-      cleanup();
-    }
+    const out = await this.callWire({
+      providerId,
+      cfg,
+      model,
+      baseUrlHint: opts.baseUrl || cfg.baseUrl,
+      apiKey,
+      systemPrompt,
+      userPrompt,
+      screenshotBase64: opts.screenshotBase64,
+      sessionId: opts.sessionId,
+      signal: opts.signal,
+      maxTokens: 4096,
+      timeouts: opts.timeouts ?? PLAN_TIMEOUTS,
+      onText: isCompleteJson,
+    });
+    return out.text;
   }
 
   private async planSingle(
@@ -1947,22 +1839,11 @@ export class AIProviderRegistry {
       throw new Error(`No API key configured for ${cfg.name}.`);
     }
 
-    const userContext = buildUserContext(req);
-    const includeImage = req.mode !== 'fast-path' && Boolean(req.screenshotBase64) && cfg.supportsLiveAudioVideo;
-
-    // Enforce per-provider timeout so a stalled cloud API never blocks failover,
-    // while giving reasoning/multimodal models enough room to complete Step 2+.
-    const slowProviders: ProviderId[] = [
-      'opencode-go',
-      'opencode-zen',
-      'anthropic',
-      'openai-realtime',
-      'openrouter-free',
-      'gemini-pro',
-    ];
-    const timeoutMs = providerId === 'ollama-local' ? 30_000 : slowProviders.includes(providerId) ? 35_000 : 15_000;
-    const { signal, cleanup } = this.makeTimeoutSignal(req.signal, timeoutMs, cfg.name);
+    const seesScreen = Boolean(req.screenshotBase64) && this.modelSupportsVision(providerId, model);
+    const userContext = buildUserContext(seesScreen ? req : { ...req, screenshotBase64: undefined });
+    const systemPrompt = buildSystemPrompt(req.a11y?.platform ?? hostPlatform());
     const started = performance.now();
+    let announced = false;
 
     try {
       const out = await this.callWire({
@@ -1971,19 +1852,30 @@ export class AIProviderRegistry {
         model,
         baseUrlHint: baseUrlOverride || cfg.baseUrl,
         apiKey,
-        systemPrompt: SYSTEM_PROMPT,
+        systemPrompt,
         userPrompt: userContext,
-        screenshotBase64: req.screenshotBase64,
-        includeImage,
+        screenshotBase64: seesScreen ? req.screenshotBase64 : undefined,
         sessionId: req.sessionId,
-        signal,
+        signal: req.signal,
+        maxTokens: PLAN_MAX_TOKENS,
+        timeouts: PLAN_TIMEOUTS,
+        onText: (text) => {
+          if (!announced && req.onSummary) {
+            const summary = readStreamedSummary(text);
+            if (summary) {
+              announced = true;
+              req.onSummary(summary);
+            }
+          }
+          return isCompleteJson(text);
+        },
       });
       const plan = parseJsonPlan(out.text);
       const estimated = typeof out.promptTokens !== 'number' || typeof out.completionTokens !== 'number';
       const promptTokens =
         typeof out.promptTokens === 'number'
           ? out.promptTokens
-          : Math.ceil((SYSTEM_PROMPT.length + userContext.length) / 4);
+          : Math.ceil((systemPrompt.length + userContext.length) / 4);
       const completionTokens =
         typeof out.completionTokens === 'number' ? out.completionTokens : Math.max(1, Math.ceil(out.text.length / 4));
       this.recordHealth(providerId, true, Math.max(1, Math.round(performance.now() - started)));
@@ -1994,6 +1886,7 @@ export class AIProviderRegistry {
         totalTokens: promptTokens + completionTokens,
         tokensEst: promptTokens + completionTokens,
         tokensEstimated: estimated,
+        firstTokenMs: out.firstTokenMs,
       };
     } catch (err) {
       if (!req.signal.aborted) {
@@ -2005,8 +1898,6 @@ export class AIProviderRegistry {
         );
       }
       throw err;
-    } finally {
-      cleanup();
     }
   }
 }

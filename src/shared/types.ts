@@ -138,6 +138,10 @@ export interface A11ySnapshot {
   isForeground?: boolean;
   windowBounds?: BoundingBox;
   screen?: { width: number; height: number; scaleFactor?: number };
+  /** The OS refused accessibility access, so an empty node list says nothing about the window. */
+  accessibilityDenied?: boolean;
+  /** Why inspection failed, when it did. */
+  error?: string;
 }
 
 export type ComputerAction =
@@ -251,6 +255,8 @@ export interface ReasoningStepRecord {
   completionTokens: number;
   actions: Array<{ type: string; status: string; durationMs: number; label?: string; error?: string }>;
   verifierNote?: string;
+  /** Where the time of this step went. */
+  timing?: { observeMs: number; modelMs: number; firstTokenMs?: number; actMs: number; settleMs?: number };
 }
 
 export interface RunTelemetryRecord {
