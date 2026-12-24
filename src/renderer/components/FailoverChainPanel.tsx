@@ -24,10 +24,10 @@ const HEALTH_DOT: Record<string, string> = {
 };
 
 const TIER_BADGES: Record<FailoverChainEntry['tier'], { label: string; cls: string }> = {
-  'free-cloud': { label: 'FREE CLOUD', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
-  local: { label: 'LOCAL', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
-  heuristic: { label: 'OFFLINE', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-  paid: { label: 'PAID', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' },
+  'free-cloud': { label: 'free', cls: 'bg-slate-800 text-sky-300 border-transparent' },
+  local: { label: 'local', cls: 'bg-slate-800 text-emerald-300 border-transparent' },
+  heuristic: { label: 'offline', cls: 'bg-slate-800 text-amber-300 border-transparent' },
+  paid: { label: 'paid', cls: 'bg-slate-800 text-sky-300 border-transparent' },
 };
 
 export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
@@ -106,14 +106,14 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
   };
 
   return (
-    <div className="space-y-2.5 text-xs">
-      <div className="flex items-center justify-between bg-slate-900/70 px-3 py-2 rounded-xl border border-slate-800">
+    <div className="panel-stack">
+      <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-900">
         <div className="flex items-center gap-2">
-          <Layers className="w-3.5 h-3.5 text-sky-400" />
+          <Layers className="w-3.5 h-3.5 text-slate-400" />
           <div>
-            <div className="font-semibold text-slate-200">Automatic Free-Model Failover</div>
-            <div className="text-[10px] text-slate-400">
-              Tries enabled models top-to-bottom (most competent → least competent) on errors or rate limits.
+            <div className="font-semibold text-slate-200">Try the next model when one fails</div>
+            <div className="text-xs text-slate-400">
+              From top to bottom.
             </div>
           </div>
         </div>
@@ -131,7 +131,7 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
             aria-label="Enable Automatic Failover"
             checked={autoFailover}
             onChange={(e) => onToggleAutoFailover(e.target.checked)}
-            className="accent-sky-400 w-4 h-4 cursor-pointer"
+            className="accent-sky-500 w-4 h-4 cursor-pointer"
           />
         </div>
       </div>
@@ -140,7 +140,7 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
       <div className="space-y-1.5">
         {chain.map((entry, idx) => {
           const cfg = providerMap.get(entry.providerId);
-          const badge = TIER_BADGES[entry.tier];
+          const badge = (TIER_BADGES[entry.tier] ?? TIER_BADGES.paid);
           const needsKey = Boolean(cfg?.requiresApiKey && !cfg.hasApiKey);
 
           return (
@@ -153,13 +153,13 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
-                <span className="font-mono text-[10px] text-slate-400 w-5 text-center">#{idx + 1}</span>
+                <span className="font-mono text-xs text-slate-400 w-5 text-center">#{idx + 1}</span>
                 <input
                   type="checkbox"
                   aria-label={`Enable ${entry.label}`}
                   checked={entry.enabled}
                   onChange={() => toggleItem(entry.id)}
-                  className="accent-sky-400 cursor-pointer"
+                  className="accent-sky-500 cursor-pointer"
                 />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
@@ -172,7 +172,7 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
                       }`}
                     />
                     <span className="font-medium text-slate-200 truncate">{entry.label}</span>
-                    <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded border ${badge.cls}`}>
+                    <span className={`text-xs font-mono px-1.5 py-0.2 rounded border ${badge.cls}`}>
                       {badge.label}
                     </span>
                     {needsKey && (
@@ -180,14 +180,14 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
                         type="button"
                         onClick={() => onGetKey?.(entry.providerId, cfg?.apiKeyUrl)}
                         title={cfg?.keyHint || 'Open provider page to get an API key'}
-                        className="inline-flex items-center gap-0.5 text-[9px] font-mono px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-colors"
+                        className="inline-flex items-center gap-0.5 text-xs font-mono px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-colors"
                       >
-                        Get Key
+                        Get key
                         <ExternalLink className="w-2.5 h-2.5" />
                       </button>
                     )}
                   </div>
-                  <div className="text-[10px] font-mono text-slate-500 truncate">
+                  <div className="text-xs font-mono text-slate-400 truncate">
                     {entry.providerId} · {entry.model}
                   </div>
                 </div>
@@ -264,7 +264,7 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
               placeholder="Model ID (e.g. llama3.2:3b)"
               value={newModel}
               onChange={(e) => setNewModel(e.target.value)}
-              className="min-w-0 flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 placeholder:text-slate-500"
+              className="min-w-0 flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 placeholder:text-slate-400"
             />
           )}
           {onLoadModels && (
@@ -284,20 +284,20 @@ export const FailoverChainPanel: React.FC<FailoverChainPanelProps> = ({
             placeholder="Custom model ID"
             value={newModel.trim() === '' ? '' : newModel}
             onChange={(e) => setNewModel(e.target.value)}
-            className="col-span-12 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 placeholder:text-slate-500"
+            className="col-span-12 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 placeholder:text-slate-400"
           />
         )}
         <input
           type="text"
-          placeholder="Label (optional)"
+          placeholder="Name"
           value={newLabel}
           onChange={(e) => setNewLabel(e.target.value)}
-          className="col-span-3 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 placeholder:text-slate-500"
+          className="col-span-3 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 placeholder:text-slate-400"
         />
         <button
           type="submit"
           title="Add model to failover chain"
-          className="col-span-1 flex items-center justify-center bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg font-semibold"
+          className="col-span-1 flex items-center justify-center bg-sky-500 hover:bg-sky-400 text-white rounded-lg font-semibold"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>

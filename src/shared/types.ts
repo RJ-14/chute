@@ -707,6 +707,11 @@ export interface SessionStreamEvent {
   pendingQuestion?: AgentQuestion | null;
   promptTokens?: number;
   completionTokens?: number;
+  /** What Chute is doing, in the model's words; other messages are technical progress. */
+  headline?: string;
+  step?: number;
+  /** The app it is happening in. */
+  app?: string;
   /** What `undo` can put back once this run has finished. */
   undoable?: string[];
   /** The run was simulated. */

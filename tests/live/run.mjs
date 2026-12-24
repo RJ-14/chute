@@ -215,8 +215,32 @@ if (exe) {
     await js(`(async () => {
       await window.chute.configureProvider({ id: 'custom-openai', model: 'scripted-vision', baseUrl: 'http://127.0.0.1:${port}/v1' });
       await window.chute.setFailoverChain([{ providerId: 'custom-openai', model: 'scripted-vision', enabled: true }]);
-      await window.chute.updateSettings({ activeProvider: 'custom-openai', dryRun: ${observeOnly}, voiceFeedback: false, autoUpdateEnabled: false, analyticsEnabled: false, mcpServerEnabled: false, verifierEnabled: false });
+      await window.chute.updateSettings({ activeProvider: 'custom-openai', dryRun: ${observeOnly}, voiceFeedback: false, autoUpdateEnabled: false, analyticsEnabled: false, mcpServerEnabled: false, verifierEnabled: false, setupDone: true, confirmRisky: false, autoOrbMode: false });
     })()`);
+  });
+  await check('rolls up into the orb and comes back to the same place', async () => {
+    const box = () => js('[screenX, screenY, outerWidth, outerHeight].join()');
+    const orb = 'document.querySelector("[aria-label^=\'Chute Orb\']")';
+    const settled = async () => {
+      let last;
+      return until(async () => {
+        const now = await box();
+        const same = now === last;
+        last = now;
+        await sleep(150);
+        return same && now;
+      }, 'the window keeps moving');
+    };
+    const bar = await settled();
+    await js(`${orb}.click()`);
+    await until(() => js('document.querySelector("[data-morph=orb]") && outerWidth < 200'), 'no orb');
+    const small = await settled();
+    expect(small !== bar, 'the window did not move');
+    await js(`${orb}.click()`);
+    await until(() => js('document.querySelector("[data-morph=bar] input") && outerWidth > 700'), 'no bar');
+    const back = (await settled()).split(',').map(Number);
+    const off = bar.split(',').map((v, i) => Math.abs(v - back[i]));
+    expect(Math.max(...off) <= 2, `was ${bar}, is ${back}`);
   });
   const idOf = (user, name) => {
     const line = user.split('\n').find((l) => l.includes(name) && /(ax|uia|atspi)-\d+/.test(l));

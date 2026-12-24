@@ -207,8 +207,8 @@ describe('Sentence Chunking, VoiceTtsPanel UI & UTF-8 Hygiene', () => {
       />,
     );
     expect(screen.getByPlaceholderText(/Paste TTS API key/i)).toBeInTheDocument();
-    expect(screen.getByText(/Live Barge-In/i)).toBeInTheDocument();
-    expect(screen.getByText(/Hands-Free Conversation Mode/i)).toBeInTheDocument();
+    expect(screen.getByText(/Interrupt by talking/)).toBeInTheDocument();
+    expect(screen.getByText(/Keep the conversation going/)).toBeInTheDocument();
   });
 
   it('keeps media-src CSP in index.html and has zero UTF-8 mojibake in src/', () => {

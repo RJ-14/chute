@@ -21,6 +21,7 @@ import {
   SessionRecord,
   StoredActionRecord,
 } from '../../shared/types';
+import { describeAction } from '../../shared/describe';
 import { BUILTIN_SKILLS } from '../skills/builtins';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -382,6 +383,19 @@ export class LocalStore {
     return found;
   }
 
+  /** What a run did, in plain words, without the steps that make no sense to repeat. */
+  stepsOfRun(sessionId: string, prompt: string): string[] {
+    const talk = this.listInteractions(sessionId);
+    const from = talk.map((i) => i.role === 'user' && i.content === prompt).lastIndexOf(true);
+    if (from < 0) return [];
+    const next = talk.findIndex((i, at) => at > from && i.role === 'user');
+    const own = new Set(talk.slice(from + 1, next < 0 ? undefined : next).map((i) => i.id));
+    const skip = new Set(['wait', 'move', 'speak', 'ask_user', 'annotate', 'highlight_element']);
+    return this.listActionsForSession(sessionId)
+      .filter((a) => own.has(a.interactionId) && (a.status === 'executed' || a.status === 'simulated') && !skip.has(a.type))
+      .map((a) => describeAction(a.payload));
+  }
+
   updateInteraction(id: string, content: string): void {
     this.db.run('UPDATE interactions SET content = ? WHERE id = ?', [content, id]);
     this.persist();
@@ -485,7 +499,7 @@ export class LocalStore {
   listInteractions(sessionId: string): InteractionRecord[] {
     const stmt = this.db.prepare(
       `SELECT id, session_id, role, content, mode_used, latency_ms, created_at
-       FROM interactions WHERE session_id = ? ORDER BY created_at ASC`,
+       FROM interactions WHERE session_id = ? ORDER BY created_at ASC, rowid ASC`,
     );
     stmt.bind([sessionId]);
     const rows: InteractionRecord[] = [];
@@ -528,7 +542,7 @@ export class LocalStore {
       FROM actions a
       INNER JOIN interactions i ON i.id = a.interaction_id
       WHERE i.session_id = ?
-      ORDER BY a.created_at ASC
+      ORDER BY a.created_at ASC, a.rowid ASC
     `);
     stmt.bind([sessionId]);
     const rows: StoredActionRecord[] = [];

@@ -37,6 +37,7 @@ import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { createOSDriver, OSDriver } from './os/driver';
+import { HudPlacement, isOrb } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
 import { computeCaptureGeometry } from './os/screenGeometry';
 import { AIProviderRegistry } from './ai/providers';
@@ -52,7 +53,7 @@ import { McpClientManager } from './mcp/mcpClient';
 
 let hudWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
-let hudBoundsAnimTimer: ReturnType<typeof setInterval> | null = null;
+let hudPlacement: HudPlacement | undefined;
 let tray: Tray | null = null;
 let isQuitting = false;
 let store: LocalStore;
@@ -186,14 +187,24 @@ function setRunActive(active: boolean): void {
   }
 }
 
+let pointerTimer: NodeJS.Timeout | undefined;
+
 /** Runs one OS input: the target app needs the keyboard, and Chute's own Esc must not stop the run. */
 async function aroundInput(action: ComputerAction, perform: () => Promise<void>): Promise<void> {
   if (hudWindow?.isFocused()) hudWindow.blur();
+  // Chute's window may lie over the very spot it has to click.
+  const pointer = action.type === 'click' || action.type === 'scroll' || action.type === 'drag' || action.type === 'move';
+  if (pointer) hudWindow?.setIgnoreMouseEvents(true);
   const pressesEscape = action.type === 'hotkey' && normalizeHotkey(action.keys).key === 'escape';
   if (pressesEscape) globalShortcut.unregister('Escape');
   try {
     await perform();
   } finally {
+    if (pointer) {
+      clearTimeout(pointerTimer);
+      // The click is delivered a moment after it was sent.
+      pointerTimer = setTimeout(() => hudWindow?.setIgnoreMouseEvents(false), 120);
+    }
     if (pressesEscape && runActive) globalShortcut.register('Escape', () => orchestrator.interrupt());
   }
 }
@@ -211,89 +222,12 @@ async function capturePrimaryScreenBase64(): Promise<string | undefined> {
   return res?.base64;
 }
 
-function getTargetBoundsForLevel(
-  level: HudDisplayLevel,
-  wa: Electron.Rectangle,
-): { x: number; y: number; width: number; height: number } {
-  if (level === 'edge-pill') {
-    const w = 104;
-    const h = 104;
-    return { x: wa.x + wa.width - w - 16, y: wa.y + 18, width: w, height: h };
-  }
-  if (level === 'compact') {
-    const w = 560;
-    const h = 74;
-    return { x: Math.round(wa.x + (wa.width - w) / 2), y: wa.y + 18, width: w, height: h };
-  }
-  const w = 880;
-  const h = 168;
-  return { x: Math.round(wa.x + (wa.width - w) / 2), y: wa.y + 24, width: w, height: h };
-}
-
-function animateHudBounds(
-  target: { x: number; y: number; width: number; height: number },
-  durationMs = 260,
-): void {
-  if (!hudWindow || hudWindow.isDestroyed()) return;
-  if (hudBoundsAnimTimer) {
-    clearInterval(hudBoundsAnimTimer);
-    hudBoundsAnimTimer = null;
-  }
-
-  const start = hudWindow.getBounds();
-  const dx = target.x - start.x;
-  const dy = target.y - start.y;
-  const dw = target.width - start.width;
-  const dh = target.height - start.height;
-
-  if (Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && Math.abs(dw) <= 2 && Math.abs(dh) <= 2) {
-    return;
-  }
-
-  const startedAt = Date.now();
-  hudWindow.setResizable(true);
-
-  hudBoundsAnimTimer = setInterval(() => {
-    if (!hudWindow || hudWindow.isDestroyed()) {
-      if (hudBoundsAnimTimer) clearInterval(hudBoundsAnimTimer);
-      hudBoundsAnimTimer = null;
-      return;
-    }
-    const elapsed = Date.now() - startedAt;
-    const rawT = Math.min(1, elapsed / durationMs);
-    // Ease-out-cubic for silky deceleration into corner / center
-    const ease = 1 - Math.pow(1 - rawT, 3);
-    const next = {
-      x: Math.round(start.x + dx * ease),
-      y: Math.round(start.y + dy * ease),
-      width: Math.max(80, Math.round(start.width + dw * ease)),
-      height: Math.max(64, Math.round(start.height + dh * ease)),
-    };
-    hudWindow.setBounds(next);
-
-    if (rawT >= 1) {
-      if (hudBoundsAnimTimer) clearInterval(hudBoundsAnimTimer);
-      hudBoundsAnimTimer = null;
-      hudWindow.setBounds(target);
-      hudWindow.setResizable(false);
-    }
-  }, 16);
-}
-
 function createHudWindow(): void {
   const display = screen.getPrimaryDisplay();
-  const width = 880;
-  const height = 196;
-  const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2);
-  const y = display.workArea.y + 24;
-
   const appIcon = getAppIcon();
 
   hudWindow = new BrowserWindow({
-    width,
-    height,
-    x,
-    y,
+    ...HudPlacement.initialBounds(store.getSettings().hudLevel, display.workArea),
     icon: appIcon,
     // A panel takes keystrokes without pulling the user's app to the background.
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
@@ -321,6 +255,11 @@ function createHudWindow(): void {
     hudWindow.loadFile(getRendererEntry('index.html'));
   }
 
+  hudPlacement = new HudPlacement(
+    hudWindow,
+    (bounds) => screen.getDisplayMatching(bounds).workArea,
+    () => systemPreferences.getAnimationSettings().prefersReducedMotion,
+  );
   hardenWindow(hudWindow);
   hudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
@@ -387,13 +326,7 @@ function registerShortcuts(): void {
   // Summon / focus Chute HUD
   try {
     globalShortcut.register(settings.globalHotkey, () => {
-      if (!hudWindow) return;
-      if (hudWindow.isVisible()) {
-        hudWindow.focus();
-      } else {
-        hudWindow.show();
-        hudWindow.focus();
-      }
+      showHud('full');
     });
   } catch {
     // Ignore hotkey registration conflict
@@ -458,6 +391,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.SESSION_INTERRUPT, async () => {
     return { ok: orchestrator.interrupt() };
   });
+
+  ipcMain.handle(IPC_CHANNELS.SESSION_UNDO, async () => orchestrator.undoLastRun());
+
+  ipcMain.handle(IPC_CHANNELS.SHORTCUTS_LIST, async () => store.listShortcuts());
+
+  ipcMain.handle(
+    IPC_CHANNELS.SHORTCUTS_SAVE,
+    async (_ev, req: { name: string; sessionId: string; prompt: string }) =>
+      store.saveShortcut({ name: req.name, prompt: req.prompt, steps: store.stepsOfRun(req.sessionId, req.prompt) }),
+  );
+
+  ipcMain.handle(IPC_CHANNELS.SHORTCUTS_DELETE, async (_ev, id: string) => store.deleteShortcut(id));
 
   ipcMain.handle(IPC_CHANNELS.MODE_SET, async (_ev, mode: ExecutionModeId) => {
     return store.updateSettings({ activeMode: mode });
@@ -655,57 +600,13 @@ function registerIpcHandlers(): void {
     return store.getNerdStats(limit ?? 30);
   });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_RESIZE_HUD, async (_ev, expandedOrHeight: boolean | number) => {
-    if (!hudWindow) return;
-    const currentLevel = store.getSettings().hudLevel;
-    const bounds = hudWindow.getBounds();
-    const display = screen.getDisplayMatching(bounds);
-    const wa = display.workArea;
-
-    if (currentLevel === 'edge-pill') {
-      // In minimized Orb mode, expand top-right window cleanly when a Question Card is open
-      const reqH = typeof expandedOrHeight === 'number' ? Math.ceil(expandedOrHeight) : expandedOrHeight ? 280 : 104;
-      const isExpandedOrb = reqH > 124;
-      const w = isExpandedOrb ? 380 : 104;
-      const h = isExpandedOrb ? Math.max(180, Math.min(380, reqH)) : 104;
-      const x = wa.x + wa.width - w - 16;
-      const y = wa.y + 18;
-      hudWindow.setResizable(true);
-      hudWindow.setBounds({ x, y, width: w, height: h });
-      hudWindow.setResizable(false);
-      return;
-    }
-
-    const maxHeight = Math.max(320, Math.min(740, wa.height - 40));
-    const requestedHeight =
-      typeof expandedOrHeight === 'number'
-        ? Math.ceil(expandedOrHeight)
-        : expandedOrHeight
-          ? 620
-          : currentLevel === 'compact'
-            ? 74
-            : 184;
-    const minHeight = currentLevel === 'compact' ? 64 : 140;
-    const nextHeight = Math.max(minHeight, Math.min(maxHeight, requestedHeight));
-    const maxY = wa.y + wa.height - nextHeight;
-    const nextY = Math.max(wa.y, Math.min(bounds.y, maxY));
-
-    if (Math.abs(bounds.height - nextHeight) <= 4 && Math.abs(bounds.y - nextY) <= 4) {
-      return;
-    }
-
-    hudWindow.setResizable(true);
-    hudWindow.setBounds({ x: bounds.x, y: nextY, width: bounds.width, height: nextHeight });
-    hudWindow.setResizable(false);
+  ipcMain.handle(IPC_CHANNELS.WINDOW_RESIZE_HUD, async (_ev, height: number) => {
+    if (Number.isFinite(height)) hudPlacement?.setBarHeight(height);
   });
 
   ipcMain.handle(IPC_CHANNELS.WINDOW_SET_HUD_LEVEL, async (_ev, level: HudDisplayLevel) => {
     const updated = store.updateSettings({ hudLevel: level });
-    if (hudWindow) {
-      const display = screen.getDisplayMatching(hudWindow.getBounds());
-      const target = getTargetBoundsForLevel(level, display.workArea);
-      animateHudBounds(target, level === 'edge-pill' ? 280 : 240);
-    }
+    await hudPlacement?.setLevel(level);
     return updated;
   });
 
@@ -943,7 +844,9 @@ async function bootstrap(): Promise<void> {
         hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, event);
       },
       onOverlayUpdate: (state) => {
-        overlayWindow?.webContents.send(IPC_CHANNELS.OVERLAY_UPDATE, state);
+        // The bar already shows the words; captions are for when only the orb is there.
+        const barVisible = Boolean(hudWindow?.isVisible()) && !isOrb(store.getSettings().hudLevel);
+        overlayWindow?.webContents.send(IPC_CHANNELS.OVERLAY_UPDATE, barVisible ? { ...state, caption: undefined } : state);
       },
     },
     skillManager,
@@ -967,15 +870,12 @@ async function bootstrap(): Promise<void> {
   void telemetry.trackStartupAndInstallerSummary(systemIntegration.getLaunchAtStartup());
 }
 
-function setHudLevelFromMain(level: HudDisplayLevel): void {
-  const updated = store.updateSettings({ hudLevel: level });
+/** The page plays the transition and moves the window at the right moment, so it only gets told what is wanted. */
+function showHud(level: HudDisplayLevel): void {
   if (!hudWindow) return;
-  const display = screen.getDisplayMatching(hudWindow.getBounds());
-  const target = getTargetBoundsForLevel(level, display.workArea);
-  hudWindow.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, updated);
+  hudWindow.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, { ...store.getSettings(), hudLevel: level });
   hudWindow.show();
-  hudWindow.focus();
-  animateHudBounds(target, level === 'edge-pill' ? 280 : 240);
+  if (!isOrb(level)) hudWindow.focus();
 }
 
 function buildTrayMenu(): Menu {
@@ -983,21 +883,11 @@ function buildTrayMenu(): Menu {
   return Menu.buildFromTemplate([
     { label: `Chute v${app.getVersion()}`, enabled: false },
     { type: 'separator' },
-    {
-      label: 'Show Full HUD',
-      click: () => setHudLevelFromMain('full'),
-    },
-    {
-      label: 'Compact Command Bar',
-      click: () => setHudLevelFromMain('compact'),
-    },
-    {
-      label: 'Minimize to Animated Orb',
-      click: () => setHudLevelFromMain('edge-pill'),
-    },
+    { label: 'Open Chute', click: () => showHud('full') },
+    { label: 'Shrink to the orb', click: () => showHud('edge-pill') },
     { type: 'separator' },
     {
-      label: settings.dryRun ? 'Switch to LIVE Control' : 'Switch to DRY-RUN Preview',
+      label: settings.dryRun ? 'Let Chute click and type' : 'Preview only, no clicks',
       click: () => {
         const updated = store.updateSettings({ dryRun: !settings.dryRun });
         hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, updated);
@@ -1034,12 +924,7 @@ function createSystemTray(): void {
       createHudWindow();
       return;
     }
-    if (hudWindow.isVisible()) {
-      hudWindow.focus();
-    } else {
-      hudWindow.show();
-      hudWindow.focus();
-    }
+    showHud('full');
   });
 }
 
@@ -1063,10 +948,7 @@ app.on('before-quit', () => {
 });
 
 app.on('will-quit', () => {
-  if (hudBoundsAnimTimer) {
-    clearInterval(hudBoundsAnimTimer);
-    hudBoundsAnimTimer = null;
-  }
+  hudPlacement?.dispose();
   updater?.stopBackgroundSchedule();
   void mcpServer?.stop();
   mcpClient?.disposeAll();

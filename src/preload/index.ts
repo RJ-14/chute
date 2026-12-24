@@ -174,8 +174,7 @@ const api: ChuteBridgeAPI = {
     ipcRenderer.invoke(CHANNELS.HISTORY_DELETE_SESSION, sessionId),
   getMetricsSummary: () => ipcRenderer.invoke(CHANNELS.METRICS_SUMMARY),
   getNerdStats: (limit?: number) => ipcRenderer.invoke(CHANNELS.METRICS_NERD_STATS, limit),
-  resizeHud: (expandedOrHeight: boolean | number) =>
-    ipcRenderer.invoke(CHANNELS.WINDOW_RESIZE_HUD, expandedOrHeight),
+  resizeHud: (height: number) => ipcRenderer.invoke(CHANNELS.WINDOW_RESIZE_HUD, height),
   setHudLevel: (level: HudDisplayLevel) =>
     ipcRenderer.invoke(CHANNELS.WINDOW_SET_HUD_LEVEL, level),
   toggleHideHud: () => ipcRenderer.invoke(CHANNELS.WINDOW_TOGGLE_HIDE),
