@@ -1,0 +1,152 @@
+import React, { useState } from 'react';
+import { ArrowUp, Menu, Mic, Square, VolumeX, X } from 'lucide-react';
+import { VoiceTranscript } from '../components/VoiceTranscript';
+import { useChuteStore } from '../store/useChuteStore';
+
+interface CommandRowProps {
+  input: string;
+  setInput: (text: string) => void;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  toggleVoice: () => void;
+  showSteps: boolean;
+  onToggleSteps: () => void;
+}
+
+/** The one line that is always there: say or type something, see what is happening, stop it. */
+export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps }) => {
+  const {
+    settings, status, statusMessage, run, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel,
+    updateState, sendCommand, steerSession, interrupt, stopSpeaking, setExpandedPanel, updateSettings, installUpdateNow,
+  } = useChuteStore();
+  const [noting, setNoting] = useState(false);
+  const busy = status === 'thinking' || status === 'acting';
+  const voice = isListeningVoice || Boolean(voiceTranscript) || Boolean(voiceNotice);
+  const typing = !busy || noting;
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text) return;
+    setInput('');
+    setNoting(false);
+    if (busy) void steerSession(text, false);
+    else {
+      if (expandedPanel !== 'none') setExpandedPanel('none');
+      void sendCommand(text);
+    }
+  };
+
+  const step = run?.steps.at(-1);
+  const count = run?.steps.length ?? 0;
+
+  return (
+    <form onSubmit={submit} className="drag-region flex min-h-16 items-center gap-2 py-2 pl-[72px] pr-3">
+      {isListeningVoice || (voice && !busy) ? (
+        <VoiceTranscript />
+      ) : typing ? (
+        <input
+          ref={inputRef}
+          type="text"
+          autoFocus={noting}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          aria-label={busy ? 'Note for Chute' : 'What should Chute do?'}
+          placeholder={busy ? 'What should Chute do differently?' : 'What should I do?'}
+          className="no-drag h-10 min-w-0 flex-1 bg-transparent text-[17px] text-slate-50 placeholder:text-slate-400 focus:outline-none"
+        />
+      ) : (
+        <button type="button" onClick={onToggleSteps} aria-expanded={showSteps} title={showSteps ? 'Hide the steps' : 'Show the steps'} className="no-drag min-w-0 flex-1 text-left">
+          <span role="status" className="block truncate text-[17px] text-slate-50">
+            {settings.verbosity === 'minimal' ? 'Working on it' : settings.verbosity === 'detailed' ? statusMessage : (step?.headline ?? 'Looking at the screen')}
+          </span>
+          <span className="block truncate text-[13px] text-slate-400">
+            {[count > 0 && `Step ${count}`, run?.app && `in ${run.app}`, settings.dryRun && 'preview only'].filter(Boolean).join(', ') || run?.prompt}
+          </span>
+        </button>
+      )}
+
+      <div className="no-drag flex shrink-0 items-center gap-1">
+        {settings.dryRun && !busy && !voice && (
+          <button type="button" className="btn-quiet text-amber-300" title="Chute only shows what it would do. Click to let it click and type." onClick={() => void updateSettings({ dryRun: false })}>
+            Preview only
+          </button>
+        )}
+        {updateState?.status === 'downloaded' && !busy && (
+          <button type="button" className="btn-quiet" title={`Restart into version ${updateState.availableVersion ?? ''}`} onClick={() => void installUpdateNow()}>
+            Update
+          </button>
+        )}
+        {isSpeaking && (
+          <button type="button" className="btn-icon" aria-label="Stop speaking" title="Stop speaking" onClick={stopSpeaking}>
+            <VolumeX className="h-5 w-5" />
+          </button>
+        )}
+        {busy && !isListeningVoice && (
+          <>
+            {noting ? (
+              <>
+                {input.trim() && (
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    title="Drop the current step and do this instead"
+                    onClick={() => {
+                      void steerSession(input, true);
+                      setInput('');
+                      setNoting(false);
+                    }}
+                  >
+                    Change now
+                  </button>
+                )}
+                <button type="submit" className="btn" disabled={!input.trim()}>
+                  Add
+                </button>
+                <button type="button" className="btn-icon" aria-label="Close note" onClick={() => setNoting(false)}>
+                  <X className="h-5 w-5" />
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn-quiet" onClick={() => setNoting(true)}>
+                Add a note
+              </button>
+            )}
+          </>
+        )}
+        {!noting && !pendingQuestion && (
+          <button
+            type="button"
+            onClick={toggleVoice}
+            aria-label={isListeningVoice ? 'Stop voice input' : 'Start voice input'}
+            title={isListeningVoice ? 'Done talking' : 'Talk'}
+            className={isListeningVoice ? 'btn-primary' : 'btn-icon'}
+          >
+            {isListeningVoice ? 'Send now' : <Mic className="h-5 w-5" />}
+          </button>
+        )}
+        {busy && (
+          <button type="button" className="btn" onClick={() => void interrupt()}>
+            <Square className="h-3.5 w-3.5 fill-current" /> Stop
+          </button>
+        )}
+        {!busy && !voice && input.trim() && (
+          <button type="submit" className="btn-primary px-2.5" aria-label="Send command" title="Send">
+            <ArrowUp className="h-5 w-5" />
+          </button>
+        )}
+        {!busy && !isListeningVoice && (
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label={expandedPanel === 'none' ? 'Open activity and settings' : 'Close panel'}
+            aria-expanded={expandedPanel !== 'none'}
+            title={expandedPanel === 'none' ? 'Activity and settings' : 'Close'}
+            onClick={() => setExpandedPanel(expandedPanel === 'none' ? 'activity' : 'none')}
+          >
+            {expandedPanel === 'none' ? <Menu className="h-5 w-5" /> : <X className="h-5 w-5" />}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+};

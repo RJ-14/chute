@@ -42,6 +42,7 @@
     "package:dir": "pnpm build && electron-builder --dir"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
     "electron-updater": "^6.8.11",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

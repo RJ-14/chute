@@ -145,6 +145,8 @@ export interface SendCommandResponse {
   /** The run ended without reaching the goal (step limit, repeated failures). */
   incomplete?: boolean;
   savedFiles?: string[];
+  /** What `undoLastRun` can put back. */
+  undoable?: string[];
   usedProviderId?: ProviderId;
   usedModel?: string;
   usedModelLabel?: string;
@@ -214,7 +216,7 @@ export interface ChuteBridgeAPI {
   deleteSession: (sessionId: string) => Promise<{ ok: boolean }>;
   getMetricsSummary: () => Promise<ModeLatencySummary[]>;
   getNerdStats: (limit?: number) => Promise<NerdStatsSummary>;
-  resizeHud: (expandedOrHeight: boolean | number) => Promise<void>;
+  resizeHud: (height: number) => Promise<void>;
   setHudLevel: (level: HudDisplayLevel) => Promise<AppSettings>;
   toggleHideHud: () => Promise<void>;
   listTtsVoices: () => Promise<TtsVoiceOption[]>;

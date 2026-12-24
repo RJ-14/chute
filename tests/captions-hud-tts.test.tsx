@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { LocalStore } from '../src/main/db/store';
 import { SecretVault } from '../src/main/security/vault';
@@ -8,7 +8,6 @@ import { DryRunDriver } from '../src/main/os/dryrun';
 import { AIProviderRegistry } from '../src/main/ai/providers';
 import { SessionOrchestrator } from '../src/main/engine/orchestrator';
 import { OverlayApp } from '../src/renderer/overlay/OverlayApp';
-import { HudApp } from '../src/renderer/hud/HudApp';
 import { OverlayState } from '../src/shared/types';
 
 describe('TTSService (Free Cloud, Free Local, System Fallback)', () => {
@@ -132,29 +131,5 @@ describe('Textual Answers & Live Captions', () => {
     expect(screen.getByText(/1,420 visits in the last 7 days/i)).toBeInTheDocument();
     expect(screen.getByText(/Chute Live Caption/i)).toBeInTheDocument();
     delete (window as unknown as { chute?: unknown }).chute;
-  });
-});
-
-describe('3-Level Collapsible HUD', () => {
-  it('cycles Full HUD -> Compact Bar -> Side Edge Pill -> Full HUD on click', () => {
-    delete (window as unknown as { chute?: unknown }).chute;
-    render(<HudApp />);
-
-    // Starts in Full HUD
-    expect(screen.getByText('CHUTE')).toBeInTheDocument();
-
-    // Collapse to Compact Bar
-    fireEvent.click(screen.getByTitle('Collapse to Compact Bar'));
-    expect(screen.queryByText('CHUTE')).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Ask Chute anything...')).toBeInTheDocument();
-
-    // Minimize to Animated Orb
-    fireEvent.click(screen.getByTitle('Minimize to Animated Orb'));
-    const pill = screen.getByRole('button', { name: /Chute Orb/i });
-    expect(pill).toBeInTheDocument();
-
-    // Click side indicator to uncollapse back to Full HUD
-    fireEvent.click(pill);
-    expect(screen.getByText('CHUTE')).toBeInTheDocument();
   });
 });

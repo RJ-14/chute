@@ -1040,7 +1040,7 @@ export class SessionOrchestrator {
               asksBeforeRisk,
               onSummary: (summary) => {
                 streamedSummary = summary;
-                if (!signal.aborted) emit({ status: 'thinking', message: summary });
+                if (!signal.aborted) emit({ status: 'thinking', message: summary, headline: summary, step, app: a11ySnapshot?.processName });
               },
               onAction: (action) => {
                 if (signal.aborted || stepController.signal.aborted) return false;
@@ -1102,6 +1102,9 @@ export class SessionOrchestrator {
           interactionId,
           status: this.pendingQuestion ? 'question' : plan.actions.length > 0 ? 'acting' : 'thinking',
           message: plan.summary,
+          headline: plan.summary,
+          step,
+          app: a11ySnapshot?.processName,
           ttfaMs: firstTtfaMs,
           usedModelLabel: plan.usedModelLabel,
           failoverUsed: plan.failoverUsed,
@@ -1198,6 +1201,8 @@ export class SessionOrchestrator {
           emit({
             status: 'thinking',
             message: 'Checking the result...',
+            headline: 'Checking the result',
+            step: step + 0.5,
           });
 
           const after = await this.observe(modeDef, carriedSnapshot);
@@ -1345,6 +1350,7 @@ export class SessionOrchestrator {
         totalMs,
         actionsCount: totalExecutedCount,
         savedFiles: savedFiles.length > 0 ? savedFiles : undefined,
+        undoable: this.undo.labels(),
         incomplete: incomplete || undefined,
         stepsExecuted,
         usedProviderId: lastUsedProviderId,

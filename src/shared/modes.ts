@@ -17,7 +17,7 @@ export const EXECUTION_MODES: Record<ExecutionModeId, ModeDefinition> = {
   },
   'live-stream': {
     id: 'live-stream',
-    name: 'Live Stream (Skydive)',
+    name: 'Live Stream',
     shortName: 'Live Stream',
     tagline: 'Continuous video + raw audio barge-in',
     description:
