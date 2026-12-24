@@ -28,8 +28,6 @@ jobs:
         include:
           - os: windows-latest
             pkg_cmd: pnpm package:win
-          - os: macos-latest
-            pkg_cmd: pnpm package:mac
           - os: ubuntu-latest
             pkg_cmd: pnpm package:linux
     runs-on: ${{ matrix.os }}
@@ -53,15 +51,14 @@ jobs:
           if-no-files-found: error
           path: |
             release/*.exe
-            release/*.dmg
-            release/*.zip
             release/*.AppImage
             release/*.deb
             release/*.yml
             release/*.blockmap
             !release/builder-debug.yml
 
-  # One step for all systems, so a release never appears without its macOS or Windows installer.
+  # A draft nobody sees yet. scripts/release-mac.mjs tests and adds the Mac app, then makes it public,
+  # so a release never appears without one of its systems.
   publish:
     needs: build
     runs-on: ubuntu-latest
@@ -77,6 +74,7 @@ jobs:
           tag_name: ${{ inputs.tag || github.ref_name }}
           name: Chute ${{ inputs.tag || github.ref_name }} (Experimental Alpha)
           prerelease: true
+          draft: true
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
