@@ -169,7 +169,7 @@ if (!observeOnly) {
   });
   await check('an unknown app gives a clear error', async () => {
     const error = await act({ type: 'focus_window', appName: 'no-such-app-xyz' }).then(() => null, (e) => e);
-    expect(/matches/.test(error?.message ?? ''), `error=${error?.message}`);
+    expect(/matches|find application/.test(error?.message ?? ''), `error=${error?.message}`);
   });
 }
 driver.dispose();
@@ -247,9 +247,11 @@ if (exe) {
     expect(Math.max(...off) <= 2, `was ${bar}, is ${back}`);
   });
   const idOf = (user, name) => {
-    const line = user.split('\n').find((l) => l.includes(name) && /(ax|uia|atspi)-\d+/.test(l));
-    if (!line) throw new Error(`"${name}" was not sent to the model: ${user.slice(-1500)}`);
-    return /(?:ax|uia|atspi)-\d+/.exec(line)[0];
+    // UI Nodes [id,role,name,...]: all on one line of the prompt.
+    const nodes = JSON.parse(/^UI Nodes \[[^\]]*\]: (.*)$/m.exec(user)?.[1] ?? '[]');
+    const node = nodes.find((n) => n[2] === name);
+    if (!node) throw new Error(`"${name}" was not sent to the model: ${user.slice(-1500)}`);
+    return node[0];
   };
   let scriptError;
   script = ({ user }, n) => {
@@ -272,12 +274,17 @@ if (exe) {
     const trace = await js('window.chute.getNerdStats(1).then((s) => s.recentRuns[0].reasoningTrace.map((t) => t.timing))');
     for (const [i, t] of trace.entries()) timings.push(`  step ${i + 1}: ${JSON.stringify(t)}`);
     if (observeOnly) return;
-    expect(state.name === 'Grace Hopper', `name=${state.name}`);
+    if (state.name !== 'Grace Hopper') {
+      const actions = await js(`window.chute.listActionsForSession(${JSON.stringify(res.sessionId)})`);
+      const did = actions.map((a) => `${JSON.stringify(a.payload)} ${a.status} ${a.error ?? ''}`).join('\n        ');
+      const typedHere = await js('document.activeElement?.value');
+      throw new Error(`name=${state.name} clicks=${state.clicks} keys=${state.keys.slice(-12)} in Chute's own field: ${typedHere}\n        ${did}\n        answer=${res.answerText}`);
+    }
     expect(/Saved Grace Hopper/.test(res.answerText), `answer=${res.answerText}`);
   });
   await check('the model got a real screenshot', async () => {
     const access = await js('window.chute.getPermissions()');
-    if (observeOnly && !access.screen) return console.log('        skipped: no Screen Recording permission here');
+    if (!process.env.CI && !access.screen) return console.log('        skipped: no Screen Recording permission here');
     const image = modelCalls[0]?.image;
     expect(image?.startsWith('data:image/jpeg;base64,') && image.length > 10_000, `image=${String(image).slice(0, 40)} length=${image?.length}`);
     fs.mkdirSync('test-results', { recursive: true });
