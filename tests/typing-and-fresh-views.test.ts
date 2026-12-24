@@ -259,4 +259,173 @@ describe('Fast Clipboard-Paste Typing & Fresh Post-Navigation Views (v0.5.2)', (
     },
     15_000,
   );
+
+  it('emits live Thinking & failover progress messages instead of freezing on Observing updated screen', async () => {
+    const store = new LocalStore(null);
+    await store.init();
+    const vault = new SecretVault(null);
+    vault.setSecret('apiKey:opencode-go', 'oc-test');
+    vault.setSecret('apiKey:groq-free', 'gsk-test');
+    store.updateSettings({
+      activeMode: 'hybrid',
+      activeProvider: 'opencode-go',
+      autoFailover: true,
+      dryRun: false,
+      verifierEnabled: false,
+    });
+    const providers = new AIProviderRegistry(
+      vault,
+      store,
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes('opencode.ai')) {
+          return new Response('server error', { status: 500 });
+        }
+        return makeJsonResponse({ summary: 'Recovered via Groq', done: true, actions: [] });
+      }) as unknown as typeof fetch,
+    );
+    providers.setFailoverChain([
+      {
+        id: 'oc-1',
+        providerId: 'opencode-go',
+        model: 'glm-5.4',
+        label: 'GLM-5.4',
+        tier: 'paid',
+        competenceRank: 1,
+        enabled: true,
+      },
+      {
+        id: 'gr-1',
+        providerId: 'groq-free',
+        model: 'openai/gpt-oss-120b',
+        label: 'Groq Fast',
+        tier: 'free-cloud',
+        competenceRank: 2,
+        enabled: true,
+      },
+    ]);
+
+    const messages: string[] = [];
+    const driver = new SequenceDriver([
+      {
+        platform: 'win32',
+        windowTitle: 'Reddit - Chrome',
+        processName: 'chrome',
+        isForeground: true,
+        capturedAt: Date.now(),
+        captureDurationMs: 5,
+        nodes: [],
+      },
+    ]);
+    const orchestrator = new SessionOrchestrator(store, driver, providers, {
+      onSessionEvent: (ev) => {
+        if (ev.message) messages.push(ev.message);
+      },
+    });
+    const res = await orchestrator.runCommand({ prompt: 'Check Reddit', mode: 'hybrid', dryRun: false });
+    expect(res.status).toBe('completed');
+    expect(messages.some((m) => m.includes('Thinking with GLM-5.4'))).toBe(true);
+    expect(messages.some((m) => m.includes('failing over'))).toBe(true);
+    expect(messages.some((m) => m.includes('Thinking with Groq Fast'))).toBe(true);
+  });
+
+  it('caps consecutive cloud failures at 4 before falling back to offline heuristic', async () => {
+    const store = new LocalStore(null);
+    await store.init();
+    const vault = new SecretVault(null);
+    vault.setSecret('apiKey:opencode-go', 'oc-test');
+    const mockFetch = vi.fn(async () => new Response('down', { status: 503 }));
+    const providers = new AIProviderRegistry(vault, store, mockFetch as unknown as typeof fetch);
+    providers.setFailoverChain([
+      { id: 'c1', providerId: 'opencode-go', model: 'glm-5.4', label: 'M1', tier: 'paid', competenceRank: 1, enabled: true },
+      { id: 'c2', providerId: 'opencode-go', model: 'kimi-k3.2-flash', label: 'M2', tier: 'paid', competenceRank: 2, enabled: true },
+      { id: 'c3', providerId: 'opencode-go', model: 'minimax-m4', label: 'M3', tier: 'paid', competenceRank: 3, enabled: true },
+      { id: 'c4', providerId: 'opencode-go', model: 'deepseek-v4.1-flash', label: 'M4', tier: 'paid', competenceRank: 4, enabled: true },
+      { id: 'c5', providerId: 'opencode-go', model: 'longcat-2.5', label: 'M5', tier: 'paid', competenceRank: 5, enabled: true },
+      { id: 'c6', providerId: 'opencode-go', model: 'glm-5.3', label: 'M6', tier: 'paid', competenceRank: 6, enabled: true },
+      { id: 'h1', providerId: 'demo-instant', model: 'local-fast-router-v1', label: 'Offline', tier: 'heuristic', competenceRank: 7, enabled: true },
+    ]);
+
+    const res = await providers.planWithFailover(
+      { prompt: 'scroll down', mode: 'fast-path', signal: new AbortController().signal },
+      { autoFailover: true },
+    );
+    expect(res.usedProviderId).toBe('demo-instant');
+    expect(res.attempts.filter((a) => a.status === 'failed').length).toBe(4);
+    expect(res.attempts.some((a) => a.label === 'M5' && a.status === 'skipped')).toBe(true);
+    expect(res.attempts.some((a) => a.label === 'M6' && a.status === 'skipped')).toBe(true);
+  });
+
+  it('does not hang when screenshot capture promise stalls indefinitely', async () => {
+    const store = new LocalStore(null);
+    await store.init();
+    const vault = new SecretVault(null);
+    vault.setSecret('apiKey:groq-free', 'gsk-test');
+    store.updateSettings({
+      activeMode: 'hybrid',
+      activeProvider: 'groq-free',
+      autoFailover: false,
+      dryRun: false,
+      verifierEnabled: false,
+    });
+    const driver = new SequenceDriver([
+      {
+        platform: 'win32',
+        windowTitle: 'Test - Chrome',
+        processName: 'chrome',
+        isForeground: true,
+        capturedAt: Date.now(),
+        captureDurationMs: 5,
+        nodes: [],
+      },
+    ]);
+    const orchestrator = new SessionOrchestrator(
+      store,
+      driver,
+      new AIProviderRegistry(
+        vault,
+        store,
+        vi.fn(async () => makeJsonResponse({ summary: 'Proceeded without hanging', done: true, actions: [] })) as unknown as typeof fetch,
+      ),
+      {
+        captureTimeoutMs: 60,
+        captureScreenshotWithMeta: () => new Promise(() => {}),
+      },
+    );
+
+    const res = await orchestrator.runCommand({ prompt: 'Do task', mode: 'hybrid', dryRun: false });
+    expect(res.status).toBe('completed');
+    expect(res.summary).toBe('Proceeded without hanging');
+  });
+
+  it('compacts older previousSteps (>3 steps back) to keep multi-step prompts bounded', async () => {
+    const store = new LocalStore(null);
+    await store.init();
+    const vault = new SecretVault(null);
+    vault.setSecret('apiKey:groq-free', 'gsk-test');
+    let sentBody = '';
+    const providers = new AIProviderRegistry(
+      vault,
+      store,
+      vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) => {
+        sentBody = String(init?.body || '');
+        return makeJsonResponse({ summary: 'Done', done: true, actions: [] });
+      }) as unknown as typeof fetch,
+    );
+
+    const driver = new SequenceDriver([]);
+    await providers.plan('groq-free', {
+      prompt: 'Summarize',
+      mode: 'fast-path',
+      signal: new AbortController().signal,
+      previousSteps: [
+        'OLD_STEP_1_' + 'A'.repeat(1500),
+        'STEP_2_' + 'B'.repeat(200),
+        'STEP_3_' + 'C'.repeat(200),
+        'RECENT_STEP_4_' + 'D'.repeat(800),
+      ],
+    });
+    expect(driver.executed).toEqual([]);
+    expect(sentBody).not.toContain('A'.repeat(500));
+    expect(sentBody).toContain('D'.repeat(800));
+  });
 });

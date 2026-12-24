@@ -556,7 +556,14 @@ function buildUserContext(req: PlanRequest): string {
     );
   }
   if (req.previousSteps && req.previousSteps.length > 0) {
-    parts.push(`Completed Previous Steps:\n${req.previousSteps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
+    const total = req.previousSteps.length;
+    const compacted = req.previousSteps.map((s, i) => {
+      const isRecent = i >= total - 3;
+      const limit = isRecent ? 2200 : 260;
+      const trimmed = s.length > limit ? `${s.slice(0, limit)}…` : s;
+      return `${i + 1}. ${trimmed}`;
+    });
+    parts.push(`Completed Previous Steps:\n${compacted.join('\n')}`);
   }
   if (req.a11y?.openWindows && req.a11y.openWindows.length > 0) {
     parts.push(
@@ -1042,7 +1049,11 @@ export class AIProviderRegistry {
    */
   async planWithFailover(
     req: PlanRequest,
-    options?: { autoFailover?: boolean; preferredProviderId?: ProviderId },
+    options?: {
+      autoFailover?: boolean;
+      preferredProviderId?: ProviderId;
+      onProgress?: (message: string) => void;
+    },
   ): Promise<FailoverPlanResult> {
     const autoFailover = options?.autoFailover ?? true;
     const preferredProviderId = options?.preferredProviderId;
@@ -1078,6 +1089,8 @@ export class AIProviderRegistry {
 
     const attempts: FailoverAttempt[] = [];
     const providerMap = new Map(this.listProviders().map((p) => [p.id, p]));
+    const MAX_CLOUD_FAILURES = 4;
+    let cloudFailures = 0;
 
     for (let i = 0; i < enabledChain.length; i++) {
       if (req.signal.aborted) {
@@ -1106,6 +1119,7 @@ export class AIProviderRegistry {
               : 2200;
             await new Promise((r) => setTimeout(r, waitMs));
             if (!req.signal.aborted) {
+              options?.onProgress?.(`Rate-limited — retrying ${retryEntry.label}...`);
               const retryStart = performance.now();
               try {
                 const retryPlan = await this.planSingle(
@@ -1170,6 +1184,25 @@ export class AIProviderRegistry {
         continue;
       }
 
+      // Cap real cloud failures so long failover chains don't hang for minutes
+      if (
+        cloudFailures >= MAX_CLOUD_FAILURES &&
+        entry.providerId !== 'ollama-local' &&
+        entry.providerId !== 'demo-instant'
+      ) {
+        attempts.push({
+          entryId: entry.id,
+          providerId: entry.providerId,
+          model: entry.model,
+          label: entry.label,
+          status: 'skipped',
+          latencyMs: 0,
+          reason: `Skipped after ${MAX_CLOUD_FAILURES} cloud failures`,
+        });
+        continue;
+      }
+
+      options?.onProgress?.(`Thinking with ${entry.label}...`);
       const attemptStart = performance.now();
       try {
         const plan = await this.planSingle(entry.providerId, req, entry.model, entry.baseUrl || cfg?.baseUrl);
@@ -1208,6 +1241,10 @@ export class AIProviderRegistry {
         } else if (/401|403|404|not valid json/i.test(reason)) {
           this.providerCooldownUntil.set(cooldownKey, Date.now() + 60_000);
         }
+        if (entry.providerId !== 'ollama-local' && entry.providerId !== 'demo-instant') {
+          cloudFailures++;
+        }
+        options?.onProgress?.(`${entry.label} failed (${reason.slice(0, 60)}) — failing over...`);
         attempts.push({
           entryId: entry.id,
           providerId: entry.providerId,
@@ -1415,7 +1452,7 @@ export class AIProviderRegistry {
     }
     if (providerId === 'opencode-go' || providerId === 'opencode-zen') {
       let found = this.findModelOption(providerId, model);
-      if (!found) {
+      if (!found && !this.modelListCache.has(providerId)) {
         await this.listModelsForProvider(providerId).catch(() => []);
         found = this.findModelOption(providerId, model);
       }
@@ -1913,9 +1950,17 @@ export class AIProviderRegistry {
     const userContext = buildUserContext(req);
     const includeImage = req.mode !== 'fast-path' && Boolean(req.screenshotBase64) && cfg.supportsLiveAudioVideo;
 
-    // Enforce per-provider timeout so a stalled cloud API never blocks failover
-    const slowProviders: ProviderId[] = ['opencode-go', 'opencode-zen', 'anthropic', 'openai-realtime', 'openrouter-free'];
-    const timeoutMs = providerId === 'ollama-local' ? 25_000 : slowProviders.includes(providerId) ? 20_000 : 12_000;
+    // Enforce per-provider timeout so a stalled cloud API never blocks failover,
+    // while giving reasoning/multimodal models enough room to complete Step 2+.
+    const slowProviders: ProviderId[] = [
+      'opencode-go',
+      'opencode-zen',
+      'anthropic',
+      'openai-realtime',
+      'openrouter-free',
+      'gemini-pro',
+    ];
+    const timeoutMs = providerId === 'ollama-local' ? 30_000 : slowProviders.includes(providerId) ? 35_000 : 15_000;
     const { signal, cleanup } = this.makeTimeoutSignal(req.signal, timeoutMs, cfg.name);
     const started = performance.now();
 

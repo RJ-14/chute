@@ -31,6 +31,7 @@ export interface OrchestratorHooks {
   captureScreenshotWithMeta?: (
     windowBounds?: BoundingBox,
   ) => Promise<{ base64: string; geometry: ScreenGeometry } | undefined>;
+  captureTimeoutMs?: number;
   openFile?: (filePath: string) => Promise<string | void>;
   documentsDir?: string;
 }
@@ -47,6 +48,33 @@ function normalizeLabel(s: string): string {
     .replace(/\b(menu|button|link|icon|tab|item|field|input|dropdown|toggle|checkbox)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+}
+
+function withSoftTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(fallback);
+      }
+    }, ms);
+    promise
+      .then((val) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(fallback);
+        }
+      });
+  });
 }
 
 function computeScreenFingerprint(snapshot?: A11ySnapshot): string {
@@ -160,8 +188,8 @@ export class SessionOrchestrator {
         .replace(/\n\s*\n+/g, '\n')
         .trim();
 
-      const linksSection = linkMatches.length > 0 ? `\nLINKS:\n${linkMatches.join('\n')}` : '';
-      return `${cleaned.slice(0, 3200)}${linksSection}`.slice(0, 4200);
+      const linksSection = linkMatches.length > 0 ? `\nLINKS:\n${linkMatches.slice(0, 12).join('\n')}` : '';
+      return `${cleaned.slice(0, 2000)}${linksSection}`.slice(0, 2600);
     } finally {
       clearTimeout(timer);
     }
@@ -380,23 +408,47 @@ export class SessionOrchestrator {
         const liveSteering = this.liveSteeringQueue.splice(0, this.liveSteeringQueue.length);
 
         // Phase 1: Mode-aware context capture (A11y first so screenshot targets exact active monitor)
+        const captureTimeout = this.hooks.captureTimeoutMs ?? 4500;
+        const a11yTimeout = this.hooks.captureTimeoutMs ?? 5500;
+        if (settings.verbosity !== 'minimal' || step === 1) {
+          emit({
+            status: 'thinking',
+            message:
+              liveSteering.length > 0
+                ? `Step ${step}: Applying live user steering ("${liveSteering[0]}")...`
+                : verifierFeedback
+                  ? `Step ${step}: Acting on verifier steering...`
+                  : step > 1
+                    ? `Step ${step}: Observing updated screen...`
+                    : 'Gathering context...',
+          });
+        }
+
         let a11ySnapshot: A11ySnapshot | undefined;
         let screenshotBase64 = step === 1 ? req.screenshotBase64 : undefined;
         let screenGeometry: ScreenGeometry | undefined;
 
         if (modeDef.usesAccessibilityTree) {
-          a11ySnapshot = await this.osDriver.inspectA11yTree();
+          a11ySnapshot = await withSoftTimeout(this.osDriver.inspectA11yTree(), a11yTimeout, undefined);
           if (signal.aborted) throw new Error('Interrupted');
         }
         if (modeDef.usesVideoStream && !screenshotBase64) {
           if (this.hooks.captureScreenshotWithMeta) {
-            const res = await this.hooks.captureScreenshotWithMeta(a11ySnapshot?.windowBounds);
+            const res = await withSoftTimeout(
+              this.hooks.captureScreenshotWithMeta(a11ySnapshot?.windowBounds),
+              captureTimeout,
+              undefined,
+            );
             if (res) {
               screenshotBase64 = res.base64;
               screenGeometry = res.geometry;
             }
           } else if (this.hooks.captureScreenshotBase64) {
-            screenshotBase64 = await this.hooks.captureScreenshotBase64();
+            screenshotBase64 = await withSoftTimeout(
+              this.hooks.captureScreenshotBase64(),
+              captureTimeout,
+              undefined,
+            );
           }
           if (signal.aborted) throw new Error('Interrupted');
         }
@@ -410,18 +462,9 @@ export class SessionOrchestrator {
         if (settings.verbosity !== 'minimal' || step === 1) {
           emit({
             status: 'thinking',
-            message:
-              liveSteering.length > 0
-                ? `Step ${step}: Applying live user steering ("${liveSteering[0]}")...`
-                : verifierFeedback
-                  ? `Step ${step}: Acting on verifier steering...`
-                  : step > 1
-                    ? `Step ${step}: Observing updated screen...`
-                    : a11ySnapshot
-                      ? `Indexed ${a11ySnapshot.nodes.length} UI elements (${a11ySnapshot.captureDurationMs}ms)${
-                          activeSkills.length ? ` · ${activeSkills.length} skill(s)` : ''
-                        }`
-                      : 'Streaming visual context to model...',
+            message: a11ySnapshot
+              ? `Step ${step}: Indexed ${a11ySnapshot.nodes.length} UI elements (${a11ySnapshot.captureDurationMs}ms) — planning...`
+              : `Step ${step}: Planning next action...`,
             a11yCount: a11ySnapshot?.nodes.length ?? 0,
           });
         }
@@ -449,6 +492,11 @@ export class SessionOrchestrator {
             {
               autoFailover: settings.autoFailover,
               preferredProviderId: settings.activeProvider,
+              onProgress: (msg) => {
+                if (!signal.aborted) {
+                  emit({ status: 'thinking', message: `Step ${step}: ${msg}` });
+                }
+              },
             },
           );
         } catch (stepErr) {
@@ -852,10 +900,16 @@ export class SessionOrchestrator {
               0,
             );
             const delays = totalWaitedMs >= 600 ? [250] : [260, 350, 450];
+            emit({ status: 'thinking', message: `Step ${step}: Waiting for page to update...` });
             for (const ms of delays) {
               if (signal.aborted) break;
               await new Promise((r) => setTimeout(r, ms));
-              const fresh = await this.osDriver.inspectA11yTree();
+              const fresh = await withSoftTimeout(
+                this.osDriver.inspectA11yTree(),
+                2000,
+                a11ySnapshot,
+              );
+              if (!fresh) continue;
               const freshFp = computeScreenFingerprint(fresh);
               if (freshFp && freshFp !== currentFingerprint) {
                 if (

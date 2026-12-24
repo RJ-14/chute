@@ -105,7 +105,7 @@ async function capturePrimaryScreenWithMeta(activeWindowBounds?: BoundingBox): P
     const screenHeight = Math.round(targetDisplay.size.height * scaleFactor);
     const originX = Math.round(targetDisplay.bounds.x * scaleFactor);
     const originY = Math.round(targetDisplay.bounds.y * scaleFactor);
-    const maxW = 1920;
+    const maxW = 1600;
     const ratio = screenWidth > maxW ? maxW / screenWidth : 1;
     const targetW = Math.max(640, Math.round(screenWidth * ratio));
     const targetH = Math.max(360, Math.round(screenHeight * ratio));
@@ -118,7 +118,7 @@ async function capturePrimaryScreenWithMeta(activeWindowBounds?: BoundingBox): P
       sources.find((s) => s.display_id === String(targetDisplay.id)) || sources[0];
     if (!matched) return undefined;
     const thumbSize = matched.thumbnail.getSize();
-    const jpeg = matched.thumbnail.toJPEG(84);
+    const jpeg = matched.thumbnail.toJPEG(78);
     return {
       base64: jpeg.toString('base64'),
       geometry: {
