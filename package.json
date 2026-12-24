@@ -31,6 +31,7 @@
     "build:native": "node scripts/build-native.mjs",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
+    "build:website": "node website/build.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
     "test:functional": "vitest run tests/functional",
