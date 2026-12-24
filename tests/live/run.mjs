@@ -284,7 +284,7 @@ if (exe) {
   });
   await check('the model got a real screenshot', async () => {
     const access = await js('window.chute.getPermissions()');
-    if (!process.env.CI && !access.screen) return console.log('        skipped: no Screen Recording permission here');
+    if (!process.env.CI && !process.env.CHUTE_NEEDS_SCREEN && !access.screen) return console.log('        skipped: no Screen Recording permission here');
     const image = modelCalls[0]?.image;
     expect(image?.startsWith('data:image/jpeg;base64,') && image.length > 10_000, `image=${String(image).slice(0, 40)} length=${image?.length}`);
     fs.mkdirSync('test-results', { recursive: true });

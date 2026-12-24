@@ -20,7 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # macOS is tested on a real Mac by scripts/release-mac.mjs: GitHub often has no Mac to give.
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
@@ -41,7 +42,7 @@ jobs:
       - name: Package the app
         run: pnpm package:dir
 
-      - name: Live desktop test (macOS, Windows)
+      - name: Live desktop test (Windows)
         if: runner.os != 'Linux'
         env:
           CHUTE_LIVE: 1

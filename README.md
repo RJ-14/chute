@@ -199,6 +199,7 @@ Generated installers are written to the `release/` directory.
 | `pnpm test` | Run all unit, functional, parity, security and UI tests |
 | `pnpm test:functional` | Run only the functional suite (six tiers of increasing difficulty) |
 | `CHUTE_LIVE=1 pnpm test:live` | Operate a real window, then the packaged app, on this computer (takes over mouse and keyboard; run `pnpm package:dir` first) |
+| `pnpm release:mac v0.6.0` | On a Mac, after GitHub made the draft release: test, build and add the Mac app, then make the release public |
 | `pnpm build:website` | Write the website from `website/src/` into `website/public/` |
 | `pnpm build` | Compile production main + renderer bundles |
 | `pnpm package:win` / `mac` / `linux` | Build native platform installers via `electron-builder` |
