@@ -217,6 +217,10 @@ if (exe) {
       await window.chute.setFailoverChain([{ providerId: 'custom-openai', model: 'scripted-vision', enabled: true }]);
       await window.chute.updateSettings({ activeProvider: 'custom-openai', dryRun: ${observeOnly}, voiceFeedback: false, autoUpdateEnabled: false, analyticsEnabled: false, mcpServerEnabled: false, verifierEnabled: false, setupDone: true, confirmRisky: false, autoOrbMode: false });
     })()`);
+    // As after a restart: the page reads its settings afresh.
+    await js('window.before = true; setTimeout(() => location.reload(), 30)');
+    await until(() => js('!window.before && Boolean(window.chute && document.querySelector("[data-morph=bar] input"))'), 'HUD did not come back', 15_000);
+    await sleep(500);
   });
   await check('rolls up into the orb and comes back to the same place', async () => {
     const box = () => js('[screenX, screenY, outerWidth, outerHeight].join()');
