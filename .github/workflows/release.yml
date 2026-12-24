@@ -67,6 +67,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
+          # Not the screenshots that the tests leave behind.
+          pattern: installers-*
           path: installers
           merge-multiple: true
       - uses: softprops/action-gh-release@v3
