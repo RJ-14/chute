@@ -1,0 +1,470 @@
+# Chute Windows helper: UI Automation + SendInput in one warm process.
+# Protocol: one JSON object per line on stdin {id, op, ...}; one per line on stdout {id, ok, data|error}.
+# Coordinates are physical pixels of the virtual screen. The work is compiled C# (language version 5:
+# Windows PowerShell's Add-Type compiler), because interpreting the UIA walk took up to a second.
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Windows.Forms, System.Web.Extensions
+$refs = @(
+  [System.Windows.Automation.AutomationElement].Assembly.Location
+  [System.Windows.Automation.ControlType].Assembly.Location
+  [System.Windows.Rect].Assembly.Location
+  [System.Windows.Forms.Clipboard].Assembly.Location
+  [System.Web.Script.Serialization.JavaScriptSerializer].Assembly.Location
+  [System.Linq.Enumerable].Assembly.Location
+)
+Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Automation;
+using Obj = System.Collections.Generic.Dictionary<string, object>;
+
+public static class ChuteWorker {
+  #region Win32
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public int mouseData; public uint dwFlags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Explicit)] struct UNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public UNION u; }
+  [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int cb; public uint flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretRect; }
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] i, int size);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScan(char c);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GUITHREADINFO i);
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT v, int size);
+  #endregion
+
+  class Win { public IntPtr H; public uint Pid; public string Title; public string Proc; public RECT R; }
+
+  static readonly HashSet<uint> Own = new HashSet<uint>();
+  static readonly Dictionary<uint, string> ProcNames = new Dictionary<uint, string>();
+
+  static string ProcName(uint pid) {
+    string n;
+    if (ProcNames.TryGetValue(pid, out n)) return n;
+    try { using (var p = Process.GetProcessById((int)pid)) n = p.ProcessName; } catch { n = "unknown"; }
+    if (ProcNames.Count > 500) ProcNames.Clear();  // process ids are reused
+    ProcNames[pid] = n;
+    return n;
+  }
+  static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, s.Capacity); return s.ToString().Trim(); }
+  static string Class(IntPtr h) { var s = new StringBuilder(128); GetClassName(h, s, s.Capacity); return s.ToString(); }
+  static RECT Bounds(IntPtr h) {
+    RECT r;
+    // The visible frame; GetWindowRect also counts the invisible resize border.
+    if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0) GetWindowRect(h, out r);
+    return r;
+  }
+  static Obj Rect(double x, double y, double w, double h) {
+    return new Obj { { "x", (int)Math.Round(x) }, { "y", (int)Math.Round(y) }, { "width", (int)Math.Round(w) }, { "height", (int)Math.Round(h) } };
+  }
+  static Obj Rect(RECT r) { return Rect(r.L, r.T, r.R - r.L, r.B - r.T); }
+
+  static List<Win> Windows() {
+    var list = new List<Win>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (!IsWindowVisible(h)) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (Own.Contains(pid)) return true;
+      int cloaked;
+      if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;  // suspended store apps
+      if ((GetWindowLong(h, -20) & 0x80) != 0) return true;  // tool windows
+      string title = Title(h);
+      if (title.Length == 0 || Class(h) == "Progman") return true;
+      list.Add(new Win { H = h, Pid = pid, Title = title, Proc = ProcName(pid), R = Bounds(h) });
+      return true;
+    }, IntPtr.Zero);
+    return list;
+  }
+
+  /// The window the user works in: the foreground one, or the one right behind Chute.
+  static Win Target(List<Win> wins, out bool foreground) {
+    IntPtr h = GetForegroundWindow();
+    uint pid; GetWindowThreadProcessId(h, out pid);
+    foreground = h != IntPtr.Zero && !Own.Contains(pid);
+    if (foreground) return new Win { H = h, Pid = pid, Title = Title(h), Proc = ProcName(pid), R = Bounds(h) };
+    return wins.FirstOrDefault(w => !IsIconic(w.H));
+  }
+
+  #region Accessibility
+  static readonly HashSet<string> Interactive = new HashSet<string> {
+    "Button", "SplitButton", "Hyperlink", "MenuItem", "TabItem", "Edit", "ComboBox", "CheckBox", "RadioButton", "TreeItem",
+    "ListItem", "HeaderItem", "DataItem", "Slider", "Spinner", "Document"
+  };
+  class Found { public Obj Node; public int Rank; public int Order; }
+
+  static CacheRequest Cache() {
+    var c = new CacheRequest();
+    c.TreeScope = TreeScope.Element;
+    c.TreeFilter = Automation.ControlViewCondition;
+    c.Add(AutomationElement.NameProperty); c.Add(AutomationElement.ControlTypeProperty);
+    c.Add(AutomationElement.BoundingRectangleProperty); c.Add(AutomationElement.IsEnabledProperty);
+    c.Add(AutomationElement.HasKeyboardFocusProperty); c.Add(AutomationElement.IsOffscreenProperty);
+    c.Add(AutomationElement.IsPasswordProperty); c.Add(ValuePattern.ValueProperty);
+    return c;
+  }
+  static string RoleOf(AutomationElement e) {
+    ControlType t = e.Cached.ControlType;
+    return t == null ? "" : t.ProgrammaticName.Replace("ControlType.", "");
+  }
+  static string ValueOf(AutomationElement e) {
+    if (e.Cached.IsPassword) return "";
+    return e.GetCachedPropertyValue(ValuePattern.ValueProperty, true) as string ?? "";
+  }
+  static string Cut(string s, int n) { return s.Length > n ? s.Substring(0, n) : s; }
+
+  static Obj Inspect(Obj cmd) {
+    int budget = Int(cmd, "budgetMs", 400), limit = Int(cmd, "limit", 90);
+    var wins = Windows();
+    bool foreground;
+    Win target = Target(wins, out foreground);
+    var res = new Obj {
+      { "isForeground", foreground }, { "windowTitle", "Desktop" }, { "processName", "explorer" }, { "truncated", false },
+      { "openWindows", wins.Take(15).Select(w => new Obj { { "title", w.Title }, { "processName", w.Proc }, { "bounds", Rect(w.R) } }).ToArray() }
+    };
+    if (target == null) { res["isForeground"] = true; res["nodes"] = new Obj[0]; return res; }
+    res["windowTitle"] = target.Title; res["processName"] = target.Proc; res["windowBounds"] = Rect(target.R);
+
+    var clock = Stopwatch.StartNew();
+    var found = new List<Found>();
+    var queue = new Queue<KeyValuePair<AutomationElement, int>>();
+    int visited = 0;
+    bool truncated = false;
+    string url = "";
+    using (Cache().Activate()) {
+      // Menus and drop-downs are separate top-level windows of the same process: read them first.
+      EnumWindows(delegate(IntPtr h, IntPtr l) {
+        uint pid; GetWindowThreadProcessId(h, out pid);
+        if (pid == target.Pid && h != target.H && IsWindowVisible(h) && (Class(h) == "#32768" || GetWindow(h, 4) == target.H)) {
+          try { queue.Enqueue(new KeyValuePair<AutomationElement, int>(AutomationElement.FromHandle(h), 0)); } catch { }
+        }
+        return true;
+      }, IntPtr.Zero);
+      try { queue.Enqueue(new KeyValuePair<AutomationElement, int>(AutomationElement.FromHandle(target.H), 0)); } catch { }
+
+      while (queue.Count > 0) {
+        if (clock.ElapsedMilliseconds > budget || visited > 4000 || found.Count >= limit * 3) { truncated = true; break; }
+        var item = queue.Dequeue();
+        if (item.Value >= 30) continue;
+        AutomationElementCollection kids;
+        try { kids = item.Key.FindAll(TreeScope.Children, Automation.ControlViewCondition); } catch { continue; }
+        int taken = 0;
+        foreach (AutomationElement e in kids) {
+          if (++taken > 200) { truncated = true; break; }
+          visited++;
+          try {
+            var info = e.Cached;
+            if (info.IsOffscreen) continue;
+            string role = RoleOf(e), name = info.Name ?? "";
+            System.Windows.Rect r = info.BoundingRectangle;
+            bool acts = Interactive.Contains(role);
+            string value = role == "Edit" || role == "ComboBox" || role == "Document" ? ValueOf(e) : "";
+            if (url.Length == 0 && role == "Edit" && LooksLikeUrl(name, value)) url = value;
+            if (role == "Document" && url.Length == 0 && value.StartsWith("http", StringComparison.OrdinalIgnoreCase)) url = value;
+            if (role == "Edit" && name.Length == 0) name = "Text field";
+            bool label = (role == "Text" || role == "Header") && name.Length > 1;
+            if ((acts || label) && role != "Document" && name.Length > 0 && !r.IsEmpty && r.Width > 4 && r.Height > 4) {
+              var node = new Obj {
+                { "role", role == "SplitButton" ? "Button" : role }, { "name", Cut(name, 120) }, { "bounds", Rect(r.X, r.Y, r.Width, r.Height) },
+                { "enabled", info.IsEnabled }, { "focused", info.HasKeyboardFocus }
+              };
+              if (value.Length > 0) node["value"] = Cut(value, 80);
+              found.Add(new Found { Node = node, Order = found.Count, Rank = info.HasKeyboardFocus ? 0 : acts && info.IsEnabled ? 1 : 2 });
+            }
+            queue.Enqueue(new KeyValuePair<AutomationElement, int>(e, item.Value + 1));
+          } catch { }
+        }
+      }
+    }
+    var top = found.OrderBy(f => f.Rank).ThenBy(f => f.Order).Take(limit).ToArray();
+    for (int i = 0; i < top.Length; i++) top[i].Node["id"] = "uia-" + i;
+    res["nodes"] = top.Select(f => f.Node).ToArray();
+    res["activeUrl"] = url;
+    res["truncated"] = truncated;
+    return res;
+  }
+
+  static bool LooksLikeUrl(string name, string value) {
+    if (value.Length == 0 || value.Contains(" ")) return false;
+    return Regex.IsMatch(name, "Address|Adres|Adresse|URL|zoekbalk|search bar|omnibox|Location", RegexOptions.IgnoreCase)
+      || Regex.IsMatch(value, @"^(https?://|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/|\?|$))");
+  }
+
+  static Obj Fingerprint() {
+    var wins = Windows();
+    bool foreground;
+    Win t = Target(wins, out foreground);
+    if (t == null) return new Obj { { "value", "none" } };
+    var sb = new StringBuilder();
+    sb.Append(t.H).Append('|').Append(t.Title).Append('|').Append(t.R.L).Append(',').Append(t.R.T).Append(',').Append(t.R.R).Append(',').Append(t.R.B).Append('|').Append(wins.Count);
+    uint pid; uint thread = GetWindowThreadProcessId(t.H, out pid);
+    var gui = new GUITHREADINFO(); gui.cb = Marshal.SizeOf(typeof(GUITHREADINFO));
+    if (GetGUIThreadInfo(thread, ref gui)) sb.Append('|').Append(gui.focus).Append('|').Append(gui.flags).Append('|').Append(gui.caretRect.L).Append(',').Append(gui.caretRect.T);
+    try {
+      using (Cache().Activate()) {
+        var f = AutomationElement.FocusedElement;
+        string v = ValueOf(f);
+        sb.Append('|').Append(RoleOf(f)).Append('|').Append(f.Cached.Name).Append('|').Append(v.Length > 80 ? v.Substring(v.Length - 80) : v).Append('|').Append(f.Cached.BoundingRectangle);
+      }
+    } catch { }
+    return new Obj { { "value", sb.ToString() }, { "processName", t.Proc }, { "isForeground", foreground }, { "windowBounds", Rect(t.R) } };
+  }
+  #endregion
+
+  #region Input
+  static int Int(Obj c, string k, int fallback) { object v; return c.TryGetValue(k, out v) && v != null ? (int)Math.Round(Convert.ToDouble(v)) : fallback; }
+  static int Req(Obj c, string k) { object v; if (!c.TryGetValue(k, out v) || v == null) throw new Exception("Missing coordinates"); return (int)Math.Round(Convert.ToDouble(v)); }
+  static string Str(Obj c, string k) { object v; return c.TryGetValue(k, out v) && v != null ? v.ToString() : ""; }
+
+  static void Send(params INPUT[] i) {
+    if (SendInput((uint)i.Length, i, Marshal.SizeOf(typeof(INPUT))) != i.Length)
+      throw new Exception("Windows blocked the input. The window probably belongs to a program running as administrator.");
+  }
+  static INPUT Mouse(uint flags, int data) { var i = new INPUT { type = 0 }; i.u.mi = new MOUSEINPUT { dwFlags = flags, mouseData = data }; return i; }
+  static INPUT Key(ushort vk, bool up) {
+    var i = new INPUT { type = 1 };
+    // Arrows, Home, End, Insert, Delete, Page keys and the Windows keys are "extended"; without the flag they act as numpad keys.
+    bool ext = (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C;
+    i.u.ki = new KEYBDINPUT { vk = vk, scan = (ushort)MapVirtualKey(vk, 0), flags = (up ? 2u : 0u) | (ext ? 1u : 0u) };
+    return i;
+  }
+  static INPUT Char(char ch, bool up) { var i = new INPUT { type = 1 }; i.u.ki = new KEYBDINPUT { scan = ch, flags = 4u | (up ? 2u : 0u) }; return i; }
+
+  static void MoveTo(int x, int y) {
+    int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+    if (x < vx - 1 || y < vy - 1 || x > vx + vw || y > vy + vh) throw new Exception("Point (" + x + ", " + y + ") is outside every display");
+    SetCursorPos(x, y);
+  }
+  static void Click(Obj c) {
+    MoveTo(Req(c, "x"), Req(c, "y"));
+    Thread.Sleep(12);
+    string b = Str(c, "button");
+    uint down = b == "right" ? 0x8u : 0x2u, up = b == "right" ? 0x10u : 0x4u;
+    for (int i = 0; i < (b == "double" ? 2 : 1); i++) {
+      if (i > 0) Thread.Sleep(45);
+      Send(Mouse(down, 0)); Thread.Sleep(15); Send(Mouse(up, 0));
+    }
+  }
+  static void Scroll(Obj c) {
+    if (c.ContainsKey("x") && c["x"] != null) { MoveTo(Req(c, "x"), Req(c, "y")); Thread.Sleep(10); }
+    // Whole wheel notches: many programs ignore fractions.
+    int left = -Int(c, "deltaY", 0), notches = Math.Max(1, (int)Math.Round(Math.Abs(left) / 120.0));
+    for (int i = 0; i < Math.Min(notches, 30); i++) { Send(Mouse(0x800, Math.Sign(left) * 120)); Thread.Sleep(8); }
+  }
+  static void Drag(Obj c) {
+    int x1 = Req(c, "fromX"), y1 = Req(c, "fromY"), x2 = Req(c, "toX"), y2 = Req(c, "toY");
+    int ms = Math.Max(120, Math.Min(1500, Int(c, "durationMs", 240))), steps = Math.Max(8, ms / 12);
+    MoveTo(x1, y1); Thread.Sleep(15);
+    Send(Mouse(0x2, 0)); Thread.Sleep(40);
+    try {
+      for (int i = 1; i <= steps; i++) {
+        SetCursorPos(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps);
+        Send(Mouse(0x1, 0));  // some programs follow only real move events
+        Thread.Sleep(ms / steps);
+      }
+      Thread.Sleep(40);
+    } finally { Send(Mouse(0x4, 0)); }
+  }
+
+  static readonly Dictionary<string, ushort> Vk = new Dictionary<string, ushort> {
+    { "return", 0x0D }, { "escape", 0x1B }, { "tab", 0x09 }, { "space", 0x20 }, { "backspace", 0x08 }, { "delete", 0x2E }, { "insert", 0x2D },
+    { "up", 0x26 }, { "down", 0x28 }, { "left", 0x25 }, { "right", 0x27 }, { "home", 0x24 }, { "end", 0x23 }, { "pageup", 0x21 }, { "pagedown", 0x22 },
+    { "ctrl", 0x11 }, { "alt", 0x12 }, { "shift", 0x10 }, { "meta", 0x5B }
+  };
+  static ushort KeyCode(string key, out bool shift) {
+    shift = false;
+    ushort v;
+    if (Vk.TryGetValue(key, out v)) return v;
+    var f = Regex.Match(key, @"^f(\d{1,2})$");
+    if (f.Success) { int n = int.Parse(f.Groups[1].Value); if (n >= 1 && n <= 24) return (ushort)(0x6F + n); }
+    if (key.Length == 1) {
+      short s = VkKeyScan(key[0]);
+      if (s != -1) { shift = (s & 0x100) != 0; return (ushort)(s & 0xFF); }
+    }
+    throw new Exception("Unsupported key \"" + key + "\"");
+  }
+  static void Press(IEnumerable<string> mods, string key, int holdMs) {
+    bool shift = false;
+    ushort main = key.Length == 0 ? (ushort)0 : KeyCode(key, out shift);
+    var codes = mods.Select(m => Vk[m]).ToList();
+    if (shift && !codes.Contains(0x10)) codes.Add(0x10);
+    foreach (var m in codes) Send(Key(m, false));
+    try {
+      if (main != 0) { Send(Key(main, false)); Thread.Sleep(Math.Max(8, Math.Min(2500, holdMs))); Send(Key(main, true)); }
+    } finally { for (int i = codes.Count - 1; i >= 0; i--) Send(Key(codes[i], true)); }
+  }
+  static string[] Mods(Obj c) {
+    object v;
+    if (!c.TryGetValue("modifiers", out v) || !(v is System.Collections.IEnumerable)) return new string[0];
+    return ((System.Collections.IEnumerable)v).Cast<object>().Select(o => o.ToString()).Where(m => Vk.ContainsKey(m)).ToArray();
+  }
+
+  static void TypeText(Obj c) {
+    string text = Str(c, "text").Replace("\r\n", "\n");
+    // Long, multi-line or non-ASCII text is pasted: typing it key by key is slow and newlines would submit forms.
+    if (text.Length > 24 || text.Any(ch => ch < ' ' || ch > '~')) {
+      System.Windows.Forms.DataObject saved = null;
+      try {
+        var old = System.Windows.Forms.Clipboard.GetDataObject();
+        if (old != null) {
+          saved = new System.Windows.Forms.DataObject();
+          foreach (string f in old.GetFormats(false)) { try { object d = old.GetData(f, false); if (d != null) saved.SetData(f, d); } catch { } }
+        }
+      } catch { }
+      System.Windows.Forms.Clipboard.SetDataObject(text.Replace("\n", "\r\n"), true, 10, 30);
+      Press(new[] { "ctrl" }, "v", 10);
+      Thread.Sleep(150);
+      if (saved != null && saved.GetFormats(false).Length > 0) { try { System.Windows.Forms.Clipboard.SetDataObject(saved, true, 5, 30); } catch { } }
+    } else {
+      foreach (char ch in text) { Send(Char(ch, false), Char(ch, true)); Thread.Sleep(2); }
+    }
+    object enter;
+    if (c.TryGetValue("pressEnter", out enter) && enter is bool && (bool)enter) { Thread.Sleep(25); Press(new string[0], "return", 10); }
+  }
+  #endregion
+
+  #region Apps
+  static bool Activate(IntPtr h) {
+    if (IsIconic(h)) ShowWindow(h, 9);
+    if (GetForegroundWindow() == h) return true;
+    uint pid, fg = GetWindowThreadProcessId(GetForegroundWindow(), out pid), me = GetCurrentThreadId();
+    // Windows only lets the thread that owns the foreground pass it on.
+    bool attached = fg != 0 && fg != me && AttachThreadInput(me, fg, true);
+    BringWindowToTop(h); SetForegroundWindow(h);
+    if (attached) AttachThreadInput(me, fg, false);
+    if (!Wait(h, 150)) { Send(Key(0x12, false), Key(0x12, true)); SetForegroundWindow(h); }
+    return Wait(h, 600);
+  }
+  static bool Wait(IntPtr h, int ms) {
+    var c = Stopwatch.StartNew();
+    while (c.ElapsedMilliseconds < ms) { if (GetForegroundWindow() == h) return true; Thread.Sleep(10); }
+    return GetForegroundWindow() == h;
+  }
+  static readonly Dictionary<string, string> Alias = new Dictionary<string, string> {
+    { "google chrome", "chrome" }, { "microsoft edge", "msedge" }, { "edge", "msedge" }, { "visual studio code", "code" }, { "vscode", "code" },
+    { "vs code", "code" }, { "file explorer", "explorer" }, { "finder", "explorer" }, { "word", "winword" }, { "microsoft word", "winword" },
+    { "microsoft excel", "excel" }, { "powerpoint", "powerpnt" }, { "terminal", "windowsterminal" }, { "calculator", "calc" }
+  };
+  static Win Match(string app, string title) {
+    var wins = Windows();
+    string alias;
+    if (!Alias.TryGetValue(app, out alias)) alias = app;
+    Func<Win, bool> titled = w => title.Length > 0 && w.Title.ToLowerInvariant().Contains(title);
+    Func<Win, bool> named = w => app.Length > 0 && (w.Proc.ToLowerInvariant() == alias || w.Proc.ToLowerInvariant().Contains(alias) || w.Title.ToLowerInvariant().Contains(app));
+    return wins.FirstOrDefault(w => named(w) && titled(w)) ?? wins.FirstOrDefault(w => app.Length > 0 && w.Proc.ToLowerInvariant() == alias)
+      ?? wins.FirstOrDefault(named) ?? wins.FirstOrDefault(titled);
+  }
+  static void Launch(string app) {
+    if (!Regex.IsMatch(app, @"^[\p{L}\p{N} .+_-]{1,60}$")) throw new Exception("Not an application name: \"" + app + "\"");
+    string alias;
+    if (!Alias.TryGetValue(app, out alias)) alias = app;
+    foreach (var root in new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs }) {
+      string dir = Environment.GetFolderPath(root);
+      if (!Directory.Exists(dir)) continue;
+      string link = null;
+      try {
+        link = Directory.EnumerateFiles(dir, "*.lnk", SearchOption.AllDirectories)
+          .Where(f => Path.GetFileNameWithoutExtension(f).ToLowerInvariant().Contains(app))
+          .OrderBy(f => Path.GetFileNameWithoutExtension(f).Length).FirstOrDefault();
+      } catch { }
+      if (link != null) { Process.Start(new ProcessStartInfo(link) { UseShellExecute = true }); return; }
+    }
+    try { Process.Start(new ProcessStartInfo(alias) { UseShellExecute = true }); }
+    catch { throw new Exception("No window or installed app matches \"" + app + "\""); }
+  }
+  static Obj FocusWindow(Obj c) {
+    string app = Str(c, "appName").Trim().ToLowerInvariant(), title = Str(c, "titleContains").Trim().ToLowerInvariant();
+    if (app.EndsWith(".exe")) app = app.Substring(0, app.Length - 4);
+    Win w = Match(app, title);
+    bool launched = false;
+    if (w == null) {
+      Launch(app);
+      launched = true;
+      var clock = Stopwatch.StartNew();
+      while (w == null && clock.ElapsedMilliseconds < 7000) { Thread.Sleep(60); w = Match(app, ""); }
+      if (w == null) throw new Exception("\"" + app + "\" was started but no window appeared");
+    }
+    if (!Activate(w.H)) throw new Exception("\"" + w.Title + "\" did not come to the front");
+    return new Obj { { "title", w.Title }, { "processName", w.Proc }, { "launched", launched } };
+  }
+  static void OpenUrl(Obj c) {
+    string url = Str(c, "url"), browser = Str(c, "browser").ToLowerInvariant();
+    if (!Regex.IsMatch(url, "^(https?|mailto):[^\"\\s]+$", RegexOptions.IgnoreCase)) throw new Exception("Refused URL");
+    string exe = browser.Contains("chrome") ? "chrome" : browser.Contains("edge") ? "msedge" : browser.Contains("firefox") ? "firefox" : browser.Contains("brave") ? "brave" : null;
+    if (exe != null) { try { Process.Start(new ProcessStartInfo(exe, "\"" + url + "\"") { UseShellExecute = true }); return; } catch { } }
+    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+  }
+  #endregion
+
+  static object Handle(Obj c) {
+    switch (Str(c, "op")) {
+      case "ping": return "pong";
+      case "permissions": return new Obj { { "accessibility", true }, { "screen", true } };
+      case "inspect": return Inspect(c);
+      case "fingerprint": return Fingerprint();
+      case "move": MoveTo(Req(c, "x"), Req(c, "y")); return null;
+      case "click": Click(c); return null;
+      case "scroll": Scroll(c); return null;
+      case "type": TypeText(c); return null;
+      case "hotkey": Press(Mods(c), Str(c, "key"), 12); return null;
+      case "key_hold": Press(Mods(c), Str(c, "key"), Int(c, "durationMs", 100)); return null;
+      case "drag": Drag(c); return null;
+      case "clipboard_write": System.Windows.Forms.Clipboard.SetDataObject(Str(c, "text"), true, 10, 30); return null;
+      case "focus_window": return FocusWindow(c);
+      case "open_url": OpenUrl(c); return null;
+    }
+    throw new Exception("Unknown op: " + Str(c, "op"));
+  }
+
+  public static void Run() {
+    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+    foreach (string p in (Environment.GetEnvironmentVariable("CHUTE_OWN_PIDS") ?? "").Split(',')) { uint pid; if (uint.TryParse(p, out pid)) Own.Add(pid); }
+    Own.Add((uint)Process.GetCurrentProcess().Id);
+    var json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
+    Console.Out.WriteLine("{\"ready\":true}"); Console.Out.Flush();
+    string line;
+    while ((line = Console.In.ReadLine()) != null) {
+      if (line.Trim().Length == 0) continue;
+      var reply = new Obj();
+      try {
+        var cmd = json.Deserialize<Obj>(line);
+        reply["id"] = Str(cmd, "id");
+        object data = Handle(cmd);
+        reply["ok"] = true;
+        if (data != null) reply["data"] = data;
+      } catch (Exception e) { reply["ok"] = false; reply["error"] = e.Message; }
+      Console.Out.WriteLine(json.Serialize(reply)); Console.Out.Flush();
+    }
+  }
+}
+'@
+[ChuteWorker]::Run()

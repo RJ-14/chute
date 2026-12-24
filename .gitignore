@@ -6,3 +6,5 @@ release/
 .env
 .env.local
 chute.sqlite
+native/bin/
+__pycache__/

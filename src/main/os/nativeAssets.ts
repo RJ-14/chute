@@ -3,8 +3,10 @@ import path from 'node:path';
 
 /** Finds a helper shipped in `native/`: next to the app when packaged, in the repository otherwise. */
 export function resolveNativeAsset(relativePath: string): string {
+  // Set by Electron; absent under plain Node (tests).
+  const { resourcesPath } = process as { resourcesPath?: string };
   const candidates = [
-    ...(process.resourcesPath ? [path.join(process.resourcesPath, 'native', relativePath)] : []),
+    ...(resourcesPath ? [path.join(resourcesPath, 'native', relativePath)] : []),
     // src/main/os and dist-main/main/os are equally deep below the project root.
     path.join(__dirname, '..', '..', '..', 'native', relativePath),
   ];
