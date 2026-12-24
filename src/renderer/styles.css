@@ -1,14 +1,26 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+@config '../../tailwind.config.js';
 
-@layer utilities {
-  .drag-region {
-    -webkit-app-region: drag;
+@layer base {
+  /* Tailwind 4 changed these defaults; keep the look the components were built for. */
+  *,
+  ::after,
+  ::before,
+  ::backdrop {
+    border-color: var(--color-gray-200, currentcolor);
   }
-  .no-drag {
-    -webkit-app-region: no-drag;
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
   }
+}
+
+@utility drag-region {
+  -webkit-app-region: drag;
+}
+
+@utility no-drag {
+  -webkit-app-region: no-drag;
 }
 
 @keyframes cursorRipple {
