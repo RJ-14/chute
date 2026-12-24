@@ -26,8 +26,9 @@
   "scripts": {
     "dev": "concurrently -k \"pnpm dev:renderer\" \"pnpm dev:main\"",
     "dev:renderer": "vite",
-    "dev:main": "node scripts/ensure-electron.mjs && tsc -p tsconfig.main.json && wait-on http://localhost:5173 && electron .",
-    "build": "pnpm build:main && pnpm build:renderer",
+    "dev:main": "node scripts/ensure-electron.mjs && node scripts/build-native.mjs && tsc -p tsconfig.main.json && wait-on http://localhost:5173 && electron .",
+    "build": "pnpm build:native && pnpm build:main && pnpm build:renderer",
+    "build:native": "node scripts/build-native.mjs",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",

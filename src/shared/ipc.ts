@@ -20,6 +20,7 @@ import {
   NerdStatsSummary,
   OSCapabilities,
   OverlayState,
+  PermissionState,
   ProviderConfig,
   ProviderId,
   ProviderModelOption,
@@ -77,6 +78,8 @@ export const IPC_CHANNELS = {
   LOCAL_MODELS_USE: 'chute:local-models:use',
   LOCAL_MODELS_PROGRESS: 'chute:local-models:progress',
   OS_CAPABILITIES: 'chute:os:capabilities',
+  OS_PERMISSIONS: 'chute:os:permissions',
+  OS_OPEN_PERMISSION: 'chute:os:open-permission',
   OS_INSPECT_TREE: 'chute:os:inspect-tree',
   OVERLAY_UPDATE: 'chute:overlay:update',
   OVERLAY_CLEAR: 'chute:overlay:clear',
@@ -190,6 +193,8 @@ export interface ChuteBridgeAPI {
   useLocalModel: (tag: string) => Promise<{ ok: boolean; settings: AppSettings; chain: FailoverChainEntry[] }>;
   getOSCapabilities: () => Promise<OSCapabilities>;
   inspectA11yTree: () => Promise<A11ySnapshot>;
+  getPermissions: () => Promise<PermissionState>;
+  openPermissionSettings: (kind: 'accessibility' | 'screen') => Promise<{ ok: boolean }>;
   clearOverlay: () => Promise<{ ok: boolean }>;
   listSessions: (limit?: number) => Promise<SessionRecord[]>;
   listInteractions: (sessionId: string) => Promise<InteractionRecord[]>;
@@ -216,7 +221,7 @@ export interface ChuteBridgeAPI {
     language?: string;
     engine?: SttProviderId;
   }) => Promise<SttTranscribeResult>;
-  setCaption: (text: string | null, subtitle?: string) => Promise<{ ok: boolean }>;
+  setCaption: (text: string | null, subtitle?: string, speaker?: 'user' | 'chute') => Promise<{ ok: boolean }>;
   openExternal: (url: string) => Promise<{ ok: boolean; error?: string }>;
   getUpdateState: () => Promise<UpdateState>;
   checkForUpdates: () => Promise<UpdateState>;

@@ -677,6 +677,17 @@ export class TTSService {
     }
   }
 
+  /**
+   * Picks an engine that can actually run. Chromium's own Web Speech needs Google keys that Electron does
+   * not ship, so that old default failed without a word; it now means "auto" as well.
+   */
+  resolveSttEngine(wanted?: SttProviderId): SttProviderId {
+    if (wanted && wanted !== 'auto' && wanted !== 'browser-webspeech') return wanted;
+    if (this.vault.getSecret('apiKey:groq-free') || this.vault.getSecret('ttsKey:groq-orpheus')) return 'groq-whisper';
+    if (this.vault.getSecret('apiKey:openai-realtime') || this.vault.getSecret('ttsKey:openai-tts')) return 'openai-whisper';
+    return 'auto';
+  }
+
   async transcribe(req: {
     audioBase64: string;
     mimeType: string;
@@ -684,17 +695,17 @@ export class TTSService {
     engine?: SttProviderId;
   }): Promise<SttTranscribeResult> {
     const settings = this.store.getSettings();
-    const engine: SttProviderId = req.engine ?? settings.voiceSttEngine ?? 'groq-whisper';
+    const engine = this.resolveSttEngine(req.engine ?? settings.voiceSttEngine);
     const started = performance.now();
     const elapsed = () => Math.max(1, Math.round(performance.now() - started));
 
-    if (engine === 'browser-webspeech') {
+    if (engine === 'auto') {
       return {
         ok: false,
         text: '',
         providerUsed: engine,
         latencyMs: 0,
-        error: 'browser-webspeech runs directly in renderer.',
+        error: 'Voice input needs a speech engine. Add a free Groq key in Settings, or pick a local Whisper server.',
       };
     }
 

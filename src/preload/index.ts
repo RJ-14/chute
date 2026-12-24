@@ -63,6 +63,8 @@ const CHANNELS = {
   LOCAL_MODELS_USE: 'chute:local-models:use',
   LOCAL_MODELS_PROGRESS: 'chute:local-models:progress',
   OS_CAPABILITIES: 'chute:os:capabilities',
+  OS_PERMISSIONS: 'chute:os:permissions',
+  OS_OPEN_PERMISSION: 'chute:os:open-permission',
   OS_INSPECT_TREE: 'chute:os:inspect-tree',
   OVERLAY_UPDATE: 'chute:overlay:update',
   OVERLAY_CLEAR: 'chute:overlay:clear',
@@ -150,6 +152,9 @@ const api: ChuteBridgeAPI = {
   useLocalModel: (tag: string) => ipcRenderer.invoke(CHANNELS.LOCAL_MODELS_USE, tag),
   getOSCapabilities: () => ipcRenderer.invoke(CHANNELS.OS_CAPABILITIES),
   inspectA11yTree: () => ipcRenderer.invoke(CHANNELS.OS_INSPECT_TREE),
+  getPermissions: () => ipcRenderer.invoke(CHANNELS.OS_PERMISSIONS),
+  openPermissionSettings: (kind: 'accessibility' | 'screen') =>
+    ipcRenderer.invoke(CHANNELS.OS_OPEN_PERMISSION, kind),
   clearOverlay: () => ipcRenderer.invoke(CHANNELS.OVERLAY_CLEAR),
   listSessions: (limit?: number) => ipcRenderer.invoke(CHANNELS.HISTORY_SESSIONS, limit),
   listInteractions: (sessionId: string) =>
@@ -182,8 +187,8 @@ const api: ChuteBridgeAPI = {
     language?: string;
     engine?: SttProviderId;
   }) => ipcRenderer.invoke(CHANNELS.TTS_TRANSCRIBE, req),
-  setCaption: (text: string | null, subtitle?: string) =>
-    ipcRenderer.invoke(CHANNELS.OVERLAY_SET_CAPTION, text, subtitle),
+  setCaption: (text: string | null, subtitle?: string, speaker?: 'user' | 'chute') =>
+    ipcRenderer.invoke(CHANNELS.OVERLAY_SET_CAPTION, text, subtitle, speaker),
   openExternal: (url: string) => ipcRenderer.invoke(CHANNELS.SYSTEM_OPEN_EXTERNAL, url),
   getUpdateState: () => ipcRenderer.invoke(CHANNELS.UPDATER_GET_STATE),
   checkForUpdates: () => ipcRenderer.invoke(CHANNELS.UPDATER_CHECK),

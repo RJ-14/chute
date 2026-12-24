@@ -27,23 +27,9 @@ import { ChuteLogo } from '../components/ChuteLogo';
 import { ChuteOrb } from '../components/ChuteOrb';
 import { QuestionCard } from '../components/QuestionCard';
 import { NerdStatsPanel } from '../components/NerdStatsPanel';
-import {
-  AudioClipRecorder,
-  playVoiceChime,
-  VoiceBargeInMonitor,
-} from '../audio/voicePipeline';
-import { stopSpeechPlayback } from '../audio/ttsPlayer';
-
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  start: () => void;
-  stop: () => void;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
-  onend: (() => void) | null;
-  onerror: (() => void) | null;
-}
+import { VoiceTranscript } from '../components/VoiceTranscript';
+import { PermissionNotice } from '../components/PermissionNotice';
+import { useVoiceInput } from './useVoiceInput';
 
 export const HudApp: React.FC = () => {
   const {
@@ -80,7 +66,6 @@ export const HudApp: React.FC = () => {
     clearOverlay,
     inspectA11y,
     setExpandedPanel,
-    setListeningVoice,
     applyStreamEvent,
     applyLocalModelProgress,
     applyUpdateStatus,
@@ -90,10 +75,7 @@ export const HudApp: React.FC = () => {
 
   const [input, setInput] = useState('');
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const recorderRef = useRef<AudioClipRecorder | null>(null);
-  const bargeInRef = useRef<VoiceBargeInMonitor | null>(null);
-  const wasSpeakingRef = useRef(false);
+  const { toggleVoice, cancelVoice } = useVoiceInput();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -143,13 +125,13 @@ export const HudApp: React.FC = () => {
   // Local Escape key triggers instant barge-in interrupt
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (status === 'thinking' || status === 'acting' || isListeningVoice)) {
-        interrupt();
-      }
+      if (e.key !== 'Escape') return;
+      if (isListeningVoice) cancelVoice();
+      else if (status === 'thinking' || status === 'acting') void interrupt();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [status, isListeningVoice, interrupt]);
+  }, [status, isListeningVoice, interrupt, cancelVoice]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,146 +144,6 @@ export const HudApp: React.FC = () => {
     }
     await sendCommand(prompt);
   };
-
-  const startVoiceListening = () => {
-    if (isListeningVoice) return;
-    if (settings.voiceChimesEnabled) playVoiceChime('listen');
-
-    const sttEngine = settings.voiceSttEngine ?? 'browser-webspeech';
-    if (sttEngine !== 'browser-webspeech') {
-      const recorder = new AudioClipRecorder();
-      recorderRef.current = recorder;
-      setListeningVoice(true);
-      void recorder
-        .recordAndTranscribe({
-          engine: sttEngine,
-          language: settings.voiceLanguage ?? 'en-US',
-          silenceMs: settings.voiceSilenceMs ?? 1300,
-          vadThreshold: Math.max(0.02, (settings.voiceVadSensitivity ?? 0.045) * 0.8),
-          onStopped: () => setListeningVoice(false),
-        })
-        .then((res) => {
-          recorderRef.current = null;
-          setListeningVoice(false);
-          if (res.ok && res.text.trim()) {
-            setInput('');
-            void sendCommand(res.text.trim());
-          }
-        })
-        .catch(() => {
-          recorderRef.current = null;
-          setListeningVoice(false);
-        });
-      return;
-    }
-
-    const SpeechRec =
-      (
-        window as unknown as {
-          SpeechRecognition?: new () => SpeechRecognitionLike;
-          webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-        }
-      ).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike })
-        .webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      setInput('Click Search');
-      inputRef.current?.focus();
-      return;
-    }
-
-    const rec = new SpeechRec();
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.lang = settings.voiceLanguage || 'en-US';
-    rec.onresult = (ev) => {
-      let transcript = '';
-      let isFinal = false;
-      for (let i = 0; i < ev.results.length; i++) {
-        transcript += ev.results[i][0].transcript;
-        if (ev.results[i].isFinal) isFinal = true;
-      }
-      setInput(transcript);
-      if (isFinal && transcript.trim()) {
-        setListeningVoice(false);
-        setInput('');
-        void sendCommand(transcript.trim());
-      }
-    };
-    rec.onend = () => setListeningVoice(false);
-    rec.onerror = () => setListeningVoice(false);
-    recognitionRef.current = rec;
-    setListeningVoice(true);
-    rec.start();
-  };
-
-  const toggleVoice = () => {
-    if (isListeningVoice) {
-      recognitionRef.current?.stop();
-      recorderRef.current?.stop();
-      setListeningVoice(false);
-      return;
-    }
-
-    // Barge-in: starting voice immediately interrupts any running action or speech
-    if (status === 'thinking' || status === 'acting' || isSpeaking) {
-      stopSpeechPlayback();
-      interrupt();
-      if (settings.voiceChimesEnabled) playVoiceChime('barge-in');
-    }
-
-    startVoiceListening();
-  };
-
-  // Live microphone VAD barge-in while Chute is speaking or actively running
-  useEffect(() => {
-    const active = status === 'thinking' || status === 'acting' || isSpeaking;
-    if (!settings.voiceBargeIn || !active || isListeningVoice) {
-      bargeInRef.current?.stop();
-      return;
-    }
-    if (!bargeInRef.current) {
-      bargeInRef.current = new VoiceBargeInMonitor();
-    }
-    void bargeInRef.current.start({
-      threshold: settings.voiceVadSensitivity ?? 0.045,
-      onBargeIn: () => {
-        bargeInRef.current?.stop();
-        stopSpeechPlayback();
-        interrupt();
-        if (settings.voiceChimesEnabled) playVoiceChime('barge-in');
-        startVoiceListening();
-      },
-    });
-    return () => {
-      bargeInRef.current?.stop();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.voiceBargeIn, settings.voiceVadSensitivity, status, isSpeaking, isListeningVoice]);
-
-  // Hands-free continuous conversation mode: auto-relisten after Chute finishes speaking
-  useEffect(() => {
-    if (wasSpeakingRef.current && !isSpeaking) {
-      if (settings.voiceConversationMode && status === 'idle' && !isListeningVoice && !pendingQuestion) {
-        const timer = setTimeout(() => startVoiceListening(), 280);
-        wasSpeakingRef.current = isSpeaking;
-        return () => clearTimeout(timer);
-      }
-    }
-    wasSpeakingRef.current = isSpeaking;
-    return undefined;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSpeaking, settings.voiceConversationMode, status, isListeningVoice, pendingQuestion]);
-
-  // Cleanup audio pipelines on unmount
-  useEffect(() => {
-    return () => {
-      bargeInRef.current?.stop();
-      recorderRef.current?.stop();
-      recognitionRef.current?.stop();
-    };
-  }, []);
 
   const isBusy = status === 'thinking' || status === 'acting';
 
@@ -387,6 +229,7 @@ export const HudApp: React.FC = () => {
             <PanelRightClose className="w-3.5 h-3.5" />
           </button>
         </form>
+        <VoiceTranscript />
         {pendingQuestion && (
           <QuestionCard question={pendingQuestion} onAnswer={answerQuestion} />
         )}
@@ -403,7 +246,9 @@ export const HudApp: React.FC = () => {
             <ChuteLogo className="w-6 h-6 shrink-0 drop-shadow-[0_0_10px_rgba(56,189,248,0.4)]" />
             <div className="flex items-baseline gap-1.5">
               <span className="text-xs font-bold tracking-[0.12em] text-slate-50 whitespace-nowrap">CHUTE</span>
-              <span className="text-[9px] font-mono text-slate-500 whitespace-nowrap">v0.5</span>
+              {updateState?.currentVersion && (
+                <span className="text-[9px] font-mono text-slate-500 whitespace-nowrap">v{updateState.currentVersion}</span>
+              )}
             </div>
             <button
               type="button"
@@ -609,6 +454,8 @@ export const HudApp: React.FC = () => {
             </button>
           )}
         </form>
+        <VoiceTranscript />
+        <PermissionNotice />
 
         {/* Live Status & Action Ticker */}
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-400">

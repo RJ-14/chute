@@ -51,9 +51,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceVadSensitivity: 0.045,
   voiceSilenceMs: 1300,
   voiceLanguage: 'en-US',
-  voiceSttEngine: 'browser-webspeech',
+  voiceSttEngine: 'auto',
   voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
   voiceChimesEnabled: true,
+  voiceLiveTranscript: true,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
   modeCycleHotkey: 'CommandOrControl+Shift+M',
@@ -79,6 +80,7 @@ export class LocalStore {
   private db!: Database;
   private dbPath: string | null;
   private ready = false;
+  private persistTimer: NodeJS.Timeout | undefined;
 
   constructor(dbPath: string | null = null) {
     this.dbPath = dbPath;
@@ -258,14 +260,32 @@ export class LocalStore {
     }
   }
 
+  /**
+   * sql.js can only write the whole database. Doing that on every insert blocked the main process several
+   * times per step, so writes are gathered for a moment and flushed on quit.
+   */
   private persist(): void {
+    if (!this.dbPath || this.persistTimer) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = undefined;
+      this.flush();
+    }, 400);
+    this.persistTimer.unref?.();
+  }
+
+  flush(): void {
+    clearTimeout(this.persistTimer);
+    this.persistTimer = undefined;
     if (!this.dbPath) return;
     const dir = path.dirname(this.dbPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
     const data = this.db.export();
-    fs.writeFileSync(this.dbPath, Buffer.from(data));
+    // Write aside and rename: a crash halfway must not leave a truncated database.
+    const temp = `${this.dbPath}.tmp`;
+    fs.writeFileSync(temp, Buffer.from(data));
+    fs.renameSync(temp, this.dbPath);
   }
 
   getSettings(): AppSettings {
@@ -955,7 +975,7 @@ export class LocalStore {
 
   close(): void {
     if (this.ready) {
-      this.persist();
+      this.flush();
       this.db.close();
       this.ready = false;
     }

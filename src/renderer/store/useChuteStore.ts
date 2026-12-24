@@ -79,6 +79,10 @@ interface ChuteUIState {
   a11ySnapshot: A11ySnapshot | null;
   expandedPanel: 'none' | 'settings' | 'history' | 'inspector' | 'stats';
   isListeningVoice: boolean;
+  /** What Chute has heard so far; stays up briefly after it was sent. */
+  voiceTranscript: { text: string; final: boolean } | null;
+  voiceLevel: number;
+  voiceNotice: string | null;
   updateState: UpdateState | null;
   systemStatus: SystemIntegrationStatus | null;
   mcpServerStatus: ChuteMcpServerStatus | null;
@@ -125,6 +129,7 @@ interface ChuteUIState {
   inspectA11y: () => Promise<void>;
   setExpandedPanel: (panel: 'none' | 'settings' | 'history' | 'inspector' | 'stats') => void;
   setListeningVoice: (listening: boolean) => void;
+  setVoice: (patch: Partial<Pick<ChuteUIState, 'voiceTranscript' | 'voiceLevel' | 'voiceNotice'>>) => void;
   applyStreamEvent: (event: SessionStreamEvent) => void;
   applyUpdateStatus: (state: UpdateState) => void;
   applySettings: (settings: AppSettings) => void;
@@ -171,9 +176,10 @@ const FALLBACK_SETTINGS: AppSettings = {
   voiceVadSensitivity: 0.045,
   voiceSilenceMs: 1300,
   voiceLanguage: 'en-US',
-  voiceSttEngine: 'browser-webspeech',
+  voiceSttEngine: 'auto',
   voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
   voiceChimesEnabled: true,
+  voiceLiveTranscript: true,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
   modeCycleHotkey: 'CommandOrControl+Shift+M',
@@ -183,6 +189,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   mcpServerEnabled: true,
   mcpServerPort: 3847,
 };
+
+let runCounter = 0;
 
 export const useChuteStore = create<ChuteUIState>((set, get) => ({
   settings: FALLBACK_SETTINGS,
@@ -231,6 +239,9 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   a11ySnapshot: null,
   expandedPanel: 'none',
   isListeningVoice: false,
+  voiceTranscript: null,
+  voiceLevel: 0,
+  voiceNotice: null,
   updateState: null,
   systemStatus: null,
   mcpServerStatus: null,
@@ -682,6 +693,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       void get().setHudLevel('edge-pill');
     }
 
+    const run = ++runCounter;
     const res = await api.sendCommand({
       sessionId: activeSessionId,
       prompt: trimmed,
@@ -694,6 +706,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       api.listSessions(15),
       api.getNerdStats ? api.getNerdStats(30) : Promise.resolve(null),
     ]);
+    // A newer command replaced this one: its own result is the one to show and say.
+    if (run !== runCounter) return;
     set({
       activeSessionId: res.sessionId,
       status: res.status === 'error' ? 'error' : res.status === 'interrupted' ? 'interrupted' : 'idle',
@@ -793,6 +807,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   setListeningVoice: (listening) => set({ isListeningVoice: listening }),
+
+  setVoice: (patch) => set(patch),
 
   applyUpdateStatus: (updateState) => set({ updateState }),
 
@@ -904,6 +920,20 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   applyStreamEvent: (event) => {
+    if (event.speak) {
+      const { settings } = get();
+      if (settings.voiceFeedback) {
+        void playSpeech(event.speak, {
+          provider: settings.ttsProvider,
+          voice: settings.ttsVoice,
+          rate: settings.ttsRate,
+          pitch: settings.ttsPitch,
+          volume: settings.ttsVolume,
+          streamSentences: false,
+        });
+      }
+      return;
+    }
     const shouldExpandOnError =
       event.status === 'error' && get().settings.hudLevel === 'edge-pill';
     set((state) => ({

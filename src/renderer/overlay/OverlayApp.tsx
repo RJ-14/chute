@@ -107,7 +107,7 @@ export const OverlayApp: React.FC = () => {
             <div className="flex items-center gap-2 mb-1">
               <span className={`w-2 h-2 rounded-full ${dotClass}`} />
               <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                Chute Live Caption
+                {state.caption.speaker === 'user' ? 'You' : 'Chute Live Caption'}
               </span>
               {state.caption.subtitle && (
                 <span className="text-[10px] font-mono text-slate-500 ml-auto">

@@ -384,11 +384,11 @@ export const VoiceTtsPanel: React.FC<VoiceTtsPanelProps> = ({
         <div className="grid grid-cols-3 gap-1.5">
           <select
             aria-label="STT Engine"
-            value={settings.voiceSttEngine ?? 'browser-webspeech'}
+            value={settings.voiceSttEngine === 'browser-webspeech' ? 'auto' : (settings.voiceSttEngine ?? 'auto')}
             onChange={(e) => onUpdateSettings({ voiceSttEngine: e.target.value as SttProviderId })}
             className="col-span-2 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] text-slate-100"
           >
-            <option value="browser-webspeech">STT: Web Speech (Instant)</option>
+            <option value="auto">STT: Automatic (uses your saved key)</option>
             <option value="groq-whisper">STT: Groq Whisper Turbo (Free)</option>
             <option value="openai-whisper">STT: OpenAI Whisper</option>
             <option value="local-whisper">STT: Local Whisper Server</option>
@@ -517,6 +517,15 @@ export const VoiceTtsPanel: React.FC<VoiceTtsPanelProps> = ({
               checked={settings.liveCaptionsEnabled}
               onChange={(e) => onUpdateSettings({ liveCaptionsEnabled: e.target.checked })}
               className="accent-violet-400"
+            />
+          </label>
+          <label className="flex items-center justify-between cursor-pointer text-slate-300 bg-slate-950/60 px-2 py-1.5 rounded-lg border border-slate-800 text-[10px]">
+            <span>Live Transcript</span>
+            <input
+              type="checkbox"
+              checked={settings.voiceLiveTranscript ?? true}
+              onChange={(e) => onUpdateSettings({ voiceLiveTranscript: e.target.checked })}
+              className="accent-rose-400"
             />
           </label>
           <label className="flex items-center justify-between cursor-pointer text-slate-300 bg-slate-950/60 px-2 py-1.5 rounded-lg border border-slate-800 text-[10px]">

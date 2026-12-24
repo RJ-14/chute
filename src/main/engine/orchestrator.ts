@@ -248,7 +248,7 @@ export class SessionOrchestrator {
     this.hooks.onOverlayUpdate?.(this.overlayState);
   }
 
-  setCaption(text: string | null, subtitle?: string): void {
+  setCaption(text: string | null, subtitle?: string, speaker: 'user' | 'chute' = 'chute'): void {
     const settings = this.store.getSettings();
     this.overlayState = {
       ...this.overlayState,
@@ -257,6 +257,7 @@ export class SessionOrchestrator {
             id: crypto.randomUUID(),
             text,
             subtitle,
+            speaker,
             mode: settings.activeMode,
             visible: true,
             updatedAt: Date.now(),

@@ -116,6 +116,13 @@ export interface OpenWindowInfo {
 
 export type CoordSpace = 'screen' | 'image' | 'norm1000';
 
+export interface PermissionState {
+  /** False on systems that do not ask for permissions at all. */
+  required: boolean;
+  accessibility: boolean;
+  screen: boolean;
+}
+
 export interface ScreenGeometry {
   screenWidth: number;
   screenHeight: number;
@@ -344,6 +351,7 @@ export type TtsProviderId =
   | 'system-natural';
 
 export type SttProviderId =
+  | 'auto'
   | 'browser-webspeech'
   | 'groq-whisper'
   | 'openai-whisper'
@@ -400,6 +408,8 @@ export interface LiveCaptionState {
   id: string;
   text: string;
   subtitle?: string;
+  /** 'user' while the words you are saying are shown, otherwise Chute's own answer. */
+  speaker?: 'user' | 'chute';
   mode: ExecutionModeId;
   visible: boolean;
   updatedAt: number;
@@ -549,6 +559,8 @@ export interface AppSettings {
   voiceSttEngine: SttProviderId;
   voiceLocalSttBaseUrl: string;
   voiceChimesEnabled: boolean;
+  /** Show the words Chute hears while you are still talking. */
+  voiceLiveTranscript: boolean;
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;
@@ -666,5 +678,7 @@ export interface SessionStreamEvent {
   pendingQuestion?: AgentQuestion | null;
   promptTokens?: number;
   completionTokens?: number;
+  /** Something to say aloud right away, while the run continues. */
+  speak?: string;
   timestamp: number;
 }
