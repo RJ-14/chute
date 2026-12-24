@@ -10,6 +10,7 @@ files:
   - build/icon.png
   - package.json
 asar: true
+afterPack: scripts/after-pack.cjs
 extraResources:
   - from: build/icon.ico
     to: icon.ico
@@ -21,6 +22,9 @@ publish:
     repo: chute
     releaseType: release
 win:
+  extraResources:
+    - from: native/windows
+      to: native/windows
   icon: build/icon.ico
   target:
     - nsis
@@ -39,6 +43,11 @@ nsis:
 portable:
   artifactName: "${productName}-${version}-win-${arch}-portable.${ext}"
 mac:
+  # Signed ad hoc by scripts/after-pack.cjs. With an Apple Developer ID: remove this line and set CSC_LINK.
+  identity: null
+  extraResources:
+    - from: native/bin
+      to: native/bin
   icon: build/icon.icns
   category: public.app-category.productivity
   target:
@@ -49,6 +58,9 @@ mac:
     NSScreenCaptureUsageDescription: Chute streams your screen to perform real-time computer use.
     NSAccessibilityUsageDescription: Chute uses Accessibility APIs for instant UI automation.
 linux:
+  extraResources:
+    - from: native/linux
+      to: native/linux
   icon: build/icons
   maintainer: "RJ-14 <RJ-14@users.noreply.github.com>"
   category: Utility
@@ -56,3 +68,7 @@ linux:
     - AppImage
     - deb
   artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+deb:
+  # Setting `depends` replaces the defaults, so Electron's own needs are listed as well.
+  depends: [libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0]
+  recommends: [xdotool, xclip, x11-utils, libgtk-3-bin, python3-gi, gir1.2-atspi-2.0, ydotool, wl-clipboard]

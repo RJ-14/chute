@@ -12,6 +12,7 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
   Tray,
 } from 'electron';
 import { IPC_CHANNELS, ConfigureProviderRequest, SendCommandRequest } from '../shared/ipc';
@@ -19,11 +20,13 @@ import {
   AppSettings,
   BoundingBox,
   ChuteSkill,
+  ComputerAction,
   ExecutionModeId,
   FailoverChainEntry,
   HudDisplayLevel,
   McpServerConfig,
   MemoryCategory,
+  PermissionState,
   ProviderId,
   ScreenGeometry,
   SkillCategory,
@@ -34,6 +37,8 @@ import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { createOSDriver, OSDriver } from './os/driver';
+import { normalizeHotkey } from './os/keys';
+import { computeCaptureGeometry } from './os/screenGeometry';
 import { AIProviderRegistry } from './ai/providers';
 import { LocalModelManager } from './ai/localModels';
 import { TTSService } from './ai/tts';
@@ -93,51 +98,116 @@ function getAppIcon(): Electron.NativeImage | undefined {
   return img.isEmpty() ? undefined : img;
 }
 
-async function capturePrimaryScreenWithMeta(activeWindowBounds?: BoundingBox): Promise<
-  { base64: string; geometry: ScreenGeometry } | undefined
-> {
-  try {
-    const targetDisplay = activeWindowBounds
-      ? screen.getDisplayMatching(activeWindowBounds)
-      : screen.getPrimaryDisplay();
-    const scaleFactor = targetDisplay.scaleFactor || 1;
-    const screenWidth = Math.round(targetDisplay.size.width * scaleFactor);
-    const screenHeight = Math.round(targetDisplay.size.height * scaleFactor);
-    const originX = Math.round(targetDisplay.bounds.x * scaleFactor);
-    const originY = Math.round(targetDisplay.bounds.y * scaleFactor);
-    const maxW = 1600;
-    const ratio = screenWidth > maxW ? maxW / screenWidth : 1;
-    const targetW = Math.max(640, Math.round(screenWidth * ratio));
-    const targetH = Math.max(360, Math.round(screenHeight * ratio));
-
-    const sources = await desktopCapturer.getSources({
-      types: ['screen'],
-      thumbnailSize: { width: targetW, height: targetH },
+/** Window bounds from the driver are physical pixels on Windows and Linux; Electron thinks in DIPs. */
+function displayFor(bounds?: BoundingBox): Electron.Display {
+  if (!bounds) return screen.getPrimaryDisplay();
+  if (process.platform === 'win32') return screen.getDisplayMatching(screen.screenToDipRect(null, bounds));
+  if (process.platform === 'linux') {
+    const scale = screen.getPrimaryDisplay().scaleFactor || 1;
+    return screen.getDisplayMatching({
+      x: Math.round(bounds.x / scale),
+      y: Math.round(bounds.y / scale),
+      width: Math.round(bounds.width / scale),
+      height: Math.round(bounds.height / scale),
     });
-    const matched =
-      sources.find((s) => s.display_id === String(targetDisplay.id)) || sources[0];
-    if (!matched) return undefined;
-    const thumbSize = matched.thumbnail.getSize();
-    const jpeg = matched.thumbnail.toJPEG(78);
+  }
+  return screen.getDisplayMatching(bounds);
+}
+
+function geometryOf(display: Electron.Display): ScreenGeometry {
+  return computeCaptureGeometry(
+    {
+      bounds: display.bounds,
+      scaleFactor: display.scaleFactor,
+      physicalBounds: process.platform === 'win32' ? screen.dipToScreenRect(null, display.bounds) : undefined,
+    },
+    osDriver.platform,
+  );
+}
+
+/** The cursor and highlights are drawn on the display Chute is working on. */
+function moveOverlayTo(display: Electron.Display): void {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return;
+  const b = overlayWindow.getBounds();
+  const d = display.bounds;
+  if (b.x !== d.x || b.y !== d.y || b.width !== d.width || b.height !== d.height) overlayWindow.setBounds(d);
+}
+
+async function captureScreen(windowBounds?: BoundingBox): Promise<{ base64: string; geometry: ScreenGeometry } | undefined> {
+  const display = displayFor(windowBounds);
+  const geometry = geometryOf(display);
+  const size = { width: geometry.imageWidth, height: geometry.imageHeight };
+  moveOverlayTo(display);
+  if (osDriver.capture) {
+    try {
+      const shot = await osDriver.capture({ displayId: display.id, ...size, quality: 0.7 });
+      return { base64: shot.base64, geometry: { ...geometry, imageWidth: shot.width, imageHeight: shot.height } };
+    } catch {
+      // Older macOS, or no Screen Recording permission yet: Electron's capturer also makes macOS ask for it.
+    }
+  }
+  try {
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+    const source = sources.find((s) => s.display_id === String(display.id)) ?? (sources.length === 1 ? sources[0] : undefined);
+    if (!source || source.thumbnail.isEmpty()) return undefined;
+    const actual = source.thumbnail.getSize();
     return {
-      base64: jpeg.toString('base64'),
-      geometry: {
-        screenWidth,
-        screenHeight,
-        imageWidth: thumbSize.width || targetW,
-        imageHeight: thumbSize.height || targetH,
-        scaleFactor,
-        originX,
-        originY,
-      },
+      base64: source.thumbnail.toJPEG(70).toString('base64'),
+      geometry: { ...geometry, imageWidth: actual.width, imageHeight: actual.height },
     };
   } catch {
     return undefined;
   }
 }
 
+/** Reads permissions; macOS is the only system that has them. */
+async function readPermissions(): Promise<PermissionState> {
+  if (process.platform !== 'darwin') return { required: false, accessibility: true, screen: true };
+  const accessibility = systemPreferences.isTrustedAccessibilityClient(false);
+  const screenAccess = systemPreferences.getMediaAccessStatus('screen') === 'granted';
+  return { required: true, accessibility, screen: screenAccess };
+}
+
+let runActive = false;
+
+/** While Chute works, Esc stops it from any app; the rest of the time Esc belongs to the user. */
+function setRunActive(active: boolean): void {
+  if (active === runActive) return;
+  runActive = active;
+  if (active) {
+    globalShortcut.register('Escape', () => orchestrator.interrupt());
+  } else {
+    globalShortcut.unregister('Escape');
+  }
+  if (process.platform === 'win32') {
+    // Keeps Chute's own windows out of its screenshots, without hiding them from the user's recordings afterwards.
+    hudWindow?.setContentProtection(active);
+    overlayWindow?.setContentProtection(active);
+  }
+}
+
+/** Runs one OS input: the target app needs the keyboard, and Chute's own Esc must not stop the run. */
+async function aroundInput(action: ComputerAction, perform: () => Promise<void>): Promise<void> {
+  if (hudWindow?.isFocused()) hudWindow.blur();
+  const pressesEscape = action.type === 'hotkey' && normalizeHotkey(action.keys).key === 'escape';
+  if (pressesEscape) globalShortcut.unregister('Escape');
+  try {
+    await perform();
+  } finally {
+    if (pressesEscape && runActive) globalShortcut.register('Escape', () => orchestrator.interrupt());
+  }
+}
+
+function hardenWindow(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    // Vite's full reload in development navigates to the same page.
+    if (url !== win.webContents.getURL()) event.preventDefault();
+  });
+}
+
 async function capturePrimaryScreenBase64(): Promise<string | undefined> {
-  const res = await capturePrimaryScreenWithMeta();
+  const res = await captureScreen();
   return res?.base64;
 }
 
@@ -225,6 +295,8 @@ function createHudWindow(): void {
     x,
     y,
     icon: appIcon,
+    // A panel takes keystrokes without pulling the user's app to the background.
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -248,6 +320,9 @@ function createHudWindow(): void {
   } else {
     hudWindow.loadFile(getRendererEntry('index.html'));
   }
+
+  hardenWindow(hudWindow);
+  hudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
   hudWindow.on('close', (ev) => {
     if (!isQuitting && tray) {
@@ -287,6 +362,8 @@ function createOverlayWindow(): void {
 
   overlayWindow.setIgnoreMouseEvents(true);
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+  overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  hardenWindow(overlayWindow);
 
   if (appIcon) {
     overlayWindow.setIcon(appIcon);
@@ -473,6 +550,18 @@ function registerIpcHandlers(): void {
     return osDriver.inspectA11yTree();
   });
 
+  ipcMain.handle(IPC_CHANNELS.OS_PERMISSIONS, async () => readPermissions());
+
+  ipcMain.handle(IPC_CHANNELS.OS_OPEN_PERMISSION, async (_ev, kind: 'accessibility' | 'screen') => {
+    if (process.platform !== 'darwin') return { ok: false };
+    // Both calls also put Chute in the list, so the user only has to flip the switch.
+    if (kind === 'accessibility') systemPreferences.isTrustedAccessibilityClient(true);
+    else await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => []);
+    const pane = kind === 'accessibility' ? 'Privacy_Accessibility' : 'Privacy_ScreenCapture';
+    await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+    return { ok: true };
+  });
+
   ipcMain.handle(IPC_CHANNELS.OVERLAY_CLEAR, async () => {
     orchestrator.clearOverlay();
     return { ok: true };
@@ -652,8 +741,8 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.OVERLAY_SET_CAPTION, async (_ev, text: string | null, subtitle?: string) => {
-    orchestrator.setCaption(text, subtitle);
+  ipcMain.handle(IPC_CHANNELS.OVERLAY_SET_CAPTION, async (_ev, text: string | null, subtitle?: string, speaker?: 'user' | 'chute') => {
+    orchestrator.setCaption(text, subtitle, speaker);
     return { ok: true };
   });
 
@@ -832,12 +921,25 @@ async function bootstrap(): Promise<void> {
     providers,
     {
       captureScreenshotBase64: capturePrimaryScreenBase64,
-      captureScreenshotWithMeta: capturePrimaryScreenWithMeta,
+      captureScreenshotWithMeta: captureScreen,
+      getGeometry: (bounds) => geometryOf(displayFor(bounds)),
+      aroundInput,
+      speak: (text) => {
+        hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, {
+          sessionId: 'system',
+          mode: store.getSettings().activeMode,
+          status: 'acting',
+          speak: text,
+          timestamp: Date.now(),
+        });
+      },
       openFile: async (filePath: string) => {
-        await shell.openPath(filePath);
+        const failure = await shell.openPath(filePath);
+        if (failure) throw new Error(failure);
       },
       documentsDir: path.join(app.getPath('documents'), 'Chute'),
       onSessionEvent: (event) => {
+        setRunActive(event.status === 'thinking' || event.status === 'acting');
         hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, event);
       },
       onOverlayUpdate: (state) => {
@@ -848,6 +950,9 @@ async function bootstrap(): Promise<void> {
     mcpClient,
   );
   mcpServer = new ChuteMcpServer(store, osDriver, orchestrator, app.getVersion());
+
+  // Ready before the first command instead of during it.
+  void osDriver.warmUp?.().catch((err: unknown) => console.error('[chute] Native helper:', err));
 
   registerIpcHandlers();
   createOverlayWindow();
@@ -942,7 +1047,16 @@ if (process.platform === 'win32') {
   app.setAppUserModelId('dev.chute.app');
 }
 
-app.whenReady().then(bootstrap);
+// Two copies would overwrite each other's database and fight over the shortcuts.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    hudWindow?.show();
+    hudWindow?.focus();
+  });
+  void app.whenReady().then(bootstrap);
+}
 
 app.on('before-quit', () => {
   isQuitting = true;

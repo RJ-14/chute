@@ -8,6 +8,7 @@ import {
 import { LocalStore } from '../db/store';
 import { OSDriver } from '../os/driver';
 import { SessionOrchestrator } from '../engine/orchestrator';
+import { evaluateGuardrail } from '../security/guardrails';
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -195,13 +196,12 @@ export class ChuteMcpServer {
   }
 
   private async handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204);
-      res.end();
+    // This server can click and type. A web page must not reach it: browsers always send Origin on such
+    // requests, MCP clients never do, and the Host check stops DNS rebinding.
+    const host = (req.headers.host ?? '').replace(/:\d+$/, '');
+    if (req.headers.origin !== undefined || !['127.0.0.1', 'localhost', '[::1]'].includes(host)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Requests from web pages are not allowed.' }));
       return;
     }
 
@@ -214,6 +214,12 @@ export class ChuteMcpServer {
     if (req.method !== 'POST' || !req.url?.startsWith('/mcp')) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Not found. Use POST /mcp for JSON-RPC 2.0.' }));
+      return;
+    }
+
+    if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
+      res.writeHead(415, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Content-Type must be application/json.' }));
       return;
     }
 
@@ -341,6 +347,10 @@ export class ChuteMcpServer {
         if (!action || typeof action !== 'object' || !('type' in action)) {
           throw new Error('Valid ComputerAction object is required in "action"');
         }
+        const settings = this.store.getSettings();
+        const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
+        if (!guardrail.allowed) throw new Error(guardrail.reason);
+        if (settings.dryRun) return ok({ ok: true, simulated: action.type, note: 'Chute is in dry-run mode.' });
         await this.osDriver.execute(action);
         return ok({ ok: true, executed: action.type });
       }
