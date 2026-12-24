@@ -17,6 +17,7 @@ import {
   ProviderId,
   ReasoningStepRecord,
   RunTelemetryRecord,
+  TaskShortcut,
   SessionRecord,
   StoredActionRecord,
 } from '../../shared/types';
@@ -33,6 +34,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
   dryRun: true,
   guardrailsEnabled: true,
+  confirmRisky: true,
+  setupDone: false,
   voiceFeedback: true,
   liveCaptionsEnabled: true,
   hudLevel: 'full',
@@ -61,7 +64,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoUpdateEnabled: true,
   analyticsEnabled: true,
   launchAtStartup: false,
-  mcpServerEnabled: true,
+  mcpServerEnabled: false,
   mcpServerPort: 3847,
 };
 
@@ -344,6 +347,43 @@ export class LocalStore {
        ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
       [key, JSON.stringify(value), Date.now()],
     );
+    this.persist();
+  }
+
+  listShortcuts(): TaskShortcut[] {
+    return this.getSettingValue<TaskShortcut[]>('shortcuts', []);
+  }
+
+  /** One shortcut per name: saving again replaces the steps. */
+  saveShortcut(input: Pick<TaskShortcut, 'name' | 'prompt' | 'steps'>): TaskShortcut[] {
+    const name = input.name.trim().slice(0, 60);
+    const prompt = input.prompt.trim();
+    if (!name || !prompt) throw new Error('A shortcut needs a name and a task');
+    const others = this.listShortcuts().filter((s) => s.name.toLowerCase() !== name.toLowerCase());
+    const next = [{ id: crypto.randomUUID(), name, prompt, steps: input.steps.slice(0, 40), createdAt: Date.now(), runs: 0 }, ...others];
+    this.setSettingValue('shortcuts', next);
+    return next;
+  }
+
+  deleteShortcut(id: string): TaskShortcut[] {
+    const next = this.listShortcuts().filter((s) => s.id !== id);
+    this.setSettingValue('shortcuts', next);
+    return next;
+  }
+
+  markShortcutRun(id: string): TaskShortcut | undefined {
+    const all = this.listShortcuts();
+    const found = all.find((s) => s.id === id);
+    if (found) {
+      found.runs++;
+      found.lastRunAt = Date.now();
+      this.setSettingValue('shortcuts', all);
+    }
+    return found;
+  }
+
+  updateInteraction(id: string, content: string): void {
+    this.db.run('UPDATE interactions SET content = ? WHERE id = ?', [content, id]);
     this.persist();
   }
 

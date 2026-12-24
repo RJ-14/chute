@@ -21,6 +21,7 @@ import { SecretVault } from '../security/vault';
 import { LocalStore } from '../db/store';
 import { buildSystemPrompt, VERIFIER_SYSTEM_PROMPT } from './prompts';
 import { sendWireRequest, WireResult, WireTimeouts } from './wire';
+import { PlanStream } from './planStream';
 
 export interface PlanRequest {
   prompt: string;
@@ -40,6 +41,15 @@ export interface PlanRequest {
   recentTurns?: ConversationTurn[];
   /** Called with the plan's summary as soon as it has streamed in, before the actions are complete. */
   onSummary?: (summary: string) => void;
+  /**
+   * Called with every action the moment it is complete, while the model is still writing the rest.
+   * Return false to stop listening: what follows no longer matters (an earlier action failed).
+   */
+  onAction?: (action: ComputerAction) => boolean;
+  /** How this task was carried out before, when it is a saved shortcut. */
+  knownSteps?: string[];
+  /** Chute itself asks the user before sending, paying or deleting. */
+  asksBeforeRisk?: boolean;
   signal: AbortSignal;
 }
 
@@ -459,6 +469,14 @@ function buildUserContext(req: PlanRequest): string {
     );
   }
   parts.push(`User Goal: ${req.prompt}`);
+  if (req.knownSteps && req.knownSteps.length > 0) {
+    parts.push(
+      `This goal succeeded before with these steps. Reuse them and batch as many as you can, but trust the current screen over them:\n${req.knownSteps
+        .slice(0, 40)
+        .map((s, i) => `${i + 1}. ${s.slice(0, 160)}`)
+        .join('\n')}`,
+    );
+  }
   if (req.liveSteering && req.liveSteering.length > 0) {
     parts.push(
       `LIVE USER STEERING (FOLLOW IMMEDIATELY):\n${req.liveSteering.map((s) => `- ${s}`).join('\n')}`,
@@ -596,16 +614,6 @@ function isCompleteJson(text: string): boolean {
   }
 }
 
-function readStreamedSummary(text: string): string | undefined {
-  const m = /"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
-  if (!m) return undefined;
-  try {
-    return JSON.parse(`"${m[1]}"`) as string;
-  } catch {
-    return undefined;
-  }
-}
-
 function hostPlatform(): OSPlatform {
   return process.platform === 'darwin' || process.platform === 'linux' ? process.platform : 'win32';
 }
@@ -685,6 +693,19 @@ export function parseJsonPlan(rawText: string): PlanResponse {
       done: true,
       tokensEst: Math.ceil(rawText.length / 4),
     };
+  }
+}
+
+/** The finished answer, unless it contradicts or cuts off what has already been carried out. */
+function reconcile(text: string, handed: ComputerAction[], summary?: string): PlanResponse {
+  if (handed.length === 0) return parseJsonPlan(text);
+  const partial = { summary: summary ?? 'Working on it', actions: handed, done: false, tokensEst: Math.ceil(text.length / 4) };
+  try {
+    const plan = parseJsonPlan(text);
+    const same = handed.every((a, i) => JSON.stringify(a) === JSON.stringify(plan.actions[i]));
+    return same ? plan : partial;
+  } catch {
+    return partial;
   }
 }
 
@@ -1841,8 +1862,10 @@ export class AIProviderRegistry {
 
     const seesScreen = Boolean(req.screenshotBase64) && this.modelSupportsVision(providerId, model);
     const userContext = buildUserContext(seesScreen ? req : { ...req, screenshotBase64: undefined });
-    const systemPrompt = buildSystemPrompt(req.a11y?.platform ?? hostPlatform());
+    const systemPrompt = buildSystemPrompt(req.a11y?.platform ?? hostPlatform(), req.asksBeforeRisk);
     const started = performance.now();
+    const stream = new PlanStream();
+    const handed: ComputerAction[] = [];
     let announced = false;
 
     try {
@@ -1860,17 +1883,21 @@ export class AIProviderRegistry {
         maxTokens: PLAN_MAX_TOKENS,
         timeouts: PLAN_TIMEOUTS,
         onText: (text) => {
-          if (!announced && req.onSummary) {
-            const summary = readStreamedSummary(text);
-            if (summary) {
-              announced = true;
-              req.onSummary(summary);
+          const ready = stream.read(text);
+          if (!announced && stream.summary) {
+            announced = true;
+            req.onSummary?.(stream.summary);
+          }
+          if (req.onAction) {
+            for (const action of ready) {
+              handed.push(action);
+              if (!req.onAction(action)) return true;
             }
           }
           return isCompleteJson(text);
         },
       });
-      const plan = parseJsonPlan(out.text);
+      const plan = reconcile(out.text, handed, stream.summary);
       const estimated = typeof out.promptTokens !== 'number' || typeof out.completionTokens !== 'number';
       const promptTokens =
         typeof out.promptTokens === 'number'
@@ -1889,6 +1916,12 @@ export class AIProviderRegistry {
         firstTokenMs: out.firstTokenMs,
       };
     } catch (err) {
+      if (handed.length > 0 && !req.signal.aborted) {
+        // The connection broke after the first actions had been carried out. Asking another model for a
+        // whole new plan would do them twice, so keep what there is and look at the screen again.
+        const tokensEst = Math.ceil((systemPrompt.length + userContext.length) / 4);
+        return { summary: stream.summary ?? 'Working on it', actions: handed, done: false, tokensEst, tokensEstimated: true };
+      }
       if (!req.signal.aborted) {
         this.recordHealth(
           providerId,

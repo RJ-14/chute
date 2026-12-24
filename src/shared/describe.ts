@@ -1,0 +1,62 @@
+import { ComputerAction } from './types';
+
+const clip = (s: string, max = 60) => {
+  const one = s.replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+};
+const host = (url: string) => {
+  try {
+    return new URL(url).host.replace(/^www\./, '');
+  } catch {
+    return clip(url, 40);
+  }
+};
+const named = (label: string | undefined, verb: string, fallback: string) => (label ? `${verb} “${clip(label)}”` : fallback);
+
+/** One action as a person would say it, for the steps list, the history and saved shortcuts. */
+export function describeAction(a: ComputerAction): string {
+  switch (a.type) {
+    case 'click':
+      return named(a.label, a.button === 'right' ? 'Right-click' : a.button === 'double' ? 'Double-click' : 'Click', 'Click on the screen');
+    case 'move':
+      return named(a.label, 'Point at', 'Move the pointer');
+    case 'drag':
+      return named(a.label, 'Drag', 'Drag on the screen');
+    case 'type':
+      return `Type “${clip(a.text)}”${a.pressEnter ? ' and press Enter' : ''}`;
+    case 'hotkey':
+      return `Press ${a.keys.join('+')}`;
+    case 'key_hold':
+      return `Hold ${a.key}`;
+    case 'scroll':
+      return `Scroll ${a.deltaY < 0 ? 'up' : 'down'}`;
+    case 'focus_window':
+      return `Switch to ${a.appName}`;
+    case 'open_url':
+      return `Open ${host(a.url)}`;
+    case 'fetch_url':
+      return `Read ${host(a.url)}`;
+    case 'clipboard_write':
+      return `Copy “${clip(a.text)}”`;
+    case 'save_document':
+      return `Save ${a.filename}`;
+    case 'open_file':
+      return `Open ${a.path.split(/[\\/]/).pop()}`;
+    case 'remember':
+      return `Remember “${clip(a.content ?? '')}”`;
+    case 'annotate':
+      return `Point out “${clip(a.label)}”`;
+    case 'highlight_element':
+      return named(a.label, 'Point out', 'Point out a control');
+    case 'wait':
+      return 'Wait a moment';
+    case 'speak':
+      return `Say “${clip(a.text)}”`;
+    case 'ask_user':
+      return `Ask “${clip(a.question)}”`;
+    case 'mcp_call':
+      return `Use ${a.toolName.replace(/[_-]+/g, ' ')}`;
+    default:
+      return String((a as { type?: string }).type ?? 'Unknown step').replace(/_/g, ' ');
+  }
+}

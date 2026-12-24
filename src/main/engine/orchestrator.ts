@@ -14,6 +14,7 @@ import {
   ReasoningStepRecord,
   ScreenGeometry,
   SessionStreamEvent,
+  UndoResult,
 } from '../../shared/types';
 import { EXECUTION_MODES } from '../../shared/modes';
 import { SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
@@ -25,6 +26,9 @@ import { McpClientManager } from '../mcp/mcpClient';
 import { evaluateGuardrail } from '../security/guardrails';
 import { isOpenableDocument } from '../security/urls';
 import { normalizeLabel, resolveTarget, toOverlayPoint } from './targeting';
+import { assessRisk } from './approvals';
+import { UndoJournal } from './undo';
+import { readApproval } from '../../shared/approval';
 import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 
 export interface OrchestratorHooks {
@@ -113,6 +117,7 @@ export class SessionOrchestrator {
   private skills?: SkillManager;
   private mcpClient?: McpClientManager;
   private recentTurns: Array<ConversationTurn & { at: number }> = [];
+  private undo = new UndoJournal();
 
   constructor(
     private store: LocalStore,
@@ -228,7 +233,9 @@ export class SessionOrchestrator {
     const rawBase = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
     const finalName = rawBase.endsWith(`.${ext}`) ? rawBase : `${rawBase}.${ext}`;
     const fullPath = path.join(baseDir, finalName);
+    const before = fs.existsSync(fullPath) ? fs.readFileSync(fullPath) : undefined;
     fs.writeFileSync(fullPath, content, 'utf8');
+    this.undo.savedDocument(fullPath, before, content);
     return fullPath;
   }
 
@@ -302,7 +309,7 @@ export class SessionOrchestrator {
           signal.removeEventListener('abort', onAbort);
           emit({
             status: 'thinking',
-            message: `Answered: "${ans}"`,
+            message: question.kind === 'approval' ? 'Continuing...' : `Answered: "${ans}"`,
             pendingQuestion: null,
           });
           resolve(ans);
@@ -321,6 +328,12 @@ export class SessionOrchestrator {
         pendingQuestion: question,
       });
     });
+  }
+
+  /** Puts back what the last finished run changed, as far as that is possible. */
+  async undoLastRun(): Promise<UndoResult> {
+    if (this.currentAbort) return { ok: false, message: 'Stop the current task first.' };
+    return this.undo.revertAll();
   }
 
   interrupt(): boolean {
@@ -363,6 +376,11 @@ export class SessionOrchestrator {
     const sessionId =
       req.sessionId ??
       this.store.createSession(req.prompt, mode, settings.activeProvider).id;
+
+    this.undo.clear();
+    const knownSteps = req.shortcutId ? this.store.markShortcutRun(req.shortcutId)?.steps : undefined;
+    // Nothing is sent or deleted in a simulation, so there is nothing to approve either.
+    const asksBeforeRisk = settings.confirmRisky !== false && !dryRun;
 
     const startedAt = performance.now();
     this.store.recordInteraction(sessionId, 'user', req.prompt, mode, 0);
@@ -422,6 +440,9 @@ export class SessionOrchestrator {
       let failedSteps = 0;
       let finished = false;
       const actionTypes = new Set<ComputerAction['type']>();
+      /** What was typed since the last submit: the longest of it is what a following "Send" sends. */
+      let typedTexts: string[] = [];
+      let approvedDraft: string | undefined;
       const recentTurns = this.recentTurns.filter((t) => Date.now() - t.at < CONVERSATION_WINDOW_MS);
       const annotations: OverlayAnnotation[] = [...this.overlayState.annotations.slice(-4)];
 
@@ -490,100 +511,117 @@ export class SessionOrchestrator {
           });
         }
 
-        // Phase 2: Plan actions with failover chain or single active provider
-        const modelStart = performance.now();
-        let plan;
-        try {
-          plan = await this.providers.planWithFailover(
-            {
-              prompt: req.prompt,
-              mode,
-              sessionId,
-              a11y: a11ySnapshot,
-              screenshotBase64,
-              screenGeometry,
-              stepNumber: step,
-              previousSteps,
-              verifierFeedback,
-              liveSteering,
-              memories,
-              activeSkills,
-              mcpTools: this.mcpClient?.getAllTools(),
-              recentTurns,
-              onSummary: (summary) => {
-                if (!signal.aborted) emit({ status: 'thinking', message: summary });
-              },
-              signal: stepController.signal,
-            },
-            {
-              autoFailover: settings.autoFailover,
-              preferredProviderId: settings.activeProvider,
-              onProgress: (msg) => {
-                if (!signal.aborted) {
-                  emit({ status: 'thinking', message: `Step ${step}: ${msg}` });
-                }
-              },
-            },
-          );
-        } catch (stepErr) {
-          signal.removeEventListener('abort', onRunAbort);
-          // If only the step was aborted by live user steer pivot, immediately continue to next step!
-          if (!signal.aborted && stepController.signal.aborted && this.liveSteeringQueue.length > 0) {
-            continue;
-          }
-          throw stepErr;
-        }
-        signal.removeEventListener('abort', onRunAbort);
-        this.stepAbort = null;
-        verifierFeedback = undefined;
-
-        if (signal.aborted) throw new Error('Interrupted');
-
-        const modelMs = Math.max(1, Math.round(performance.now() - modelStart));
-        const actStart = performance.now();
-        const stepTtfa = Math.max(1, Math.round(actStart - startedAt));
-        if (step === 1) firstTtfaMs = stepTtfa;
-        const stepPromptTok = plan.promptTokens ?? Math.ceil(req.prompt.length / 4);
-        const stepCompletionTok = plan.completionTokens ?? Math.max(1, plan.tokensEst);
-        totalPromptTokens += stepPromptTok;
-        totalCompletionTokens += stepCompletionTok;
-        totalTokensEst += stepPromptTok + stepCompletionTok;
-        if (plan.tokensEstimated !== false) anyTokensEstimated = true;
         const stepActionsLog: ReasoningStepRecord['actions'] = [];
         let askedUserThisStep = false;
         let userCancelledQuestion = false;
         let mcpNeedsRetry = false;
         let actionFailed = false;
         let targetFocused = a11ySnapshot?.isForeground !== false;
-        lastPlanSummary = plan.summary;
-        if (plan.answer) lastPlanAnswer = plan.answer;
-        lastUsedProviderId = plan.usedProviderId;
-        lastUsedModel = plan.usedModel;
-        lastUsedModelLabel = plan.usedModelLabel;
-        lastFailoverUsed = plan.failoverUsed;
-        lastAttempts = plan.attempts;
+        /** Set once an action may have brought another app or page to the front. */
+        let screenMoved = false;
+        let visitedUrl: string | undefined;
+        /** The user's app, remembered while a question had put Chute in front. */
+        let refocus: A11ySnapshot | undefined;
+        let streamedSummary = '';
+        let interactionId = '';
+        let actStart = 0;
+        let stepTtfa = 0;
 
-        const assistantInteraction = this.store.recordInteraction(
-          sessionId,
-          'assistant',
-          plan.summary,
-          mode,
-          stepTtfa,
-        );
-        lastInteractionId = assistantInteraction.id;
+        /** The step's record starts with its first action or, without one, with the finished answer. */
+        const beginActing = (summary: string) => {
+          if (interactionId) return;
+          actStart = performance.now();
+          stepTtfa = Math.max(1, Math.round(actStart - startedAt));
+          if (step === 1) firstTtfaMs = stepTtfa;
+          interactionId = this.store.recordInteraction(sessionId, 'assistant', summary, mode, stepTtfa).id;
+          lastInteractionId = interactionId;
+        };
 
-        emit({
-          interactionId: assistantInteraction.id,
-          status: plan.actions.length > 0 ? 'acting' : 'idle',
-          message: plan.summary,
-          ttfaMs: firstTtfaMs,
-          usedModelLabel: plan.usedModelLabel,
-          failoverUsed: plan.failoverUsed,
-          failoverAttempts: plan.attempts,
-        });
+        /** What is in front right now; the snapshot dates from the start of the step. */
+        const frontNow = async (): Promise<A11ySnapshot | undefined> => {
+          if (!screenMoved || !a11ySnapshot) return a11ySnapshot;
+          const now = await this.osDriver.fingerprint?.().catch(() => undefined);
+          return { ...a11ySnapshot, processName: now?.processName ?? a11ySnapshot.processName, activeUrl: visitedUrl ?? a11ySnapshot.activeUrl };
+        };
 
-        // Phase 3: Execute actions with live overlay cursor & annotations
-        for (const rawAction of plan.actions) {
+        /** Asks before something is sent, paid or deleted. Returns the action to do, or undefined to leave it. */
+        const approve = async (action: ComputerAction): Promise<ComputerAction | undefined> => {
+          const front = await frontNow();
+          const risk = assessRisk(action, front);
+          if (!risk) return action;
+          const typing = action.type === 'type';
+          const draft = typing
+            ? action.text
+            : risk.kind === 'send' || risk.kind === 'publish'
+              ? [...typedTexts].sort((p, q) => q.length - p.length)[0]
+              : undefined;
+          // The user already read and approved exactly this text; only the typing had to be redone.
+          if (approvedDraft !== undefined && draft === approvedDraft) {
+            approvedDraft = undefined;
+            return action;
+          }
+
+          const reply = readApproval(
+            await this.waitForUserAnswer(
+              {
+                id: crypto.randomUUID(),
+                sessionId,
+                question: risk.question,
+                kind: 'approval',
+                suggestions: [],
+                createdAt: Date.now(),
+                approval: { risk: risk.kind, app: front?.processName, draft },
+              },
+              signal,
+              emit,
+              pushOverlay,
+            ),
+          );
+          // Answering put Chute's window in front.
+          targetFocused = false;
+          refocus = front;
+          if (reply.kind === 'cancel') {
+            userCancelledQuestion = true;
+            lastPlanAnswer = 'Cancelled. Chute stopped before that last step.';
+            return undefined;
+          }
+          if (reply.kind === 'other' || (reply.kind === 'edit' && !typing)) {
+            askedUserThisStep = true;
+            if (reply.kind === 'edit') {
+              approvedDraft = reply.text;
+              typedTexts = [];
+            }
+            previousSteps.push(
+              reply.kind === 'edit'
+                ? `[The user approved sending, but with other text. NOT sent yet]: replace what you typed with exactly this, then send it:\n${reply.text}`
+                : `[The user did not approve "${risk.question}" and said]: ${reply.text}`,
+            );
+            return undefined;
+          }
+          let approved = action;
+          if (reply.kind === 'edit' && action.type === 'type') approved = { ...action, text: reply.text };
+          if (action.type === 'click' && action.elementId) {
+            // The user may have taken a while: press the button where it is now, not where it was.
+            const { x, y, elementId, label } = action;
+            const before = a11ySnapshot?.nodes.find((n) => n.id === elementId);
+            if (front) await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
+            targetFocused = true;
+            const fresh = await this.osDriver.inspectA11yTree();
+            const now = fresh.nodes
+              .filter((n) => n.role === before?.role && n.name === before.name)
+              .sort((p, q) => Math.hypot(p.bounds.x - x, p.bounds.y - y) - Math.hypot(q.bounds.x - x, q.bounds.y - y))[0];
+            if (!now) throw new Error(`"${before?.name ?? label}" is no longer on the screen`);
+            approved = {
+              ...action,
+              x: Math.round(now.bounds.x + now.bounds.width / 2),
+              y: Math.round(now.bounds.y + now.bounds.height / 2),
+            };
+          }
+          return approved;
+        };
+
+        // Phase 3 runs alongside phase 2: actions are carried out in order while the model is still writing.
+        const perform = async (rawAction: ComputerAction): Promise<'next' | 'stop'> => {
           if (signal.aborted) throw new Error('Interrupted');
 
           // Normalize LLM shorthand where an MCP tool name is emitted directly as action.type
@@ -613,10 +651,10 @@ export class SessionOrchestrator {
           const failAction = (failed: ComputerAction, reason: string) => {
             const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
             previousSteps.push(`[${failed.type} FAILED, later actions of this step were skipped]: ${reason}`);
-            this.store.recordAction(assistantInteraction.id, failed, 'failed', durationMs, reason);
+            this.store.recordAction(interactionId, failed, 'failed', durationMs, reason);
             stepActionsLog.push({ type: failed.type, status: 'failed', durationMs, error: reason });
             emit({
-              interactionId: assistantInteraction.id,
+              interactionId: interactionId,
               status: 'acting',
               message: `Could not ${failed.type.replace(/_/g, ' ')}: ${reason}`,
               action: { id: crypto.randomUUID(), action: failed, status: 'failed', durationMs, error: reason, timestamp: Date.now() },
@@ -629,12 +667,13 @@ export class SessionOrchestrator {
             action = resolveTarget(normalizedRaw, a11ySnapshot, screenGeometry);
           } catch (err) {
             failAction(normalizedRaw, err instanceof Error ? err.message : String(err));
-            break;
+            return 'stop';
           }
           const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
 
           // Stuck-loop detection: clicking same spot or same label twice with unchanged screen
           if (action.type === 'click') {
+            const spot = action;
             const labelKey = normalizeLabel(action.label || '');
             const prevSame = recentClicks.find(
               (c) =>
@@ -642,7 +681,7 @@ export class SessionOrchestrator {
                 c.fingerprint === currentFingerprint &&
                 c.screenshot === screenshotBase64 &&
                 currentFingerprint !== '' &&
-                (Math.hypot(c.x - action.x, c.y - action.y) <= 40 ||
+                (Math.hypot(c.x - spot.x, c.y - spot.y) <= 40 ||
                   (labelKey.length >= 3 && c.label === labelKey)),
             );
             if (prevSame) {
@@ -668,10 +707,22 @@ export class SessionOrchestrator {
               error: guardrail.reason,
               timestamp: Date.now(),
             };
-            this.store.recordAction(assistantInteraction.id, action, 'blocked', 0, guardrail.reason);
-            emit({ interactionId: assistantInteraction.id, status: 'acting', action: rec, message: guardrail.reason });
+            this.store.recordAction(interactionId, action, 'blocked', 0, guardrail.reason);
+            emit({ interactionId: interactionId, status: 'acting', action: rec, message: guardrail.reason });
             previousSteps.push(`[${action.type} BLOCKED by the user's guardrails]: ${guardrail.reason}`);
-            continue;
+            return 'next';
+          }
+
+          if (asksBeforeRisk) {
+            try {
+              const approved = await approve(action);
+              if (!approved) return 'stop';
+              action = approved;
+            } catch (err) {
+              if (signal.aborted) throw err;
+              failAction(action, err instanceof Error ? err.message : String(err));
+              return 'stop';
+            }
           }
 
           const scale = screenGeometry?.scaleFactor || 1;
@@ -710,7 +761,7 @@ export class SessionOrchestrator {
                 'save_document rejected: content is empty or contains unresolved template placeholders (e.g. {{title1}}). Read the real extracted data from previousSteps and emit save_document with actual content.';
               previousSteps.push(`[save_document REJECTED — UNRESOLVED PLACEHOLDERS]: ${errMsg}`);
               const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
-              this.store.recordAction(assistantInteraction.id, action, 'failed', durationMs, errMsg);
+              this.store.recordAction(interactionId, action, 'failed', durationMs, errMsg);
               stepActionsLog.push({
                 type: action.type,
                 status: 'failed',
@@ -719,12 +770,12 @@ export class SessionOrchestrator {
                 error: errMsg,
               });
               emit({
-                interactionId: assistantInteraction.id,
+                interactionId: interactionId,
                 status: 'thinking',
                 message: 'Blocked placeholder template — regenerating document with real extracted data...',
               });
               mcpNeedsRetry = true;
-              continue;
+              return 'next';
             }
             if (!dryRun) {
               const savedPath = this.saveDocumentToDisk(action.filename, action.content, action.format);
@@ -735,7 +786,7 @@ export class SessionOrchestrator {
               }
               if (settings.verbosity !== 'minimal') {
                 emit({
-                  interactionId: assistantInteraction.id,
+                  interactionId: interactionId,
                   status: 'acting',
                   message: `Saved document: ${savedPath}`,
                 });
@@ -758,7 +809,7 @@ export class SessionOrchestrator {
                 previousSteps.push(`[open_file failed]: File not found at ${targetPath}`);
               } else if (!isOpenableDocument(targetPath)) {
                 failAction(action, `"${path.basename(targetPath)}" is not a document; Chute does not start programs this way`);
-                break;
+                return 'stop';
               } else if (this.hooks.openFile) {
                 await this.hooks.openFile(targetPath);
                 previousSteps.push(`[Opened file]: ${targetPath}`);
@@ -771,12 +822,13 @@ export class SessionOrchestrator {
               (action as unknown as { memory?: string }).memory ||
               '';
             if (memText.trim()) {
-              this.store.addMemory(memText.trim(), action.category ?? 'fact', action.appScope);
+              const memory = this.store.addMemory(memText.trim(), action.category ?? 'fact', action.appScope);
+              this.undo.remembered(memText.trim(), () => this.store.deleteMemory(memory.id));
             }
           } else if (action.type === 'mcp_call') {
             if (!this.mcpClient) {
               failAction(action, 'No MCP servers are connected');
-              break;
+              return 'stop';
             }
             if (
               action.toolName.startsWith('browser_') &&
@@ -787,7 +839,7 @@ export class SessionOrchestrator {
                 '[BLOCKED PLAYWRIGHT ON LOGGED-IN BROWSER TASK]: Do NOT use Playwright MCP browser_* tools for logged-in or already-open browser tasks (Playwright opens an empty unauthenticated about:blank window). Use focus_window on the user\'s real Chrome/Edge window, then navigate using UI Nodes elementId, Ctrl+F -> text -> Esc -> Enter, or Ctrl+L.';
               previousSteps.push(blockMsg);
               const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
-              this.store.recordAction(assistantInteraction.id, action, 'blocked', durationMs, blockMsg);
+              this.store.recordAction(interactionId, action, 'blocked', durationMs, blockMsg);
               stepActionsLog.push({
                 type: action.type,
                 status: 'blocked',
@@ -796,12 +848,12 @@ export class SessionOrchestrator {
                 error: blockMsg,
               });
               emit({
-                interactionId: assistantInteraction.id,
+                interactionId: interactionId,
                 status: 'thinking',
                 message: 'Blocked blank Playwright launch — switching to your real logged-in browser...',
               });
               mcpNeedsRetry = true;
-              continue;
+              return 'next';
             }
             const mcpArgs =
               action.arguments ??
@@ -839,15 +891,15 @@ export class SessionOrchestrator {
                 label: action.toolName,
                 error: snippet,
               });
-              this.store.recordAction(assistantInteraction.id, action, 'failed', durationMs, snippet);
+              this.store.recordAction(interactionId, action, 'failed', durationMs, snippet);
               emit({
-                interactionId: assistantInteraction.id,
+                interactionId: interactionId,
                 status: 'thinking',
                 action: failRec,
                 message: `MCP tool "${action.toolName}" rejected arguments — self-correcting...`,
               });
               mcpNeedsRetry = true;
-              continue;
+              return 'next';
             }
             previousSteps.push(`[MCP ${action.toolName} (ok)]: ${snippet}`);
           } else if (action.type === 'ask_user') {
@@ -894,17 +946,26 @@ export class SessionOrchestrator {
             try {
               if (!targetFocused && INPUT_ACTIONS.has(action.type) && a11ySnapshot) {
                 // Chute's own window had focus, so keystrokes would land in Chute instead of the user's app.
-                await this.osDriver.execute({ type: 'focus_window', appName: a11ySnapshot.processName, titleContains: a11ySnapshot.windowTitle });
+                const front = refocus ?? (await frontNow()) ?? a11ySnapshot;
+                await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
               }
               targetFocused = true;
-              const perform = () => this.osDriver.execute(action);
-              await (this.hooks.aroundInput ? this.hooks.aroundInput(action, perform) : perform());
+              const target = action;
+              const input = () => this.osDriver.execute(target);
+              await (this.hooks.aroundInput ? this.hooks.aroundInput(target, input) : input());
+              if (action.type === 'type') typedTexts = action.pressEnter ? [] : [...typedTexts, action.text];
+              if (INPUT_ACTIONS.has(action.type)) {
+                const front = await frontNow();
+                this.undo.input(action, this.osDriver, front && { processName: front.processName, title: screenMoved ? '' : front.windowTitle });
+              }
+              if (action.type === 'focus_window' || action.type === 'open_url' || action.type === 'click') screenMoved = true;
+              if (action.type === 'open_url') visitedUrl = action.url;
             } catch (err) {
               if (signal.aborted) throw err;
               const reason = err instanceof Error ? err.message : String(err);
               failAction(action, reason);
               if (/permission is missing/i.test(reason)) throw new FatalRunError(reason);
-              break;
+              return 'stop';
             }
           }
           actionTypes.add(action.type);
@@ -924,16 +985,133 @@ export class SessionOrchestrator {
             durationMs,
             label: 'label' in action ? action.label : action.type === 'ask_user' ? action.question.slice(0, 60) : undefined,
           });
-          this.store.recordAction(assistantInteraction.id, action, status, durationMs);
+          this.store.recordAction(interactionId, action, status, durationMs);
           totalExecutedCount++;
 
           emit({
-            interactionId: assistantInteraction.id,
+            interactionId: interactionId,
             status: 'acting',
             action: rec,
           });
-          if (userCancelledQuestion) break;
+          // Whatever comes after a question was planned without knowing the answer.
+          return askedUserThisStep ? 'stop' : 'next';
+        };
+
+        const handed: ComputerAction[] = [];
+        let lane: Promise<void> = Promise.resolve();
+        let laneStopped = false;
+        let laneError: unknown;
+        const enqueue = (raw: ComputerAction) => {
+          handed.push(raw);
+          lane = lane.then(async () => {
+            if (laneStopped) return;
+            try {
+              if ((await perform(raw)) === 'stop') laneStopped = true;
+            } catch (err) {
+              laneStopped = true;
+              laneError = err;
+              // No point in waiting for the rest of an answer that will not be used.
+              stepController.abort(err);
+            }
+          });
+        };
+
+        // Phase 2: Plan actions with failover chain or single active provider
+        const modelStart = performance.now();
+        let plan;
+        try {
+          plan = await this.providers.planWithFailover(
+            {
+              prompt: req.prompt,
+              mode,
+              sessionId,
+              a11y: a11ySnapshot,
+              screenshotBase64,
+              screenGeometry,
+              stepNumber: step,
+              previousSteps,
+              verifierFeedback,
+              liveSteering,
+              memories,
+              activeSkills,
+              mcpTools: this.mcpClient?.getAllTools(),
+              recentTurns,
+              knownSteps,
+              asksBeforeRisk,
+              onSummary: (summary) => {
+                streamedSummary = summary;
+                if (!signal.aborted) emit({ status: 'thinking', message: summary });
+              },
+              onAction: (action) => {
+                if (signal.aborted || stepController.signal.aborted) return false;
+                beginActing(streamedSummary || 'Working on it');
+                enqueue(action);
+                return !laneStopped;
+              },
+              signal: stepController.signal,
+            },
+            {
+              autoFailover: settings.autoFailover,
+              preferredProviderId: settings.activeProvider,
+              onProgress: (msg) => {
+                if (!signal.aborted) {
+                  emit({ status: 'thinking', message: `Step ${step}: ${msg}` });
+                }
+              },
+            },
+          );
+        } catch (stepErr) {
+          signal.removeEventListener('abort', onRunAbort);
+          laneStopped = true;
+          await lane;
+          if (laneError) throw laneError;
+          // If only the step was aborted by live user steer pivot, immediately continue to next step!
+          if (!signal.aborted && stepController.signal.aborted && this.liveSteeringQueue.length > 0) {
+            if (stepActionsLog.length > 0) {
+              previousSteps.push(`${streamedSummary} (done before the user changed course: ${stepActionsLog.map((x) => x.type).join(', ')})`);
+            }
+            continue;
+          }
+          throw stepErr;
         }
+        signal.removeEventListener('abort', onRunAbort);
+        this.stepAbort = null;
+        verifierFeedback = undefined;
+
+        if (signal.aborted) throw new Error('Interrupted');
+
+        const modelMs = Math.max(1, Math.round(performance.now() - modelStart));
+        const streamedAny = handed.length > 0;
+        beginActing(plan.summary);
+        this.store.updateInteraction(interactionId, plan.summary);
+        const stepPromptTok = plan.promptTokens ?? Math.ceil(req.prompt.length / 4);
+        const stepCompletionTok = plan.completionTokens ?? Math.max(1, plan.tokensEst);
+        totalPromptTokens += stepPromptTok;
+        totalCompletionTokens += stepCompletionTok;
+        totalTokensEst += stepPromptTok + stepCompletionTok;
+        if (plan.tokensEstimated !== false) anyTokensEstimated = true;
+        lastPlanSummary = plan.summary;
+        if (plan.answer && !userCancelledQuestion) lastPlanAnswer = plan.answer;
+        lastUsedProviderId = plan.usedProviderId;
+        lastUsedModel = plan.usedModel;
+        lastUsedModelLabel = plan.usedModelLabel;
+        lastFailoverUsed = plan.failoverUsed;
+        lastAttempts = plan.attempts;
+
+        emit({
+          interactionId,
+          status: this.pendingQuestion ? 'question' : plan.actions.length > 0 ? 'acting' : 'thinking',
+          message: plan.summary,
+          ttfaMs: firstTtfaMs,
+          usedModelLabel: plan.usedModelLabel,
+          failoverUsed: plan.failoverUsed,
+          failoverAttempts: plan.attempts,
+        });
+
+        for (const raw of plan.actions.slice(handed.length)) enqueue(raw);
+        await lane;
+        if (laneError) throw laneError;
+        if (signal.aborted) throw new Error('Interrupted');
 
         reasoningTrace.push({
           step,
@@ -945,6 +1123,7 @@ export class SessionOrchestrator {
             modelMs,
             firstTokenMs: plan.firstTokenMs,
             actMs: Math.round(performance.now() - actStart),
+            overlapped: streamedAny || undefined,
           },
           promptTokens: stepPromptTok,
           completionTokens: stepCompletionTok,
@@ -1081,7 +1260,7 @@ export class SessionOrchestrator {
           : baseAnswer;
       const finalSummary =
         dryRun && totalExecutedCount > 0
-          ? `${finalAnswer} (Dry-Run preview — click DRY-RUN in top bar for Live Control)`
+          ? `${finalAnswer} (Dry-Run preview — nothing was clicked or typed)`
           : finalAnswer;
 
       const totalMs = Math.max(firstTtfaMs, Math.round(performance.now() - startedAt));
@@ -1148,6 +1327,8 @@ export class SessionOrchestrator {
         verified,
         failoverUsed: lastFailoverUsed,
         failoverAttempts: lastAttempts,
+        undoable: this.undo.labels(),
+        dryRun,
       });
 
       if (this.currentAbort === abortController) {

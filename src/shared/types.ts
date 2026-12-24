@@ -248,9 +248,34 @@ export interface AgentQuestion {
   sessionId: string;
   question: string;
   context?: string;
-  kind: 'confirm' | 'choice' | 'input';
+  /** 'approval': Chute wants to send, publish, pay or delete something and waits for a yes. */
+  kind: 'confirm' | 'choice' | 'input' | 'approval';
   suggestions: string[];
   createdAt: number;
+  approval?: {
+    risk: 'send' | 'publish' | 'pay' | 'delete';
+    /** The app it happens in. */
+    app?: string;
+    /** The text that is about to go out; the user can change it. */
+    draft?: string;
+  };
+}
+
+/** A finished task the user can run again by name. */
+export interface TaskShortcut {
+  id: string;
+  name: string;
+  prompt: string;
+  steps: string[];
+  createdAt: number;
+  runs: number;
+  lastRunAt?: number;
+}
+
+export interface UndoResult {
+  ok: boolean;
+  /** What was put back, or what could not be. */
+  message: string;
 }
 
 export interface ReasoningStepRecord {
@@ -263,7 +288,7 @@ export interface ReasoningStepRecord {
   actions: Array<{ type: string; status: string; durationMs: number; label?: string; error?: string }>;
   verifierNote?: string;
   /** Where the time of this step went. */
-  timing?: { observeMs: number; modelMs: number; firstTokenMs?: number; actMs: number; settleMs?: number };
+  timing?: { observeMs: number; modelMs: number; firstTokenMs?: number; actMs: number; settleMs?: number; /** Actions ran while the model was still answering, so modelMs and actMs overlap. */ overlapped?: boolean };
 }
 
 export interface RunTelemetryRecord {
@@ -538,6 +563,10 @@ export interface AppSettings {
   skillHubUrl: string;
   dryRun: boolean;
   guardrailsEnabled: boolean;
+  /** Ask before sending, publishing, paying or deleting. */
+  confirmRisky: boolean;
+  /** The first-run check of permissions, microphone and model has been completed or skipped. */
+  setupDone: boolean;
   voiceFeedback: boolean;
   liveCaptionsEnabled: boolean;
   hudLevel: HudDisplayLevel;
@@ -678,6 +707,10 @@ export interface SessionStreamEvent {
   pendingQuestion?: AgentQuestion | null;
   promptTokens?: number;
   completionTokens?: number;
+  /** What `undo` can put back once this run has finished. */
+  undoable?: string[];
+  /** The run was simulated. */
+  dryRun?: boolean;
   /** Something to say aloud right away, while the run continues. */
   speak?: string;
   timestamp: number;
