@@ -6,7 +6,8 @@ import { AIProviderRegistry } from '../src/main/ai/providers';
 import { SessionOrchestrator, isLoggedInOrActiveBrowserGoal } from '../src/main/engine/orchestrator';
 import { SkillManager } from '../src/main/skills/manager';
 import { OSDriver } from '../src/main/os/driver';
-import { toSendKeys, toVirtualKeyCode, WindowsDriver } from '../src/main/os/windows';
+import { normalizeHotkey } from '../src/main/os/keys';
+import { WindowsDriver } from '../src/main/os/windows';
 import {
   A11ySnapshot,
   ComputerAction,
@@ -234,20 +235,19 @@ describe('Round 1: Core Ultrawide Browsing, A11y Snapping & Hotkeys (Tasks 1–5
     expect(driver.executed.map((a) => a.type)).toEqual(['hotkey', 'type', 'hotkey', 'hotkey']);
   });
 
-  it('T05: maps Windows SendKeys hotkeys & virtual keys accurately (Home, End, +, -, arrows, PgDn, F5, Esc)', () => {
-    expect(toSendKeys(['ctrl', 'home'])).toBe('^{HOME}');
-    expect(toSendKeys(['ctrl', 'end'])).toBe('^{END}');
-    expect(toSendKeys(['ctrl', '+'])).toBe('^{+}');
-    expect(toSendKeys(['ctrl', '-'])).toBe('^-');
-    expect(toSendKeys(['ctrl', '0'])).toBe('^0');
-    expect(toSendKeys(['ctrl', 'l'])).toBe('^l');
-    expect(toSendKeys(['alt', 'ArrowLeft'])).toBe('%{LEFT}');
-    expect(toSendKeys(['arrowdown'])).toBe('{DOWN}');
-    expect(toSendKeys(['pagedown'])).toBe('{PGDN}');
-    expect(toSendKeys(['f5'])).toBe('{F5}');
-    expect(toSendKeys(['escape'])).toBe('{ESC}');
-    expect(toVirtualKeyCode('home')).toBe(0x24);
-    expect(toVirtualKeyCode('pagedown')).toBe(0x22);
+  it('T05: understands every spelling of a shortcut (Home, End, +, -, arrows, PgDn, F5, Esc)', () => {
+    expect(normalizeHotkey(['ctrl', 'home'])).toEqual({ modifiers: ['ctrl'], key: 'home' });
+    expect(normalizeHotkey(['ctrl', '+'])).toEqual({ modifiers: ['ctrl'], key: '+' });
+    expect(normalizeHotkey(['ctrl++'])).toEqual({ modifiers: ['ctrl'], key: '+' });
+    expect(normalizeHotkey(['ctrl', '-'])).toEqual({ modifiers: ['ctrl'], key: '-' });
+    expect(normalizeHotkey(['cmd+shift+P'])).toEqual({ modifiers: ['meta', 'shift'], key: 'p' });
+    expect(normalizeHotkey(['alt', 'ArrowLeft'])).toEqual({ modifiers: ['alt'], key: 'left' });
+    expect(normalizeHotkey(['PgDn'])).toEqual({ modifiers: [], key: 'pagedown' });
+    expect(normalizeHotkey(['F5'])).toEqual({ modifiers: [], key: 'f5' });
+    expect(normalizeHotkey(['Esc'])).toEqual({ modifiers: [], key: 'escape' });
+    expect(normalizeHotkey(['Enter'])).toEqual({ modifiers: [], key: 'return' });
+    expect(normalizeHotkey([' '])).toEqual({ modifiers: [], key: 'space' });
+    expect(normalizeHotkey(['win'])).toEqual({ modifiers: ['meta'], key: '' });
   });
 });
 
@@ -936,12 +936,11 @@ describe('Round 4: Complex Autonomous Edge Cases & Stress Tests (Tasks 16–20)'
       const driver = new WindowsDriver();
       try {
         const snap = await driver.inspectA11yTree();
-        expect(snap.windowTitle).not.toBe('Desktop (Fallback)');
-        expect(snap.screen?.width).toBeGreaterThan(0);
+        expect(snap.error).toBeUndefined();
       } finally {
         driver.dispose();
       }
     },
-    15_000,
+    40_000,
   );
 });

@@ -1,6 +1,6 @@
 {
   "name": "chute",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "description": "Computering Assistant",
   "main": "dist-main/main/index.js",
   "homepage": "https://chute.omnisyncfi.nl",
@@ -26,51 +26,59 @@
   "scripts": {
     "dev": "concurrently -k \"pnpm dev:renderer\" \"pnpm dev:main\"",
     "dev:renderer": "vite",
-    "dev:main": "node scripts/ensure-electron.mjs && tsc -p tsconfig.main.json && wait-on http://localhost:5173 && electron .",
-    "build": "pnpm build:main && pnpm build:renderer",
+    "dev:main": "node scripts/ensure-electron.mjs && node scripts/build-native.mjs && tsc -p tsconfig.main.json && wait-on http://localhost:5173 && electron .",
+    "build": "pnpm build:native && pnpm build:main && pnpm build:renderer",
+    "build:native": "node scripts/build-native.mjs",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
+    "build:website": "node website/build.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
+    "test:functional": "vitest run tests/functional",
+    "test:live": "node tests/live/run.mjs",
     "test:watch": "vitest",
     "package:win": "pnpm build && electron-builder --win --publish never",
     "package:mac": "pnpm build && electron-builder --mac --publish never",
+    "release:mac": "node scripts/release-mac.mjs",
     "package:linux": "pnpm build && electron-builder --linux --publish never",
     "package:dir": "pnpm build && electron-builder --dir"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
     "electron-updater": "^6.8.11",
-    "lucide-react": "^0.475.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "sql.js": "^1.12.0",
-    "ws": "^8.18.0",
-    "zustand": "^5.0.3"
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sql.js": "^1.17.0",
+    "ws": "^8.23.4",
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
-    "@testing-library/jest-dom": "^6.6.3",
-    "@testing-library/react": "^16.2.0",
-    "@types/node": "^22.13.4",
-    "@types/react": "^19.0.6",
-    "@types/react-dom": "^19.0.4",
-    "@types/ws": "^8.5.14",
-    "@vitejs/plugin-react": "^4.3.4",
-    "autoprefixer": "^10.4.20",
-    "concurrently": "^9.1.2",
-    "electron": "^34.2.0",
-    "electron-builder": "^25.1.8",
-    "jsdom": "^26.0.0",
-    "postcss": "^8.5.2",
-    "tailwindcss": "^3.4.17",
-    "typescript": "^5.7.3",
-    "vite": "^6.1.1",
-    "vitest": "^3.0.6",
-    "wait-on": "^8.0.2"
+    "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.4.0",
+    "concurrently": "^10.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "jsdom": "^31.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "wait-on": "^9.5.1"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
       "electron",
       "esbuild"
     ]
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

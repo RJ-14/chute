@@ -14,15 +14,22 @@ import {
   ReasoningStepRecord,
   ScreenGeometry,
   SessionStreamEvent,
+  UndoResult,
 } from '../../shared/types';
 import { EXECUTION_MODES } from '../../shared/modes';
 import { SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
 import { LocalStore } from '../db/store';
 import { OSDriver } from '../os/driver';
-import { AIProviderRegistry } from '../ai/providers';
+import { AIProviderRegistry, ConversationTurn } from '../ai/providers';
 import { SkillManager } from '../skills/manager';
 import { McpClientManager } from '../mcp/mcpClient';
 import { evaluateGuardrail } from '../security/guardrails';
+import { isOpenableDocument } from '../security/urls';
+import { normalizeLabel, resolveTarget, toOverlayPoint } from './targeting';
+import { assessRisk } from './approvals';
+import { UndoJournal } from './undo';
+import { readApproval } from '../../shared/approval';
+import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 
 export interface OrchestratorHooks {
   onSessionEvent?: (event: SessionStreamEvent) => void;
@@ -31,23 +38,36 @@ export interface OrchestratorHooks {
   captureScreenshotWithMeta?: (
     windowBounds?: BoundingBox,
   ) => Promise<{ base64: string; geometry: ScreenGeometry } | undefined>;
+  /** Geometry of the display the window is on, for modes that take no screenshot. */
+  getGeometry?: (windowBounds?: BoundingBox) => ScreenGeometry | undefined;
   captureTimeoutMs?: number;
   openFile?: (filePath: string) => Promise<string | void>;
   documentsDir?: string;
+  /** Says a line aloud while the run continues. */
+  speak?: (text: string) => void;
+  /** Runs around every OS input, so the host can suspend its own global shortcuts and release focus. */
+  aroundInput?: (action: ComputerAction, perform: () => Promise<void>) => Promise<void>;
 }
+
+/** Follow-ups such as "try that again" refer to the last few minutes, not to yesterday. */
+const CONVERSATION_WINDOW_MS = 20 * 60 * 1000;
+const MAX_VERIFIER_VETOES = 2;
+const MAX_FAILED_STEPS = 3;
+
+const INPUT_ACTIONS = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'scroll', 'drag']);
+/** These either throw or have worked; looking at the screen again adds nothing. */
+const SELF_EVIDENT = new Set<ComputerAction['type']>([
+  'open_url', 'focus_window', 'open_file', 'save_document', 'clipboard_write', 'remember', 'speak', 'annotate', 'wait',
+]);
+const SIMPLE_GOAL = /^(?:please\s+|can you\s+)?(?:open|go to|launch|start|switch to|focus|show|bring up|copy|remember|save)\b(?!.*\b(?:and|then|check|how many|find)\b)/i;
+
+/** Raised for problems another model step cannot solve. */
+class FatalRunError extends Error {}
 
 export function isLoggedInOrActiveBrowserGoal(prompt: string): boolean {
   return /\b(open browser|active browser|existing browser|my chrome|my browser|my edge|my firefox|already open|logged[- ]?in|matomo|analytics\.omnisyncfi|google analytics|gmail|outlook|slack|stripe dashboard|notion)\b/i.test(
     prompt,
   );
-}
-
-function normalizeLabel(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/\b(menu|button|link|icon|tab|item|field|input|dropdown|toggle|checkbox)\b/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
 }
 
 function withSoftTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -77,13 +97,11 @@ function withSoftTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promi
   });
 }
 
-function computeScreenFingerprint(snapshot?: A11ySnapshot): string {
-  if (!snapshot) return '';
-  const topNodes = snapshot.nodes
-    .slice(0, 8)
-    .map((n) => `${n.role}:${n.name.slice(0, 24)}`)
-    .join('|');
-  return `${snapshot.windowTitle}|${snapshot.activeUrl || ''}|${topNodes}`;
+interface ScreenView {
+  a11y?: A11ySnapshot;
+  screenshotBase64?: string;
+  geometry?: ScreenGeometry;
+  fingerprint?: string;
 }
 
 export class SessionOrchestrator {
@@ -98,6 +116,8 @@ export class SessionOrchestrator {
   private overlayState: OverlayState;
   private skills?: SkillManager;
   private mcpClient?: McpClientManager;
+  private recentTurns: Array<ConversationTurn & { at: number }> = [];
+  private undo = new UndoJournal();
 
   constructor(
     private store: LocalStore,
@@ -213,7 +233,9 @@ export class SessionOrchestrator {
     const rawBase = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
     const finalName = rawBase.endsWith(`.${ext}`) ? rawBase : `${rawBase}.${ext}`;
     const fullPath = path.join(baseDir, finalName);
+    const before = fs.existsSync(fullPath) ? fs.readFileSync(fullPath) : undefined;
     fs.writeFileSync(fullPath, content, 'utf8');
+    this.undo.savedDocument(fullPath, before, content);
     return fullPath;
   }
 
@@ -233,7 +255,7 @@ export class SessionOrchestrator {
     this.hooks.onOverlayUpdate?.(this.overlayState);
   }
 
-  setCaption(text: string | null, subtitle?: string): void {
+  setCaption(text: string | null, subtitle?: string, speaker: 'user' | 'chute' = 'chute'): void {
     const settings = this.store.getSettings();
     this.overlayState = {
       ...this.overlayState,
@@ -242,6 +264,7 @@ export class SessionOrchestrator {
             id: crypto.randomUUID(),
             text,
             subtitle,
+            speaker,
             mode: settings.activeMode,
             visible: true,
             updatedAt: Date.now(),
@@ -286,7 +309,7 @@ export class SessionOrchestrator {
           signal.removeEventListener('abort', onAbort);
           emit({
             status: 'thinking',
-            message: `Answered: "${ans}"`,
+            message: question.kind === 'approval' ? 'Continuing...' : `Answered: "${ans}"`,
             pendingQuestion: null,
           });
           resolve(ans);
@@ -305,6 +328,12 @@ export class SessionOrchestrator {
         pendingQuestion: question,
       });
     });
+  }
+
+  /** Puts back what the last finished run changed, as far as that is possible. */
+  async undoLastRun(): Promise<UndoResult> {
+    if (this.currentAbort) return { ok: false, message: 'Stop the current task first.' };
+    return this.undo.revertAll();
   }
 
   interrupt(): boolean {
@@ -348,6 +377,11 @@ export class SessionOrchestrator {
       req.sessionId ??
       this.store.createSession(req.prompt, mode, settings.activeProvider).id;
 
+    this.undo.clear();
+    const knownSteps = req.shortcutId ? this.store.markShortcutRun(req.shortcutId)?.steps : undefined;
+    // Nothing is sent or deleted in a simulation, so there is nothing to approve either.
+    const asksBeforeRisk = settings.confirmRisky !== false && !dryRun;
+
     const startedAt = performance.now();
     this.store.recordInteraction(sessionId, 'user', req.prompt, mode, 0);
 
@@ -384,7 +418,14 @@ export class SessionOrchestrator {
       let totalCompletionTokens = 0;
       let anyTokensEstimated = false;
       const reasoningTrace: ReasoningStepRecord[] = [];
-      const recentClicks: Array<{ x: number; y: number; label: string; fingerprint: string }> = [];
+      const recentClicks: Array<{
+        x: number;
+        y: number;
+        label: string;
+        fingerprint: string;
+        screenshot?: string;
+        step: number;
+      }> = [];
       let lastPlanSummary = '';
       let lastPlanAnswer: string | undefined;
       let lastUsedProviderId: SendCommandResponse['usedProviderId'];
@@ -393,6 +434,16 @@ export class SessionOrchestrator {
       let lastFailoverUsed = false;
       let lastAttempts: SendCommandResponse['failoverAttempts'];
       let lastInteractionId = '';
+      let carriedSnapshot: A11ySnapshot | undefined;
+      let pageBefore: A11ySnapshot | undefined;
+      let vetoes = 0;
+      let failedSteps = 0;
+      let finished = false;
+      const actionTypes = new Set<ComputerAction['type']>();
+      /** What was typed since the last submit: the longest of it is what a following "Send" sends. */
+      let typedTexts: string[] = [];
+      let approvedDraft: string | undefined;
+      const recentTurns = this.recentTurns.filter((t) => Date.now() - t.at < CONVERSATION_WINDOW_MS);
       const annotations: OverlayAnnotation[] = [...this.overlayState.annotations.slice(-4)];
 
       for (let step = 1; step <= MAX_STEPS; step++) {
@@ -407,9 +458,7 @@ export class SessionOrchestrator {
         // Drain any live user steering notes queued without interrupting flow
         const liveSteering = this.liveSteeringQueue.splice(0, this.liveSteeringQueue.length);
 
-        // Phase 1: Mode-aware context capture (A11y first so screenshot targets exact active monitor)
-        const captureTimeout = this.hooks.captureTimeoutMs ?? 4500;
-        const a11yTimeout = this.hooks.captureTimeoutMs ?? 5500;
+        // Phase 1: observe
         if (settings.verbosity !== 'minimal' || step === 1) {
           emit({
             status: 'thinking',
@@ -424,35 +473,28 @@ export class SessionOrchestrator {
           });
         }
 
-        let a11ySnapshot: A11ySnapshot | undefined;
-        let screenshotBase64 = step === 1 ? req.screenshotBase64 : undefined;
-        let screenGeometry: ScreenGeometry | undefined;
-
-        if (modeDef.usesAccessibilityTree) {
-          a11ySnapshot = await withSoftTimeout(this.osDriver.inspectA11yTree(), a11yTimeout, undefined);
-          if (signal.aborted) throw new Error('Interrupted');
+        const observeStart = performance.now();
+        const view: ScreenView = await this.observe(modeDef, carriedSnapshot, step === 1 ? req.screenshotBase64 : undefined);
+        carriedSnapshot = undefined;
+        const { a11y: a11ySnapshot, screenshotBase64, geometry: screenGeometry, fingerprint: nativeFingerprint } = view;
+        const observeMs = Math.round(performance.now() - observeStart);
+        if (signal.aborted) throw new Error('Interrupted');
+        if (step === 1 && a11ySnapshot?.accessibilityDenied && !dryRun) {
+          emit({
+            status: 'thinking',
+            message: 'Chute has no Accessibility access yet, so it can look but not click or type.',
+          });
         }
-        if (modeDef.usesVideoStream && !screenshotBase64) {
-          if (this.hooks.captureScreenshotWithMeta) {
-            const res = await withSoftTimeout(
-              this.hooks.captureScreenshotWithMeta(a11ySnapshot?.windowBounds),
-              captureTimeout,
-              undefined,
-            );
-            if (res) {
-              screenshotBase64 = res.base64;
-              screenGeometry = res.geometry;
-            }
-          } else if (this.hooks.captureScreenshotBase64) {
-            screenshotBase64 = await withSoftTimeout(
-              this.hooks.captureScreenshotBase64(),
-              captureTimeout,
-              undefined,
+        const currentFingerprint = snapshotFingerprint(a11ySnapshot);
+        if (pageBefore && a11ySnapshot) {
+          const urlChanged = a11ySnapshot.activeUrl && a11ySnapshot.activeUrl !== pageBefore.activeUrl;
+          if (a11ySnapshot.windowTitle !== pageBefore.windowTitle || urlChanged) {
+            previousSteps.push(
+              `[Page updated -> "${a11ySnapshot.windowTitle}"${a11ySnapshot.activeUrl ? ` (${a11ySnapshot.activeUrl})` : ''}]`,
             );
           }
-          if (signal.aborted) throw new Error('Interrupted');
         }
-        const currentFingerprint = computeScreenFingerprint(a11ySnapshot);
+        pageBefore = a11ySnapshot;
 
         const activeSkills = this.skills
           ? this.skills.findRelevantSkills(req.prompt, a11ySnapshot?.windowTitle, a11ySnapshot?.processName)
@@ -469,92 +511,117 @@ export class SessionOrchestrator {
           });
         }
 
-        // Phase 2: Plan actions with failover chain or single active provider
-        let plan;
-        try {
-          plan = await this.providers.planWithFailover(
-            {
-              prompt: req.prompt,
-              mode,
-              sessionId,
-              a11y: a11ySnapshot,
-              screenshotBase64,
-              screenGeometry,
-              stepNumber: step,
-              previousSteps,
-              verifierFeedback,
-              liveSteering,
-              memories,
-              activeSkills,
-              mcpTools: this.mcpClient?.getAllTools(),
-              signal: stepController.signal,
-            },
-            {
-              autoFailover: settings.autoFailover,
-              preferredProviderId: settings.activeProvider,
-              onProgress: (msg) => {
-                if (!signal.aborted) {
-                  emit({ status: 'thinking', message: `Step ${step}: ${msg}` });
-                }
-              },
-            },
-          );
-        } catch (stepErr) {
-          signal.removeEventListener('abort', onRunAbort);
-          // If only the step was aborted by live user steer pivot, immediately continue to next step!
-          if (!signal.aborted && stepController.signal.aborted && this.liveSteeringQueue.length > 0) {
-            continue;
-          }
-          throw stepErr;
-        }
-        signal.removeEventListener('abort', onRunAbort);
-        this.stepAbort = null;
-        verifierFeedback = undefined;
-
-        if (signal.aborted) throw new Error('Interrupted');
-
-        const stepStart = performance.now();
-        const stepTtfa = Math.max(1, Math.round(stepStart - startedAt));
-        if (step === 1) firstTtfaMs = stepTtfa;
-        const stepPromptTok = plan.promptTokens ?? Math.ceil(req.prompt.length / 4);
-        const stepCompletionTok = plan.completionTokens ?? Math.max(1, plan.tokensEst);
-        totalPromptTokens += stepPromptTok;
-        totalCompletionTokens += stepCompletionTok;
-        totalTokensEst += stepPromptTok + stepCompletionTok;
-        if (plan.tokensEstimated !== false) anyTokensEstimated = true;
         const stepActionsLog: ReasoningStepRecord['actions'] = [];
         let askedUserThisStep = false;
         let userCancelledQuestion = false;
         let mcpNeedsRetry = false;
-        lastPlanSummary = plan.summary;
-        if (plan.answer) lastPlanAnswer = plan.answer;
-        lastUsedProviderId = plan.usedProviderId;
-        lastUsedModel = plan.usedModel;
-        lastUsedModelLabel = plan.usedModelLabel;
-        lastFailoverUsed = plan.failoverUsed;
-        lastAttempts = plan.attempts;
+        let actionFailed = false;
+        let targetFocused = a11ySnapshot?.isForeground !== false;
+        /** Set once an action may have brought another app or page to the front. */
+        let screenMoved = false;
+        let visitedUrl: string | undefined;
+        /** The user's app, remembered while a question had put Chute in front. */
+        let refocus: A11ySnapshot | undefined;
+        let streamedSummary = '';
+        let interactionId = '';
+        let actStart = 0;
+        let stepTtfa = 0;
 
-        const assistantInteraction = this.store.recordInteraction(
-          sessionId,
-          'assistant',
-          plan.summary,
-          mode,
-          stepTtfa,
-        );
-        lastInteractionId = assistantInteraction.id;
+        /** The step's record starts with its first action or, without one, with the finished answer. */
+        const beginActing = (summary: string) => {
+          if (interactionId) return;
+          actStart = performance.now();
+          stepTtfa = Math.max(1, Math.round(actStart - startedAt));
+          if (step === 1) firstTtfaMs = stepTtfa;
+          interactionId = this.store.recordInteraction(sessionId, 'assistant', summary, mode, stepTtfa).id;
+          lastInteractionId = interactionId;
+        };
 
-        emit({
-          interactionId: assistantInteraction.id,
-          status: plan.actions.length > 0 ? 'acting' : 'idle',
-          message: plan.summary,
-          ttfaMs: firstTtfaMs,
-          usedModelLabel: plan.usedModelLabel,
-          failoverUsed: plan.failoverUsed,
-          failoverAttempts: plan.attempts,
-        });
+        /** What is in front right now; the snapshot dates from the start of the step. */
+        const frontNow = async (): Promise<A11ySnapshot | undefined> => {
+          if (!screenMoved || !a11ySnapshot) return a11ySnapshot;
+          const now = await this.osDriver.fingerprint?.().catch(() => undefined);
+          return { ...a11ySnapshot, processName: now?.processName ?? a11ySnapshot.processName, activeUrl: visitedUrl ?? a11ySnapshot.activeUrl };
+        };
 
-        // Phase 3: Execute actions with live overlay cursor & annotations
-        for (const rawAction of plan.actions) {
+        /** Asks before something is sent, paid or deleted. Returns the action to do, or undefined to leave it. */
+        const approve = async (action: ComputerAction): Promise<ComputerAction | undefined> => {
+          const front = await frontNow();
+          const risk = assessRisk(action, front);
+          if (!risk) return action;
+          const typing = action.type === 'type';
+          const draft = typing
+            ? action.text
+            : risk.kind === 'send' || risk.kind === 'publish'
+              ? [...typedTexts].sort((p, q) => q.length - p.length)[0]
+              : undefined;
+          // The user already read and approved exactly this text; only the typing had to be redone.
+          if (approvedDraft !== undefined && draft === approvedDraft) {
+            approvedDraft = undefined;
+            return action;
+          }
+
+          const reply = readApproval(
+            await this.waitForUserAnswer(
+              {
+                id: crypto.randomUUID(),
+                sessionId,
+                question: risk.question,
+                kind: 'approval',
+                suggestions: [],
+                createdAt: Date.now(),
+                approval: { risk: risk.kind, app: front?.processName, draft },
+              },
+              signal,
+              emit,
+              pushOverlay,
+            ),
+          );
+          // Answering put Chute's window in front.
+          targetFocused = false;
+          refocus = front;
+          if (reply.kind === 'cancel') {
+            userCancelledQuestion = true;
+            lastPlanAnswer = 'Cancelled. Chute stopped before that last step.';
+            return undefined;
+          }
+          if (reply.kind === 'other' || (reply.kind === 'edit' && !typing)) {
+            askedUserThisStep = true;
+            if (reply.kind === 'edit') {
+              approvedDraft = reply.text;
+              typedTexts = [];
+            }
+            previousSteps.push(
+              reply.kind === 'edit'
+                ? `[The user approved sending, but with other text. NOT sent yet]: replace what you typed with exactly this, then send it:\n${reply.text}`
+                : `[The user did not approve "${risk.question}" and said]: ${reply.text}`,
+            );
+            return undefined;
+          }
+          let approved = action;
+          if (reply.kind === 'edit' && action.type === 'type') approved = { ...action, text: reply.text };
+          if (action.type === 'click' && action.elementId) {
+            // The user may have taken a while: press the button where it is now, not where it was.
+            const { x, y, elementId, label } = action;
+            const before = a11ySnapshot?.nodes.find((n) => n.id === elementId);
+            if (front) await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
+            targetFocused = true;
+            const fresh = await this.osDriver.inspectA11yTree();
+            const now = fresh.nodes
+              .filter((n) => n.role === before?.role && n.name === before.name)
+              .sort((p, q) => Math.hypot(p.bounds.x - x, p.bounds.y - y) - Math.hypot(q.bounds.x - x, q.bounds.y - y))[0];
+            if (!now) throw new Error(`"${before?.name ?? label}" is no longer on the screen`);
+            approved = {
+              ...action,
+              x: Math.round(now.bounds.x + now.bounds.width / 2),
+              y: Math.round(now.bounds.y + now.bounds.height / 2),
+            };
+          }
+          return approved;
+        };
+
+        // Phase 3 runs alongside phase 2: actions are carried out in order while the model is still writing.
+        const perform = async (rawAction: ComputerAction): Promise<'next' | 'stop'> => {
           if (signal.aborted) throw new Error('Interrupted');
 
           // Normalize LLM shorthand where an MCP tool name is emitted directly as action.type
@@ -580,30 +647,54 @@ export class SessionOrchestrator {
             }
           }
 
-          const action = this.resolveElementCoordinates(normalizedRaw, a11ySnapshot, screenGeometry);
           const actionStart = performance.now();
+          const failAction = (failed: ComputerAction, reason: string) => {
+            const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
+            previousSteps.push(`[${failed.type} FAILED, later actions of this step were skipped]: ${reason}`);
+            this.store.recordAction(interactionId, failed, 'failed', durationMs, reason);
+            stepActionsLog.push({ type: failed.type, status: 'failed', durationMs, error: reason });
+            emit({
+              interactionId: interactionId,
+              status: 'acting',
+              message: `Could not ${failed.type.replace(/_/g, ' ')}: ${reason}`,
+              action: { id: crypto.randomUUID(), action: failed, status: 'failed', durationMs, error: reason, timestamp: Date.now() },
+            });
+            actionFailed = true;
+          };
+
+          let action: ComputerAction;
+          try {
+            action = resolveTarget(normalizedRaw, a11ySnapshot, screenGeometry);
+          } catch (err) {
+            failAction(normalizedRaw, err instanceof Error ? err.message : String(err));
+            return 'stop';
+          }
           const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
 
           // Stuck-loop detection: clicking same spot or same label twice with unchanged screen
           if (action.type === 'click') {
+            const spot = action;
             const labelKey = normalizeLabel(action.label || '');
             const prevSame = recentClicks.find(
               (c) =>
+                c.step !== step &&
                 c.fingerprint === currentFingerprint &&
+                c.screenshot === screenshotBase64 &&
                 currentFingerprint !== '' &&
-                (Math.hypot(c.x - action.x, c.y - action.y) <= 40 ||
+                (Math.hypot(c.x - spot.x, c.y - spot.y) <= 40 ||
                   (labelKey.length >= 3 && c.label === labelKey)),
             );
             if (prevSame) {
-              const warning = `[STUCK LOOP DETECTED]: Previous click at (${prevSame.x}, ${prevSame.y})${prevSame.label ? ` ("${prevSame.label}")` : ''} did NOT change the screen. STOP clicking that area. Pivot immediately: use an elementId from UI Nodes, press Ctrl+F -> type target text -> Esc -> Enter, edit the URL with Ctrl+L, expand a collapsed sidebar toggle, or ask_user if blocked by login.`;
+              const warning = `[STUCK LOOP DETECTED]: Previous click at (${prevSame.x}, ${prevSame.y})${prevSame.label ? ` ("${prevSame.label}")` : ''} did NOT change the screen. STOP clicking that area. Pivot immediately: use an elementId from UI Nodes, find the text with the keyboard, edit the URL, expand a collapsed sidebar toggle, or ask_user if blocked by login.`;
               previousSteps.push(warning);
-              mcpNeedsRetry = true;
             }
             recentClicks.push({
               x: action.x,
               y: action.y,
               label: labelKey,
               fingerprint: currentFingerprint,
+              screenshot: screenshotBase64,
+              step,
             });
           }
 
@@ -616,20 +707,32 @@ export class SessionOrchestrator {
               error: guardrail.reason,
               timestamp: Date.now(),
             };
-            this.store.recordAction(assistantInteraction.id, action, 'blocked', 0, guardrail.reason);
-            emit({ interactionId: assistantInteraction.id, status: 'acting', action: rec, message: guardrail.reason });
-            continue;
+            this.store.recordAction(interactionId, action, 'blocked', 0, guardrail.reason);
+            emit({ interactionId: interactionId, status: 'acting', action: rec, message: guardrail.reason });
+            previousSteps.push(`[${action.type} BLOCKED by the user's guardrails]: ${guardrail.reason}`);
+            return 'next';
           }
 
-          const dipScale = screenGeometry?.scaleFactor || a11ySnapshot?.screen?.scaleFactor || 1;
+          if (asksBeforeRisk) {
+            try {
+              const approved = await approve(action);
+              if (!approved) return 'stop';
+              action = approved;
+            } catch (err) {
+              if (signal.aborted) throw err;
+              failAction(action, err instanceof Error ? err.message : String(err));
+              return 'stop';
+            }
+          }
+
+          const scale = screenGeometry?.scaleFactor || 1;
           if (action.type === 'annotate') {
             annotations.push({
               id: crypto.randomUUID(),
               bounds: {
-                x: Math.round(action.bounds.x / dipScale),
-                y: Math.round(action.bounds.y / dipScale),
-                width: Math.round(action.bounds.width / dipScale),
-                height: Math.round(action.bounds.height / dipScale),
+                ...toOverlayPoint(action.bounds.x, action.bounds.y, screenGeometry),
+                width: Math.round(action.bounds.width / scale),
+                height: Math.round(action.bounds.height / scale),
               },
               label: action.label,
               color: action.color || '#38bdf8',
@@ -641,8 +744,7 @@ export class SessionOrchestrator {
               status: 'acting',
               cursor: {
                 visible: true,
-                x: Math.round(action.x / dipScale),
-                y: Math.round(action.y / dipScale),
+                ...toOverlayPoint(action.x, action.y, screenGeometry),
                 clicking: action.type === 'click',
                 label: action.label,
               },
@@ -659,7 +761,7 @@ export class SessionOrchestrator {
                 'save_document rejected: content is empty or contains unresolved template placeholders (e.g. {{title1}}). Read the real extracted data from previousSteps and emit save_document with actual content.';
               previousSteps.push(`[save_document REJECTED — UNRESOLVED PLACEHOLDERS]: ${errMsg}`);
               const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
-              this.store.recordAction(assistantInteraction.id, action, 'failed', durationMs, errMsg);
+              this.store.recordAction(interactionId, action, 'failed', durationMs, errMsg);
               stepActionsLog.push({
                 type: action.type,
                 status: 'failed',
@@ -668,12 +770,12 @@ export class SessionOrchestrator {
                 error: errMsg,
               });
               emit({
-                interactionId: assistantInteraction.id,
+                interactionId: interactionId,
                 status: 'thinking',
                 message: 'Blocked placeholder template — regenerating document with real extracted data...',
               });
               mcpNeedsRetry = true;
-              continue;
+              return 'next';
             }
             if (!dryRun) {
               const savedPath = this.saveDocumentToDisk(action.filename, action.content, action.format);
@@ -684,7 +786,7 @@ export class SessionOrchestrator {
               }
               if (settings.verbosity !== 'minimal') {
                 emit({
-                  interactionId: assistantInteraction.id,
+                  interactionId: interactionId,
                   status: 'acting',
                   message: `Saved document: ${savedPath}`,
                 });
@@ -705,6 +807,9 @@ export class SessionOrchestrator {
             if (!dryRun) {
               if (!fs.existsSync(targetPath)) {
                 previousSteps.push(`[open_file failed]: File not found at ${targetPath}`);
+              } else if (!isOpenableDocument(targetPath)) {
+                failAction(action, `"${path.basename(targetPath)}" is not a document; Chute does not start programs this way`);
+                return 'stop';
               } else if (this.hooks.openFile) {
                 await this.hooks.openFile(targetPath);
                 previousSteps.push(`[Opened file]: ${targetPath}`);
@@ -717,11 +822,13 @@ export class SessionOrchestrator {
               (action as unknown as { memory?: string }).memory ||
               '';
             if (memText.trim()) {
-              this.store.addMemory(memText.trim(), action.category ?? 'fact', action.appScope);
+              const memory = this.store.addMemory(memText.trim(), action.category ?? 'fact', action.appScope);
+              this.undo.remembered(memText.trim(), () => this.store.deleteMemory(memory.id));
             }
           } else if (action.type === 'mcp_call') {
             if (!this.mcpClient) {
-              throw new Error('MCP client manager is not initialized');
+              failAction(action, 'No MCP servers are connected');
+              return 'stop';
             }
             if (
               action.toolName.startsWith('browser_') &&
@@ -732,7 +839,7 @@ export class SessionOrchestrator {
                 '[BLOCKED PLAYWRIGHT ON LOGGED-IN BROWSER TASK]: Do NOT use Playwright MCP browser_* tools for logged-in or already-open browser tasks (Playwright opens an empty unauthenticated about:blank window). Use focus_window on the user\'s real Chrome/Edge window, then navigate using UI Nodes elementId, Ctrl+F -> text -> Esc -> Enter, or Ctrl+L.';
               previousSteps.push(blockMsg);
               const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
-              this.store.recordAction(assistantInteraction.id, action, 'blocked', durationMs, blockMsg);
+              this.store.recordAction(interactionId, action, 'blocked', durationMs, blockMsg);
               stepActionsLog.push({
                 type: action.type,
                 status: 'blocked',
@@ -741,12 +848,12 @@ export class SessionOrchestrator {
                 error: blockMsg,
               });
               emit({
-                interactionId: assistantInteraction.id,
+                interactionId: interactionId,
                 status: 'thinking',
                 message: 'Blocked blank Playwright launch — switching to your real logged-in browser...',
               });
               mcpNeedsRetry = true;
-              continue;
+              return 'next';
             }
             const mcpArgs =
               action.arguments ??
@@ -784,15 +891,15 @@ export class SessionOrchestrator {
                 label: action.toolName,
                 error: snippet,
               });
-              this.store.recordAction(assistantInteraction.id, action, 'failed', durationMs, snippet);
+              this.store.recordAction(interactionId, action, 'failed', durationMs, snippet);
               emit({
-                interactionId: assistantInteraction.id,
+                interactionId: interactionId,
                 status: 'thinking',
                 action: failRec,
                 message: `MCP tool "${action.toolName}" rejected arguments — self-correcting...`,
               });
               mcpNeedsRetry = true;
-              continue;
+              return 'next';
             }
             previousSteps.push(`[MCP ${action.toolName} (ok)]: ${snippet}`);
           } else if (action.type === 'ask_user') {
@@ -824,6 +931,8 @@ export class SessionOrchestrator {
           } else if (action.type === 'wait') {
             const cappedMs = Math.min(1000, Math.max(50, action.ms));
             await new Promise((r) => setTimeout(r, cappedMs));
+          } else if (action.type === 'speak') {
+            if (!dryRun) this.hooks.speak?.(action.text);
           } else if (
             action.type === 'focus_window' &&
             a11ySnapshot &&
@@ -834,8 +943,32 @@ export class SessionOrchestrator {
           ) {
             // Already truly foreground on the requested window — skip redundant OS focus call
           } else if (!dryRun) {
-            await this.osDriver.execute(action);
+            try {
+              if (!targetFocused && INPUT_ACTIONS.has(action.type) && a11ySnapshot) {
+                // Chute's own window had focus, so keystrokes would land in Chute instead of the user's app.
+                const front = refocus ?? (await frontNow()) ?? a11ySnapshot;
+                await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
+              }
+              targetFocused = true;
+              const target = action;
+              const input = () => this.osDriver.execute(target);
+              await (this.hooks.aroundInput ? this.hooks.aroundInput(target, input) : input());
+              if (action.type === 'type') typedTexts = action.pressEnter ? [] : [...typedTexts, action.text];
+              if (INPUT_ACTIONS.has(action.type)) {
+                const front = await frontNow();
+                this.undo.input(action, this.osDriver, front && { processName: front.processName, title: screenMoved ? '' : front.windowTitle });
+              }
+              if (action.type === 'focus_window' || action.type === 'open_url' || action.type === 'click') screenMoved = true;
+              if (action.type === 'open_url') visitedUrl = action.url;
+            } catch (err) {
+              if (signal.aborted) throw err;
+              const reason = err instanceof Error ? err.message : String(err);
+              failAction(action, reason);
+              if (/permission is missing/i.test(reason)) throw new FatalRunError(reason);
+              return 'stop';
+            }
           }
+          actionTypes.add(action.type);
 
           const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
           const status = dryRun && action.type !== 'ask_user' ? 'simulated' : 'executed';
@@ -852,22 +985,149 @@ export class SessionOrchestrator {
             durationMs,
             label: 'label' in action ? action.label : action.type === 'ask_user' ? action.question.slice(0, 60) : undefined,
           });
-          this.store.recordAction(assistantInteraction.id, action, status, durationMs);
+          this.store.recordAction(interactionId, action, status, durationMs);
           totalExecutedCount++;
 
           emit({
-            interactionId: assistantInteraction.id,
+            interactionId: interactionId,
             status: 'acting',
             action: rec,
           });
-          if (userCancelledQuestion) break;
+          // Whatever comes after a question was planned without knowing the answer.
+          return askedUserThisStep ? 'stop' : 'next';
+        };
+
+        const handed: ComputerAction[] = [];
+        let lane: Promise<void> = Promise.resolve();
+        let laneStopped = false;
+        let laneError: unknown;
+        const enqueue = (raw: ComputerAction) => {
+          handed.push(raw);
+          lane = lane.then(async () => {
+            if (laneStopped) return;
+            try {
+              if ((await perform(raw)) === 'stop') laneStopped = true;
+            } catch (err) {
+              laneStopped = true;
+              laneError = err;
+              // No point in waiting for the rest of an answer that will not be used.
+              stepController.abort(err);
+            }
+          });
+        };
+
+        // Phase 2: Plan actions with failover chain or single active provider
+        const modelStart = performance.now();
+        let plan;
+        try {
+          plan = await this.providers.planWithFailover(
+            {
+              prompt: req.prompt,
+              mode,
+              sessionId,
+              a11y: a11ySnapshot,
+              screenshotBase64,
+              screenGeometry,
+              stepNumber: step,
+              previousSteps,
+              verifierFeedback,
+              liveSteering,
+              memories,
+              activeSkills,
+              mcpTools: this.mcpClient?.getAllTools(),
+              recentTurns,
+              knownSteps,
+              asksBeforeRisk,
+              onSummary: (summary) => {
+                streamedSummary = summary;
+                if (!signal.aborted) emit({ status: 'thinking', message: summary, headline: summary, step, app: a11ySnapshot?.processName });
+              },
+              onAction: (action) => {
+                if (signal.aborted || stepController.signal.aborted) return false;
+                beginActing(streamedSummary || 'Working on it');
+                enqueue(action);
+                return !laneStopped;
+              },
+              signal: stepController.signal,
+            },
+            {
+              autoFailover: settings.autoFailover,
+              preferredProviderId: settings.activeProvider,
+              onProgress: (msg) => {
+                if (!signal.aborted) {
+                  emit({ status: 'thinking', message: `Step ${step}: ${msg}` });
+                }
+              },
+            },
+          );
+        } catch (stepErr) {
+          signal.removeEventListener('abort', onRunAbort);
+          laneStopped = true;
+          await lane;
+          if (laneError) throw laneError;
+          // If only the step was aborted by live user steer pivot, immediately continue to next step!
+          if (!signal.aborted && stepController.signal.aborted && this.liveSteeringQueue.length > 0) {
+            if (stepActionsLog.length > 0) {
+              previousSteps.push(`${streamedSummary} (done before the user changed course: ${stepActionsLog.map((x) => x.type).join(', ')})`);
+            }
+            continue;
+          }
+          throw stepErr;
         }
+        signal.removeEventListener('abort', onRunAbort);
+        this.stepAbort = null;
+        verifierFeedback = undefined;
+
+        if (signal.aborted) throw new Error('Interrupted');
+
+        const modelMs = Math.max(1, Math.round(performance.now() - modelStart));
+        const streamedAny = handed.length > 0;
+        beginActing(plan.summary);
+        this.store.updateInteraction(interactionId, plan.summary);
+        const stepPromptTok = plan.promptTokens ?? Math.ceil(req.prompt.length / 4);
+        const stepCompletionTok = plan.completionTokens ?? Math.max(1, plan.tokensEst);
+        totalPromptTokens += stepPromptTok;
+        totalCompletionTokens += stepCompletionTok;
+        totalTokensEst += stepPromptTok + stepCompletionTok;
+        if (plan.tokensEstimated !== false) anyTokensEstimated = true;
+        lastPlanSummary = plan.summary;
+        if (plan.answer && !userCancelledQuestion) lastPlanAnswer = plan.answer;
+        lastUsedProviderId = plan.usedProviderId;
+        lastUsedModel = plan.usedModel;
+        lastUsedModelLabel = plan.usedModelLabel;
+        lastFailoverUsed = plan.failoverUsed;
+        lastAttempts = plan.attempts;
+
+        emit({
+          interactionId,
+          status: this.pendingQuestion ? 'question' : plan.actions.length > 0 ? 'acting' : 'thinking',
+          message: plan.summary,
+          headline: plan.summary,
+          step,
+          app: a11ySnapshot?.processName,
+          ttfaMs: firstTtfaMs,
+          usedModelLabel: plan.usedModelLabel,
+          failoverUsed: plan.failoverUsed,
+          failoverAttempts: plan.attempts,
+        });
+
+        for (const raw of plan.actions.slice(handed.length)) enqueue(raw);
+        await lane;
+        if (laneError) throw laneError;
+        if (signal.aborted) throw new Error('Interrupted');
 
         reasoningTrace.push({
           step,
           summary: plan.summary,
           modelLabel: plan.usedModelLabel,
-          latencyMs: stepTtfa,
+          latencyMs: modelMs,
+          timing: {
+            observeMs,
+            modelMs,
+            firstTokenMs: plan.firstTokenMs,
+            actMs: Math.round(performance.now() - actStart),
+            overlapped: streamedAny || undefined,
+          },
           promptTokens: stepPromptTok,
           completionTokens: stepCompletionTok,
           actions: stepActionsLog,
@@ -879,108 +1139,74 @@ export class SessionOrchestrator {
           break;
         }
 
-        // Smart post-navigation settle so Step N+1 receives fresh updated page title/URL/DOM
-        const willContinue =
-          !dryRun &&
-          step < MAX_STEPS &&
-          (plan.done === false || askedUserThisStep || mcpNeedsRetry || this.liveSteeringQueue.length > 0);
-        if (willContinue && modeDef.usesAccessibilityTree && currentFingerprint) {
-          const hadNavAction = plan.actions.some(
-            (a) =>
-              a.type === 'open_url' ||
-              a.type === 'click' ||
-              a.type === 'focus_window' ||
-              (a.type === 'type' && Boolean(a.pressEnter)) ||
-              (a.type === 'hotkey' &&
-                a.keys.some((k) => /^(enter|return|l|f5)$/i.test(k.trim()))),
-          );
-          if (hadNavAction) {
-            const totalWaitedMs = plan.actions.reduce(
-              (sum, a) => (a.type === 'wait' ? sum + Math.min(1000, Math.max(50, a.ms)) : sum),
-              0,
-            );
-            const delays = totalWaitedMs >= 600 ? [250] : [260, 350, 450];
-            emit({ status: 'thinking', message: `Step ${step}: Waiting for page to update...` });
-            for (const ms of delays) {
-              if (signal.aborted) break;
-              await new Promise((r) => setTimeout(r, ms));
-              const fresh = await withSoftTimeout(
-                this.osDriver.inspectA11yTree(),
-                2000,
-                a11ySnapshot,
-              );
-              if (!fresh) continue;
-              const freshFp = computeScreenFingerprint(fresh);
-              if (freshFp && freshFp !== currentFingerprint) {
-                if (
-                  fresh.windowTitle !== a11ySnapshot?.windowTitle ||
-                  (fresh.activeUrl && fresh.activeUrl !== a11ySnapshot?.activeUrl)
-                ) {
-                  previousSteps.push(
-                    `[Page updated -> "${fresh.windowTitle}"${fresh.activeUrl ? ` (${fresh.activeUrl})` : ''}]`,
-                  );
-                }
-                break;
-              }
-            }
+        if (actionFailed) {
+          failedSteps++;
+          if (failedSteps >= MAX_FAILED_STEPS) {
+            lastPlanAnswer = `I got stuck: ${failedSteps} attempts in a row failed. ${previousSteps.at(-2) ?? ''}`.trim();
+            break;
           }
+        } else if (plan.actions.length > 0) {
+          failedSteps = 0;
+        }
+
+        const willContinue =
+          step < MAX_STEPS &&
+          (plan.done === false || askedUserThisStep || mcpNeedsRetry || actionFailed || this.liveSteeringQueue.length > 0);
+        const budget = dryRun ? undefined : settleBudget(plan.actions);
+        if (budget && (willContinue || settings.verifierEnabled)) {
+          const settleStart = performance.now();
+          carriedSnapshot = await waitForSettle(
+            this.osDriver,
+            { fingerprint: nativeFingerprint, snapshot: a11ySnapshot },
+            budget,
+            signal,
+          );
+          const timing = reasoningTrace[reasoningTrace.length - 1].timing;
+          if (timing) timing.settleMs = Math.round(performance.now() - settleStart);
+          if (signal.aborted) throw new Error('Interrupted');
         }
 
         // If user answered an ask_user question, an MCP call failed (needs self-correction), or user queued steering, keep looping!
-        if ((askedUserThisStep || mcpNeedsRetry || this.liveSteeringQueue.length > 0) && step < MAX_STEPS) {
+        if ((askedUserThisStep || mcpNeedsRetry || actionFailed || this.liveSteeringQueue.length > 0) && step < MAX_STEPS) {
           continue;
         }
 
         // In Dry-Run mode we only simulate 1 step
         if (dryRun) {
+          finished = true;
           break;
         }
 
         // If the primary Actor thinks it's done (or returned no actions), ask the separate Verifier model
         const actorClaimsDone = plan.done !== false || plan.actions.length === 0;
         if (actorClaimsDone) {
+          // The model that answered was looking at the result: it acted earlier and now sees the effect,
+          // or it only had to read the screen. A second opinion is worth its seconds only when it
+          // declares success before seeing what its last actions did.
+          const sawTheResult = plan.actions.length === 0 && (totalExecutedCount > 0 || Boolean(plan.answer));
+          const selfEvident = SIMPLE_GOAL.test(req.prompt.trim()) && [...actionTypes].every((t) => SELF_EVIDENT.has(t));
           const canVerify =
             settings.verifierEnabled &&
             step < MAX_STEPS &&
+            vetoes < MAX_VERIFIER_VETOES &&
+            (!sawTheResult || vetoes > 0) &&
+            !selfEvident &&
             lastUsedProviderId !== 'demo-instant';
 
           if (!canVerify) {
+            finished = true;
             break;
           }
 
-          // Let UI settle before fresh verification capture
-          if (plan.actions.length > 0) {
-            await new Promise((r) => setTimeout(r, 180));
-          }
-          if (signal.aborted) throw new Error('Interrupted');
-
           emit({
             status: 'thinking',
-            message: 'Supervisor model verifying whether your goal is achieved...',
+            message: 'Checking the result...',
+            headline: 'Checking the result',
+            step: step + 0.5,
           });
 
-          let verifyA11y: A11ySnapshot | undefined;
-          let verifyScreenshot: string | undefined;
-          let verifyGeometry: ScreenGeometry | undefined;
-          const vTasks: Promise<void>[] = [];
-          if (modeDef.usesAccessibilityTree) {
-            vTasks.push(this.osDriver.inspectA11yTree().then((s) => { verifyA11y = s; }));
-          }
-          if (modeDef.usesVideoStream) {
-            if (this.hooks.captureScreenshotWithMeta) {
-              vTasks.push(
-                this.hooks.captureScreenshotWithMeta().then((res) => {
-                  if (res) {
-                    verifyScreenshot = res.base64;
-                    verifyGeometry = res.geometry;
-                  }
-                }),
-              );
-            } else if (this.hooks.captureScreenshotBase64) {
-              vTasks.push(this.hooks.captureScreenshotBase64().then((img) => { verifyScreenshot = img; }));
-            }
-          }
-          await Promise.all(vTasks);
+          const after = await this.observe(modeDef, carriedSnapshot);
+          carriedSnapshot = undefined;
           if (signal.aborted) throw new Error('Interrupted');
 
           const check = await this.providers.verifyGoalCompletion({
@@ -989,9 +1215,9 @@ export class SessionOrchestrator {
             claimedAnswer: plan.answer,
             sessionId,
             previousSteps,
-            a11y: verifyA11y,
-            screenshotBase64: verifyScreenshot,
-            screenGeometry: verifyGeometry,
+            a11y: after.a11y,
+            screenshotBase64: after.screenshotBase64,
+            screenGeometry: after.geometry,
             primaryProviderId: lastUsedProviderId,
             verifierProvider: settings.verifierProvider,
             signal,
@@ -1004,8 +1230,10 @@ export class SessionOrchestrator {
           if (check.achieved) {
             verified = !check.skipped;
             if (check.answer) lastPlanAnswer = check.answer;
+            finished = true;
             break;
           }
+          vetoes++;
 
           // Not achieved yet — steer the primary model and keep going!
           verifierFeedback =
@@ -1024,18 +1252,20 @@ export class SessionOrchestrator {
           continue;
         }
 
-        // Wait briefly for OS / browser UI to update before observing next step
-        await new Promise((r) => setTimeout(r, 180));
       }
 
-      const baseAnswer = lastPlanAnswer || lastPlanSummary;
+      const incomplete = !finished && !lastPlanAnswer?.startsWith('Cancelled');
+      const baseAnswer =
+        incomplete && failedSteps < MAX_FAILED_STEPS
+          ? `Stopped after ${stepsExecuted} steps without finishing. Last: ${lastPlanAnswer || lastPlanSummary}`
+          : lastPlanAnswer || lastPlanSummary;
       const finalAnswer =
         savedFiles.length > 0
           ? `${baseAnswer} (Saved to: ${savedFiles[savedFiles.length - 1]})`
           : baseAnswer;
       const finalSummary =
         dryRun && totalExecutedCount > 0
-          ? `${finalAnswer} (Dry-Run preview — click DRY-RUN in top bar for Live Control)`
+          ? `${finalAnswer} (Dry-Run preview — nothing was clicked or typed)`
           : finalAnswer;
 
       const totalMs = Math.max(firstTtfaMs, Math.round(performance.now() - startedAt));
@@ -1060,6 +1290,8 @@ export class SessionOrchestrator {
         failoverUsed: lastFailoverUsed,
         reasoningTrace,
       });
+
+      this.rememberTurn(req.prompt, finalAnswer);
 
       const captionMetaParts: string[] = [];
       if (lastUsedModelLabel) {
@@ -1100,6 +1332,8 @@ export class SessionOrchestrator {
         verified,
         failoverUsed: lastFailoverUsed,
         failoverAttempts: lastAttempts,
+        undoable: this.undo.labels(),
+        dryRun,
       });
 
       if (this.currentAbort === abortController) {
@@ -1116,6 +1350,8 @@ export class SessionOrchestrator {
         totalMs,
         actionsCount: totalExecutedCount,
         savedFiles: savedFiles.length > 0 ? savedFiles : undefined,
+        undoable: this.undo.labels(),
+        incomplete: incomplete || undefined,
         stepsExecuted,
         usedProviderId: lastUsedProviderId,
         usedModel: lastUsedModel,
@@ -1146,6 +1382,7 @@ export class SessionOrchestrator {
         totalMs,
       });
 
+      this.rememberTurn(req.prompt, isInterrupted ? 'Stopped by the user before it finished.' : `Failed: ${errMsg}`);
       if (this.currentAbort === abortController) {
         this.currentAbort = null;
       }
@@ -1163,142 +1400,44 @@ export class SessionOrchestrator {
     }
   }
 
-  private resolveElementCoordinates(
-    action: ComputerAction,
-    snapshot?: A11ySnapshot,
-    geometry?: ScreenGeometry,
-  ): ComputerAction {
-    if (action.type === 'click' && snapshot) {
-      // 1) Explicit elementId match (0px error)
-      if (action.elementId) {
-        const node = snapshot.nodes.find((n) => n.id === action.elementId);
-        if (node) {
-          return {
-            ...action,
-            x: Math.round(node.bounds.x + node.bounds.width / 2),
-            y: Math.round(node.bounds.y + node.bounds.height / 2),
-            coordSpace: 'screen',
-            label: action.label || node.name,
-          };
-        }
-      }
-      // 2) A11y label snap for interactive elements when model omitted elementId
-      if (!action.elementId && action.label) {
-        const target = normalizeLabel(action.label);
-        if (target.length >= 3) {
-          const interactive = new Set([
-            'Hyperlink',
-            'MenuItem',
-            'Button',
-            'TabItem',
-            'TreeItem',
-            'ListItem',
-            'Edit',
-            'ComboBox',
-            'CheckBox',
-            'RadioButton',
-            'HeaderItem',
-          ]);
-          const matched =
-            snapshot.nodes.find(
-              (n) => interactive.has(n.role) && normalizeLabel(n.name) === target,
-            ) ||
-            snapshot.nodes.find((n) => {
-              if (!interactive.has(n.role) || n.name.length > 60) return false;
-              const nn = normalizeLabel(n.name);
-              return nn.length >= 3 && (nn.includes(target) || target.includes(nn));
-            });
-          if (matched) {
-            return {
-              ...action,
-              x: Math.round(matched.bounds.x + matched.bounds.width / 2),
-              y: Math.round(matched.bounds.y + matched.bounds.height / 2),
-              coordSpace: 'screen',
-              elementId: matched.id,
-              label: action.label || matched.name,
-            };
-          }
-        }
-      }
-    }
+  private rememberTurn(prompt: string, outcome: string): void {
+    this.recentTurns = [...this.recentTurns, { prompt, outcome, at: Date.now() }].slice(-4);
+  }
 
-    if (action.type === 'highlight_element' && snapshot) {
-      const node = snapshot.nodes.find((n) => n.id === action.elementId);
-      if (node) {
-        return {
-          type: 'annotate',
-          bounds: node.bounds,
-          coordSpace: 'screen',
-          label: action.label || node.name,
-          color: '#34d399',
-        };
-      }
-    }
+  /** Reads controls and pixels side by side when the driver can tell cheaply which display to look at. */
+  private async observe(
+    mode: { usesAccessibilityTree: boolean; usesVideoStream: boolean },
+    carried?: A11ySnapshot,
+    providedScreenshot?: string,
+  ): Promise<ScreenView> {
+    const timeout = this.hooks.captureTimeoutMs ?? 3000;
+    const fingerprint = this.osDriver.fingerprint
+      ? await withSoftTimeout(this.osDriver.fingerprint(), 500, undefined)
+      : undefined;
 
-    // 3) Coordinate space scaling (norm1000 / image -> physical screen pixels)
-    if (!geometry || geometry.screenWidth <= 0 || geometry.screenHeight <= 0) {
-      return action;
-    }
+    const inspecting: Promise<A11ySnapshot | undefined> = carried
+      ? Promise.resolve(carried)
+      : mode.usesAccessibilityTree
+        ? withSoftTimeout(this.osDriver.inspectA11yTree(), timeout, undefined)
+        : Promise.resolve(undefined);
 
-    const ox = geometry.originX ?? 0;
-    const oy = geometry.originY ?? 0;
-    const scalePoint = (x: number, y: number, space?: ComputerAction extends never ? never : string) => {
-      if (space === 'norm1000') {
-        return {
-          x: ox + Math.round((x * geometry.screenWidth) / 1000),
-          y: oy + Math.round((y * geometry.screenHeight) / 1000),
-        };
+    const capture = async (): Promise<Pick<ScreenView, 'screenshotBase64' | 'geometry'>> => {
+      if (!mode.usesVideoStream) {
+        return { geometry: this.hooks.getGeometry?.(fingerprint?.windowBounds ?? (await inspecting)?.windowBounds) };
       }
-      if (space === 'image' && geometry.imageWidth > 0 && geometry.imageHeight > 0) {
-        return {
-          x: ox + Math.round((x * geometry.screenWidth) / geometry.imageWidth),
-          y: oy + Math.round((y * geometry.screenHeight) / geometry.imageHeight),
-        };
+      if (providedScreenshot) return { screenshotBase64: providedScreenshot };
+      if (this.hooks.captureScreenshotWithMeta) {
+        const bounds = fingerprint?.windowBounds ?? (await inspecting)?.windowBounds;
+        const shot = await withSoftTimeout(this.hooks.captureScreenshotWithMeta(bounds), timeout, undefined);
+        return { screenshotBase64: shot?.base64, geometry: shot?.geometry };
       }
-      if (
-        !space &&
-        geometry.imageWidth > 0 &&
-        geometry.imageHeight > 0 &&
-        geometry.screenWidth > geometry.imageWidth * 1.15 &&
-        x <= geometry.imageWidth &&
-        y <= geometry.imageHeight
-      ) {
-        return {
-          x: ox + Math.round((x * geometry.screenWidth) / geometry.imageWidth),
-          y: oy + Math.round((y * geometry.screenHeight) / geometry.imageHeight),
-        };
+      if (this.hooks.captureScreenshotBase64) {
+        return { screenshotBase64: await withSoftTimeout(this.hooks.captureScreenshotBase64(), timeout, undefined) };
       }
-      return { x: Math.round(x), y: Math.round(y) };
+      return {};
     };
 
-    if (action.type === 'click' || action.type === 'move' || action.type === 'scroll') {
-      const pt = scalePoint(action.x, action.y, action.coordSpace);
-      return { ...action, x: pt.x, y: pt.y, coordSpace: 'screen' };
-    }
-    if (action.type === 'drag') {
-      const from = scalePoint(action.fromX, action.fromY, action.coordSpace);
-      const to = scalePoint(action.toX, action.toY, action.coordSpace);
-      return { ...action, fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, coordSpace: 'screen' };
-    }
-    if (action.type === 'annotate') {
-      const p1 = scalePoint(action.bounds.x, action.bounds.y, action.coordSpace);
-      const p2 = scalePoint(
-        action.bounds.x + action.bounds.width,
-        action.bounds.y + action.bounds.height,
-        action.coordSpace,
-      );
-      return {
-        ...action,
-        bounds: {
-          x: p1.x,
-          y: p1.y,
-          width: Math.max(1, p2.x - p1.x),
-          height: Math.max(1, p2.y - p1.y),
-        },
-        coordSpace: 'screen',
-      };
-    }
-
-    return action;
+    const [a11y, shot] = await Promise.all([inspecting, capture()]);
+    return { a11y, ...shot, fingerprint: fingerprint?.value };
   }
 }

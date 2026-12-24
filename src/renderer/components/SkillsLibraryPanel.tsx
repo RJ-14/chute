@@ -91,7 +91,7 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
   };
 
   return (
-    <div className="space-y-2.5 text-xs">
+    <div className="panel-stack">
       {/* Sub-navigation */}
       <div className="flex items-center gap-1.5">
         <button
@@ -99,36 +99,36 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
           onClick={() => setSubTab('local')}
           className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium ${
             subTab === 'local'
-              ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+              ? 'bg-slate-800 text-sky-300 border-transparent'
               : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
           }`}
         >
           <BookOpen className="w-3 h-3" />
-          My Skills ({skills.length})
+          Installed ({skills.length})
         </button>
         <button
           type="button"
           onClick={() => setSubTab('hub')}
           className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium ${
             subTab === 'hub'
-              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+              ? 'bg-slate-800 text-emerald-300 border-transparent'
               : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
           }`}
         >
           <Globe className="w-3 h-3" />
-          Discover Hub
+          Find more
         </button>
         <button
           type="button"
           onClick={() => setSubTab('learn')}
           className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium ${
             subTab === 'learn'
-              ? 'bg-violet-500/20 text-violet-300 border-violet-400/40'
+              ? 'bg-slate-800 text-sky-300 border-transparent'
               : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
           }`}
         >
           <Sparkles className="w-3 h-3" />
-          Learn App / Import
+          Learn or import
         </button>
       </div>
 
@@ -149,13 +149,13 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
                     aria-label={`Enable ${skill.name}`}
                     checked={skill.enabled}
                     onChange={(e) => onToggleSkill(skill.id, e.target.checked)}
-                    className="accent-sky-400 cursor-pointer"
+                    className="accent-sky-500 cursor-pointer"
                   />
                   <span className="font-semibold text-slate-100 truncate">{skill.name}</span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">
+                  <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">
                     {skill.appName}
                   </span>
-                  <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800">
+                  <span className="text-xs font-mono px-1 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800">
                     {skill.category}
                   </span>
                 </div>
@@ -166,13 +166,13 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
                     onClick={() => handleCopyExport(skill.id)}
                     className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
                   >
-                    {copiedId === skill.id ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    {copiedId === skill.id ? <Check className="w-3 h-3 text-slate-400" /> : <Copy className="w-3 h-3" />}
                   </button>
                   <button
                     type="button"
                     title="Share this skill to the Community Skill Hub"
                     onClick={() => handlePublish(skill.id)}
-                    className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[10px]"
+                    className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs"
                   >
                     {publishedId === skill.id ? <Check className="w-3 h-3" /> : <Upload className="w-3 h-3" />}
                     {publishedId === skill.id ? 'Shared' : 'Share'}
@@ -189,13 +189,13 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
                   )}
                 </div>
               </div>
-              <div className="text-[10px] text-slate-400 leading-snug">{skill.description}</div>
+              <div className="text-xs text-slate-400 leading-snug">{skill.description}</div>
               {skill.shortcuts.length > 0 && (
                 <div className="flex flex-wrap gap-1 pt-0.5">
                   {skill.shortcuts.slice(0, 5).map((sc, i) => (
                     <span
                       key={i}
-                      className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-950/90 border border-slate-800 text-slate-300"
+                      className="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-950/90 border border-slate-800 text-slate-300"
                     >
                       {sc.keys}: {sc.action}
                     </span>
@@ -221,8 +221,8 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
               type="text"
               value={hubQuery}
               onChange={(e) => setHubQuery(e.target.value)}
-              placeholder="Search community skills (Logic Pro, Blender, 2048, VS Code...)"
-              className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500"
+              placeholder="Search"
+              className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-400"
             />
             <select
               aria-label="Filter skill category"
@@ -243,7 +243,7 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
             </select>
             <button
               type="submit"
-              className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-600 text-white font-semibold flex items-center gap-1"
             >
               <Search className="w-3 h-3" />
               Go
@@ -251,9 +251,9 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
           </form>
 
           {hubLoading ? (
-            <div className="text-center text-slate-400 py-4">Loading skills from skills.chute.omnisyncfi.nl...</div>
+            <div className="text-center text-slate-400 py-4">Loading</div>
           ) : hubSkills.length === 0 ? (
-            <div className="text-center text-slate-500 py-4">No matching community skills found.</div>
+            <div className="text-center text-slate-400 py-4">No matching community skills found.</div>
           ) : (
             <div className="space-y-1.5">
               {hubSkills.map((sk) => (
@@ -264,19 +264,19 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="font-semibold text-slate-100 truncate">{sk.name}</span>
-                      <span className="text-[9px] font-mono px-1.5 rounded bg-slate-800 text-emerald-300">
+                      <span className="text-xs font-mono px-1.5 rounded bg-slate-800 text-emerald-300">
                         {sk.appName}
                       </span>
-                      <span className="text-[9px] font-mono text-slate-500">
+                      <span className="text-xs font-mono text-slate-400">
                         {sk.downloads ?? 0} installs
                       </span>
                     </div>
-                    <div className="text-[10px] text-slate-400 truncate">{sk.description}</div>
+                    <div className="text-xs text-slate-400 truncate">{sk.description}</div>
                   </div>
                   <button
                     type="button"
                     onClick={() => onInstallHubSkill(sk)}
-                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-[11px]"
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[13px]"
                   >
                     <Download className="w-3 h-3" />
                     Install
@@ -293,30 +293,30 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
         <div className="grid grid-cols-2 gap-2.5">
           <form onSubmit={handleLearnSubmit} className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 space-y-2">
             <div className="font-semibold text-slate-100 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-              Learn Active Desktop App
+              <Sparkles className="w-3.5 h-3.5 text-slate-400" />
+              Learn an app
             </div>
-            <p className="text-[10px] text-slate-400 leading-snug">
+            <p className="text-xs text-slate-400 leading-snug">
               Inspects the active window's UI tree &amp; screen to synthesize a reusable skill with shortcuts &amp; landmarks.
             </p>
             <input
               type="text"
               value={appNameInput}
               onChange={(e) => setAppNameInput(e.target.value)}
-              placeholder="App name (optional — auto-detects active app)"
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500"
+              placeholder="App (empty: the one in front)"
+              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-400"
             />
             <input
               type="text"
               value={goalHintInput}
               onChange={(e) => setGoalHintInput(e.target.value)}
-              placeholder="Workflow focus (e.g. mix & bounce, play 2048)"
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500"
+              placeholder="What you use it for"
+              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-400"
             />
             <button
               type="submit"
               disabled={learningApp}
-              className="w-full py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 disabled:opacity-60 text-white font-semibold"
+              className="w-full py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-white font-semibold"
             >
               {learningApp ? 'Learning App UI...' : 'Learn & Save Skill'}
             </button>
@@ -324,21 +324,21 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
 
           <form onSubmit={handleImportSubmit} className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 space-y-2">
             <div className="font-semibold text-slate-100 flex items-center gap-1.5">
-              <FileDown className="w-3.5 h-3.5 text-sky-400" />
-              Import Skill JSON
+              <FileDown className="w-3.5 h-3.5 text-slate-400" />
+              Import a skill
             </div>
             <textarea
               rows={4}
               value={importJson}
               onChange={(e) => setImportJson(e.target.value)}
-              placeholder='Paste exported Chute skill JSON here...'
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-[10px] font-mono text-slate-100 placeholder:text-slate-500 resize-none"
+              placeholder='Paste an exported skill'
+              className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs font-mono text-slate-100 placeholder:text-slate-400 resize-none"
             />
             <button
               type="submit"
-              className="w-full py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold"
+              className="w-full py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-white font-semibold"
             >
-              Import Skill
+              Import
             </button>
           </form>
         </div>

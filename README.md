@@ -17,7 +17,7 @@
 
 > [!WARNING]
 > **Highly Experimental Software — Use at Your Own Risk.**
-> Chute is an early-stage, experimental open-source project (`v0.5.x-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
+> Chute is an early-stage, experimental open-source project (`v0.6.x-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
 
 ---
 
@@ -29,9 +29,9 @@ Inspired by real-time multimodal desktop agents like OpenAI's Skydive, **Chute**
 
 ## 📸 Screenshots
 
-### Floating HUD, Mode Selector & Free-Model Failover Chain
+### One Bar, One Orb, Settings in One Place
 <p align="center">
-  <img src="docs/assets/screenshot-hud-failover.png" alt="Chute HUD and Free-Model Failover Chain" width="820" />
+  <img src="docs/assets/screenshot-interface.png" alt="Chute's bar with the settings open, showing the eight animated orbs" width="820" />
 </p>
 
 ### Minimalist Live Captions, AI Cursor & Verified Answers
@@ -49,11 +49,11 @@ Inspired by real-time multimodal desktop agents like OpenAI's Skydive, **Chute**
 ## 🚀 Features
 
 ### ⚡ 3-Way Speed-of-Thought Mode Selector
-Switch execution methods instantaneously from the floating HUD or with **`Ctrl/Cmd+Shift+M`**:
+Switch execution methods instantaneously under **Behaviour** or with **`Ctrl/Cmd+Shift+M`**:
 | Mode | How It Works | Best For |
 |---|---|---|
 | **Hybrid Turbo** *(Default)* | Speculatively inspects the OS Accessibility Tree while streaming adaptive screen frames when visual context is needed. | Fastest accuracy across browsers, IDEs, and desktop apps. |
-| **Live Stream (Skydive)** | Continuous visual frame context + voice barge-in + live on-screen AI cursor and annotations. | Hands-free voice collaboration, visual dashboards, and canvases. |
+| **Live Stream** | Continuous visual frame context + voice barge-in + live on-screen AI cursor and annotations. | Hands-free voice collaboration, visual dashboards, and canvases. |
 | **Fast-Path (A11y / Local)** | Skips video encoding entirely — operates strictly on structured OS UI trees for sub-second dispatch. | Instant navigation, low bandwidth, and local Ollama privacy mode. |
 
 ### 🧠 Autonomous Actor–Verifier Steering Loop
@@ -75,7 +75,7 @@ Switch execution methods instantaneously from the floating HUD or with **`Ctrl/C
 | **Free Cloud Tiers** *(Gemini Free, Groq Free, OpenRouter `:free`, GitHub Models)* | Auto-chained via Failover | **Testing & quick single-step tasks only** | Frequent `429` limits, long latency spikes & vision caps hurt multi-step flows |
 
 ### 🔁 User-Definable Pro & Free-Model Failover Chain
-- **Auto-Populated Model Dropdowns & Live Health Checks**: Pick models directly from each provider's live `/models` catalog, click **Test** to measure latency, view live health pills (`Healthy`, `Cooldown`, `Degraded`), and click **Put #1 in Failover Chain**.
+- **Auto-Populated Model Dropdowns & Live Health Checks**: Pick models directly from each provider's live `/models` catalog, click **Test** to measure latency, view live health pills (`Healthy`, `Cooldown`, `Degraded`), and click **Use this model first**.
 - **Built-in Multi-Protocol OpenCode Go & Zen Support**: Automatically routes `chat-completions`, Anthropic `messages`, and OpenAI `responses` models with session-sticky headers (`x-opencode-session`).
 - **Default Free Fallback Order** (when no paid/sub key is configured): Google Gemini Free → Groq Free → GitHub Models → OpenRouter `:free` → Local Ollama → Chute Instant Heuristic.
 - One-click **`Get Key ↗`** buttons inside Settings open each provider's exact API key page, and keys are encrypted locally in your OS keychain (`safeStorage`).
@@ -86,17 +86,20 @@ Switch execution methods instantaneously from the floating HUD or with **`Ctrl/C
 - **Community Skill Hub (`https://skills.chute.omnisyncfi.nl`)**: Export/Import portable Skill JSON, share learned skills to the Cloudflare Workers + D1 community hub, and browse/1-click install community skills right inside Chute.
 
 ### 🧭 Live Mid-Flight Steering, Save-to-Document & Persistent Memory
-- **Steer Without Interrupting Flow**: While Chute is actively running, type a nudge into the HUD bar — press **Enter / `Steer`** to apply it smoothly on the next cycle without killing the flow, or click **`Pivot`** to redirect immediately.
+- **Steer Without Interrupting Flow**: While Chute is actively running, click **Add a note** — press **Enter** to apply it on the next step, or click **Change now** to redirect immediately.
 - **Read Screen & Save to Document**: Ask Chute to visit a site, summarize what's visible, and write clean `.md`, `.txt`, or `.json` files straight to `~/Documents/Chute/` (`save_document` + `clipboard_write`).
-- **Persistent Memory**: SQLite-backed memory (`preference`, `fact`, `app-note`, `workflow`) editable in **Settings → Memory** and automatically injected into every session.
+- **Persistent Memory**: SQLite-backed memory (`preference`, `fact`, `app-note`, `workflow`) editable in **Knowledge → Memory** and automatically injected into every session.
 
 ### 💬 Stylish Live Captions, Realistic TTS, Verbosity & Full History
 - Direct textual answers (e.g., analytics visits, dashboard summaries, saved file paths) appear in a frosted-glass **Live Captions** pill at the bottom of your screen.
 - Configurable natural conversation voice pipeline with **10 TTS engines** (Edge Neural v2, Groq Orpheus, Gemini TTS, ElevenLabs Flash v2.5, Cartesia Sonic 2, Deepgram Aura 2, OpenAI `gpt-4o-mini-tts`, local Kokoro-82M, local ultra-light Piper, and OS System Voices), **sentence-chunked streaming**, **live mic VAD barge-in**, **hands-free conversation mode**, and **Whisper STT** (Web Speech / Groq / OpenAI / Local).
 - **Ultrawide & HiDPI Precision Browsing**: Deep Windows browser UIA indexing, active URL extraction, automatic `image`/`norm1000` coordinate scaling, A11y label snapping, stuck-loop detection, and a built-in Universal Web & Dashboard Navigator skill.
 - **MCP Server & Client**: Control Chute remotely over MCP or connect external MCP servers directly inside Settings.
-- **3-Level Collapsible HUD**: **Full HUD** (`880px`) → **Compact Bar** (`560×74px`) → **Side Screen Indicator** (`44×104px` glowing edge pill — click anytime to uncollapse).
-- **Verbosity Levels & Full History Trace**: Switch between `Minimal`, `Normal`, and `Detailed Trace`, and expand any past session in **History → Trace** to inspect every prompt, answer, latency, and executed action — with one-click **Rerun**, **Edit**, and **Delete**.
+- **One bar, one orb**: a single bar at the bottom of the screen that rolls up into an animated orb (eight styles) and unrolls again when you click it or when Chute has a question.
+- **Acts while the model answers**: the first click happens as soon as the model has written it, not when the whole answer is in.
+- **Asks first**: sending, publishing, paying and deleting need your approval, and you can edit the text before it goes out.
+- **Undo and shortcuts**: undo the last run where possible, or save it under a name and run it again by saying that name.
+- **Verbosity Levels & Full History Trace**: Choose how much you see while Chute works, and open any past task under **Activity** to read what it did in plain words — with **Run again**, **Edit first**, and **Delete**.
 
 ---
 
@@ -122,7 +125,7 @@ Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically 
 
 ### 1. Prerequisites
 
-- **Node.js** `20+` (tested on Node `22` & `26`)
+- **Node.js** `24` or `26` (LTS)
 - **pnpm** `10+` (`npm install -g pnpm` or `corepack enable`)
 - **Git**
 
@@ -193,7 +196,11 @@ Generated installers are written to the `release/` directory.
 |---|---|
 | `pnpm dev` | Start Vite renderer + Electron desktop app (HUD + Transparent Overlay) |
 | `pnpm typecheck` | Strict TypeScript verification across renderer, preload, and main |
-| `pnpm test` | Run Vitest unit, security, orchestration, and UI test suites |
+| `pnpm test` | Run all unit, functional, parity, security and UI tests |
+| `pnpm test:functional` | Run only the functional suite (six tiers of increasing difficulty) |
+| `CHUTE_LIVE=1 pnpm test:live` | Operate a real window, then the packaged app, on this computer (takes over mouse and keyboard; run `pnpm package:dir` first) |
+| `pnpm release:mac v0.6.0` | On a Mac, after GitHub made the draft release: test, build and add the Mac app, then make the release public |
+| `pnpm build:website` | Write the website from `website/src/` into `website/public/` |
 | `pnpm build` | Compile production main + renderer bundles |
 | `pnpm package:win` / `mac` / `linux` | Build native platform installers via `electron-builder` |
 | `pnpm package:dir` | Build an unpacked app directory in `release/` |
@@ -204,7 +211,7 @@ Generated installers are written to the `release/` directory.
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl/Cmd + Shift + Space` | Summon / focus the Chute HUD |
+| `Ctrl/Cmd + Shift + Space` | Summon / focus Chute |
 | `Ctrl/Cmd + Shift + M` | Cycle execution mode (`Hybrid` → `Live Stream` → `Fast-Path`) |
 | `Esc` / `Ctrl/Cmd + Shift + Esc` | **Instant Panic Stop** — aborts AI streams, actions, and speech |
 
@@ -212,7 +219,7 @@ Generated installers are written to the `release/` directory.
 
 ## 🛡️ Safety & Privacy
 
-- Starts in **`DRY-RUN`** preview mode by default (click the pill in the top bar to switch to **`LIVE`**).
+- Starts in **`DRY-RUN`** preview mode by default (click **Preview only** in the bar to let Chute click and type).
 - Built-in **Safety Guardrails** block destructive shell commands and high-impact system hotkeys.
 - All API keys are encrypted locally using your OS keychain (`Windows DPAPI` / `macOS Keychain` / `Linux Secret Service`).
 - See [SECURITY.md](SECURITY.md) for full details.

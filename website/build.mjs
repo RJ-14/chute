@@ -1,0 +1,46 @@
+// Writes the website into public/: `node website/build.mjs`, then `npx wrangler deploy` in website/.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+import { PAGES } from './src/pages.mjs';
+import { shell, SITE } from './src/shell.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.dirname(here);
+const out = (name) => path.join(here, 'public', name);
+const require = createRequire(import.meta.url);
+
+for (const page of PAGES) fs.writeFileSync(out(page.file), shell(page));
+for (const file of ['site.css', 'site.js', 'analytics.js']) fs.copyFileSync(path.join(here, 'src', file), out(file));
+
+const day = new Date().toISOString().slice(0, 10);
+fs.writeFileSync(
+  out('sitemap.xml'),
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${PAGES.map((p) => `  <url><loc>${SITE}${p.path}</loc><lastmod>${day}</lastmod></url>`).join('\n')}\n</urlset>\n`,
+);
+
+// The orbs are drawn by the app's own component, so the site never shows one that the app does not have.
+const vite = await createServer({ root, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+try {
+  const { ChuteOrb, ORB_STYLES } = await vite.ssrLoadModule('/src/renderer/components/ChuteOrb.tsx');
+  const { createElement } = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const orbs = {};
+  for (const { id, name } of ORB_STYLES) {
+    orbs[id] = { name };
+    for (const state of ['idle', 'listening', 'thinking', 'acting', 'question']) {
+      const html = renderToStaticMarkup(createElement(ChuteOrb, { status: state, style: id, preview: true }));
+      const svg = /<svg[\s\S]*<\/svg>/.exec(html)[0];
+      const own = `${id}-${state}`;
+      orbs[id][state] = svg
+        .replace(/\bid="([^"]+)"/g, `id="$1-${own}"`)
+        .replace(/url\(#([^)]+)\)/g, `url(#$1-${own})`)
+        .replace(/^<svg([^>]*?) class="[^"]*?(chute-orb-\w+)"/, '<svg$1 class="$2" aria-hidden="true"');
+    }
+  }
+  fs.writeFileSync(out('orbs.js'), `window.CHUTE_ORBS=${JSON.stringify(orbs)};\n`);
+} finally {
+  await vite.close();
+}

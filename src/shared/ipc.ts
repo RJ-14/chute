@@ -20,6 +20,7 @@ import {
   NerdStatsSummary,
   OSCapabilities,
   OverlayState,
+  PermissionState,
   ProviderConfig,
   ProviderId,
   ProviderModelOption,
@@ -30,6 +31,8 @@ import {
   StoredActionRecord,
   SttProviderId,
   SttTranscribeResult,
+  TaskShortcut,
+  UndoResult,
   SystemIntegrationStatus,
   TtsProviderId,
   TtsProviderMeta,
@@ -44,6 +47,10 @@ export const IPC_CHANNELS = {
   SESSION_ANSWER_QUESTION: 'chute:session:answer-question',
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
+  SESSION_UNDO: 'chute:session:undo',
+  SHORTCUTS_LIST: 'chute:shortcuts:list',
+  SHORTCUTS_SAVE: 'chute:shortcuts:save',
+  SHORTCUTS_DELETE: 'chute:shortcuts:delete',
   MODE_SET: 'chute:mode:set',
   MODE_CYCLE: 'chute:mode:cycle',
   SETTINGS_GET: 'chute:settings:get',
@@ -77,6 +84,8 @@ export const IPC_CHANNELS = {
   LOCAL_MODELS_USE: 'chute:local-models:use',
   LOCAL_MODELS_PROGRESS: 'chute:local-models:progress',
   OS_CAPABILITIES: 'chute:os:capabilities',
+  OS_PERMISSIONS: 'chute:os:permissions',
+  OS_OPEN_PERMISSION: 'chute:os:open-permission',
   OS_INSPECT_TREE: 'chute:os:inspect-tree',
   OVERLAY_UPDATE: 'chute:overlay:update',
   OVERLAY_CLEAR: 'chute:overlay:clear',
@@ -121,6 +130,7 @@ export interface SendCommandRequest {
   mode?: ExecutionModeId;
   screenshotBase64?: string;
   dryRun?: boolean;
+  shortcutId?: string;
 }
 
 export interface SendCommandResponse {
@@ -132,7 +142,11 @@ export interface SendCommandResponse {
   ttfaMs: number;
   totalMs: number;
   actionsCount: number;
+  /** The run ended without reaching the goal (step limit, repeated failures). */
+  incomplete?: boolean;
   savedFiles?: string[];
+  /** What `undoLastRun` can put back. */
+  undoable?: string[];
   usedProviderId?: ProviderId;
   usedModel?: string;
   usedModelLabel?: string;
@@ -156,6 +170,11 @@ export interface ChuteBridgeAPI {
   steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<{ ok: boolean; queued: boolean }>;
   answerQuestion: (questionId: string, answer: string) => Promise<{ ok: boolean }>;
   interrupt: () => Promise<{ ok: boolean }>;
+  undoLastRun: () => Promise<UndoResult>;
+  listShortcuts: () => Promise<TaskShortcut[]>;
+  /** Saves a finished run under a name; a shortcut with the same name is replaced. */
+  saveShortcut: (req: { name: string; sessionId: string; prompt: string }) => Promise<TaskShortcut[]>;
+  deleteShortcut: (id: string) => Promise<TaskShortcut[]>;
   setMode: (mode: ExecutionModeId) => Promise<AppSettings>;
   cycleMode: () => Promise<AppSettings>;
   getSettings: () => Promise<AppSettings>;
@@ -188,6 +207,8 @@ export interface ChuteBridgeAPI {
   useLocalModel: (tag: string) => Promise<{ ok: boolean; settings: AppSettings; chain: FailoverChainEntry[] }>;
   getOSCapabilities: () => Promise<OSCapabilities>;
   inspectA11yTree: () => Promise<A11ySnapshot>;
+  getPermissions: () => Promise<PermissionState>;
+  openPermissionSettings: (kind: 'accessibility' | 'screen') => Promise<{ ok: boolean }>;
   clearOverlay: () => Promise<{ ok: boolean }>;
   listSessions: (limit?: number) => Promise<SessionRecord[]>;
   listInteractions: (sessionId: string) => Promise<InteractionRecord[]>;
@@ -195,7 +216,7 @@ export interface ChuteBridgeAPI {
   deleteSession: (sessionId: string) => Promise<{ ok: boolean }>;
   getMetricsSummary: () => Promise<ModeLatencySummary[]>;
   getNerdStats: (limit?: number) => Promise<NerdStatsSummary>;
-  resizeHud: (expandedOrHeight: boolean | number) => Promise<void>;
+  resizeHud: (height: number) => Promise<void>;
   setHudLevel: (level: HudDisplayLevel) => Promise<AppSettings>;
   toggleHideHud: () => Promise<void>;
   listTtsVoices: () => Promise<TtsVoiceOption[]>;
@@ -214,7 +235,7 @@ export interface ChuteBridgeAPI {
     language?: string;
     engine?: SttProviderId;
   }) => Promise<SttTranscribeResult>;
-  setCaption: (text: string | null, subtitle?: string) => Promise<{ ok: boolean }>;
+  setCaption: (text: string | null, subtitle?: string, speaker?: 'user' | 'chute') => Promise<{ ok: boolean }>;
   openExternal: (url: string) => Promise<{ ok: boolean; error?: string }>;
   getUpdateState: () => Promise<UpdateState>;
   checkForUpdates: () => Promise<UpdateState>;

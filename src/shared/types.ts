@@ -116,6 +116,13 @@ export interface OpenWindowInfo {
 
 export type CoordSpace = 'screen' | 'image' | 'norm1000';
 
+export interface PermissionState {
+  /** False on systems that do not ask for permissions at all. */
+  required: boolean;
+  accessibility: boolean;
+  screen: boolean;
+}
+
 export interface ScreenGeometry {
   screenWidth: number;
   screenHeight: number;
@@ -138,6 +145,10 @@ export interface A11ySnapshot {
   isForeground?: boolean;
   windowBounds?: BoundingBox;
   screen?: { width: number; height: number; scaleFactor?: number };
+  /** The OS refused accessibility access, so an empty node list says nothing about the window. */
+  accessibilityDenied?: boolean;
+  /** Why inspection failed, when it did. */
+  error?: string;
 }
 
 export type ComputerAction =
@@ -237,9 +248,34 @@ export interface AgentQuestion {
   sessionId: string;
   question: string;
   context?: string;
-  kind: 'confirm' | 'choice' | 'input';
+  /** 'approval': Chute wants to send, publish, pay or delete something and waits for a yes. */
+  kind: 'confirm' | 'choice' | 'input' | 'approval';
   suggestions: string[];
   createdAt: number;
+  approval?: {
+    risk: 'send' | 'publish' | 'pay' | 'delete';
+    /** The app it happens in. */
+    app?: string;
+    /** The text that is about to go out; the user can change it. */
+    draft?: string;
+  };
+}
+
+/** A finished task the user can run again by name. */
+export interface TaskShortcut {
+  id: string;
+  name: string;
+  prompt: string;
+  steps: string[];
+  createdAt: number;
+  runs: number;
+  lastRunAt?: number;
+}
+
+export interface UndoResult {
+  ok: boolean;
+  /** What was put back, or what could not be. */
+  message: string;
 }
 
 export interface ReasoningStepRecord {
@@ -251,6 +287,8 @@ export interface ReasoningStepRecord {
   completionTokens: number;
   actions: Array<{ type: string; status: string; durationMs: number; label?: string; error?: string }>;
   verifierNote?: string;
+  /** Where the time of this step went. */
+  timing?: { observeMs: number; modelMs: number; firstTokenMs?: number; actMs: number; settleMs?: number; /** Actions ran while the model was still answering, so modelMs and actMs overlap. */ overlapped?: boolean };
 }
 
 export interface RunTelemetryRecord {
@@ -338,6 +376,7 @@ export type TtsProviderId =
   | 'system-natural';
 
 export type SttProviderId =
+  | 'auto'
   | 'browser-webspeech'
   | 'groq-whisper'
   | 'openai-whisper'
@@ -394,6 +433,8 @@ export interface LiveCaptionState {
   id: string;
   text: string;
   subtitle?: string;
+  /** 'user' while the words you are saying are shown, otherwise Chute's own answer. */
+  speaker?: 'user' | 'chute';
   mode: ExecutionModeId;
   visible: boolean;
   updatedAt: number;
@@ -522,6 +563,10 @@ export interface AppSettings {
   skillHubUrl: string;
   dryRun: boolean;
   guardrailsEnabled: boolean;
+  /** Ask before sending, publishing, paying or deleting. */
+  confirmRisky: boolean;
+  /** The first-run check of permissions, microphone and model has been completed or skipped. */
+  setupDone: boolean;
   voiceFeedback: boolean;
   liveCaptionsEnabled: boolean;
   hudLevel: HudDisplayLevel;
@@ -543,6 +588,8 @@ export interface AppSettings {
   voiceSttEngine: SttProviderId;
   voiceLocalSttBaseUrl: string;
   voiceChimesEnabled: boolean;
+  /** Show the words Chute hears while you are still talking. */
+  voiceLiveTranscript: boolean;
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;
@@ -660,5 +707,16 @@ export interface SessionStreamEvent {
   pendingQuestion?: AgentQuestion | null;
   promptTokens?: number;
   completionTokens?: number;
+  /** What Chute is doing, in the model's words; other messages are technical progress. */
+  headline?: string;
+  step?: number;
+  /** The app it is happening in. */
+  app?: string;
+  /** What `undo` can put back once this run has finished. */
+  undoable?: string[];
+  /** The run was simulated. */
+  dryRun?: boolean;
+  /** Something to say aloud right away, while the run continues. */
+  speak?: string;
   timestamp: number;
 }

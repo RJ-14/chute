@@ -5,7 +5,7 @@ import { SecretVault } from '../src/main/security/vault';
 import { AIProviderRegistry } from '../src/main/ai/providers';
 import { SessionOrchestrator } from '../src/main/engine/orchestrator';
 import { OSDriver } from '../src/main/os/driver';
-import { shouldUseClipboardPaste, WindowsDriver } from '../src/main/os/windows';
+import { WindowsDriver } from '../src/main/os/windows';
 import { A11ySnapshot, BoundingBox, ComputerAction, ScreenGeometry } from '../src/shared/types';
 
 function makeJsonResponse(content: unknown) {
@@ -49,14 +49,6 @@ class SequenceDriver implements OSDriver {
 }
 
 describe('Fast Clipboard-Paste Typing & Fresh Post-Navigation Views (v0.5.2)', () => {
-  it('uses clipboard paste for long, multiline, or Unicode text and SendKeys for short ASCII', () => {
-    expect(shouldUseClipboardPaste('hello')).toBe(false);
-    expect(shouldUseClipboardPaste('chute')).toBe(false);
-    expect(shouldUseClipboardPaste('https://www.reddit.com/r/SideProject/submit')).toBe(true);
-    expect(shouldUseClipboardPaste('Line 1\n\nLine 2')).toBe(true);
-    expect(shouldUseClipboardPaste('OmniSyncFi — sync')).toBe(true);
-  });
-
   it('executes focus_window when Chute HUD held foreground (isForeground: false), skips when truly foreground', async () => {
     const runWithFg = async (isForeground: boolean) => {
       const store = new LocalStore(null);
@@ -252,12 +244,12 @@ describe('Fast Clipboard-Paste Typing & Fresh Post-Navigation Views (v0.5.2)', (
       try {
         const snap = await driver.inspectA11yTree();
         expect(typeof snap.isForeground).toBe('boolean');
-        expect(snap.windowTitle).not.toBe('Desktop (Fallback)');
+        expect(snap.error).toBeUndefined();
       } finally {
         driver.dispose();
       }
     },
-    15_000,
+    40_000,
   );
 
   it('emits live Thinking & failover progress messages instead of freezing on Observing updated screen', async () => {

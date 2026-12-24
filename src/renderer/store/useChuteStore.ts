@@ -30,6 +30,7 @@ import {
   SkillCategory,
   StoredActionRecord,
   SystemIntegrationStatus,
+  TaskShortcut,
   TtsProviderId,
   TtsProviderMeta,
   TtsVoiceOption,
@@ -42,6 +43,29 @@ import {
   SpeechPlaybackOutcome,
   stopSpeechPlayback,
 } from '../audio/ttsPlayer';
+
+import { describeAction } from '../../shared/describe';
+import { CANCEL } from '../../shared/approval';
+import { pause, prefersReducedMotion, ROLL_MS } from '../hud/motion';
+
+export type PanelId = 'none' | 'activity' | 'behaviour' | 'appearance' | 'voice' | 'models' | 'knowledge' | 'system' | 'details';
+
+/** Where the bar is on its way to becoming the orb, or back. */
+export type MorphState = 'bar' | 'closing' | 'orb' | 'opening';
+
+export interface RunStep {
+  step: number;
+  headline: string;
+  actions: Array<{ id: string; text: string; status: ExecutedActionRecord['status']; error?: string }>;
+}
+
+/** The task being worked on, or the last one, as the bar shows it. */
+export interface RunView {
+  prompt: string;
+  app?: string;
+  steps: RunStep[];
+  outcome?: { ok: boolean; text: string; sessionId: string; undoable: string[]; dryRun: boolean; actionsCount: number };
+}
 
 interface ChuteUIState {
   settings: AppSettings;
@@ -67,7 +91,6 @@ interface ChuteUIState {
   pendingQuestion: AgentQuestion | null;
   sessions: SessionRecord[];
   sessionDetails: Record<string, { interactions: InteractionRecord[]; actions: StoredActionRecord[] }>;
-  activeSessionId?: string;
   status: SessionStatus;
   statusMessage: string;
   lastAnswerText: string | null;
@@ -77,8 +100,15 @@ interface ChuteUIState {
   lastTotalMs: number | null;
   recentActions: ExecutedActionRecord[];
   a11ySnapshot: A11ySnapshot | null;
-  expandedPanel: 'none' | 'settings' | 'history' | 'inspector' | 'stats';
+  expandedPanel: PanelId;
+  morph: MorphState;
+  run: RunView | null;
+  shortcuts: TaskShortcut[];
   isListeningVoice: boolean;
+  /** What Chute has heard so far; stays up briefly after it was sent. */
+  voiceTranscript: { text: string; final: boolean } | null;
+  voiceLevel: number;
+  voiceNotice: string | null;
   updateState: UpdateState | null;
   systemStatus: SystemIntegrationStatus | null;
   mcpServerStatus: ChuteMcpServerStatus | null;
@@ -116,15 +146,21 @@ interface ChuteUIState {
   deleteLocalModel: (tag: string) => Promise<void>;
   useLocalModel: (tag: string) => Promise<void>;
   applyLocalModelProgress: (progress: LocalModelDownloadProgress) => void;
-  sendCommand: (prompt: string) => Promise<void>;
+  sendCommand: (prompt: string, opts?: { shortcutId?: string }) => Promise<void>;
+  undoLastRun: () => Promise<void>;
+  saveShortcut: (name: string, run: { sessionId: string; prompt: string }) => Promise<void>;
+  deleteShortcut: (id: string) => Promise<void>;
+  dismissRun: () => void;
   steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<void>;
   answerQuestion: (questionId: string, answer: string) => Promise<void>;
   refreshNerdStats: () => Promise<void>;
   interrupt: () => Promise<void>;
   clearOverlay: () => Promise<void>;
   inspectA11y: () => Promise<void>;
-  setExpandedPanel: (panel: 'none' | 'settings' | 'history' | 'inspector' | 'stats') => void;
+  /** Opens a panel, or closes it when it is already open. */
+  setExpandedPanel: (panel: PanelId) => void;
   setListeningVoice: (listening: boolean) => void;
+  setVoice: (patch: Partial<Pick<ChuteUIState, 'voiceTranscript' | 'voiceLevel' | 'voiceNotice'>>) => void;
   applyStreamEvent: (event: SessionStreamEvent) => void;
   applyUpdateStatus: (state: UpdateState) => void;
   applySettings: (settings: AppSettings) => void;
@@ -153,6 +189,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
   dryRun: true,
   guardrailsEnabled: true,
+  confirmRisky: true,
+  setupDone: true,
   voiceFeedback: true,
   liveCaptionsEnabled: true,
   hudLevel: 'full',
@@ -171,18 +209,42 @@ const FALLBACK_SETTINGS: AppSettings = {
   voiceVadSensitivity: 0.045,
   voiceSilenceMs: 1300,
   voiceLanguage: 'en-US',
-  voiceSttEngine: 'browser-webspeech',
+  voiceSttEngine: 'auto',
   voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
   voiceChimesEnabled: true,
+  voiceLiveTranscript: true,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
   modeCycleHotkey: 'CommandOrControl+Shift+M',
   autoUpdateEnabled: true,
   analyticsEnabled: true,
   launchAtStartup: false,
-  mcpServerEnabled: true,
+  mcpServerEnabled: false,
   mcpServerPort: 3847,
 };
+
+let runCounter = 0;
+const isOrb = (level: HudDisplayLevel) => level === 'edge-pill';
+/** Transitions run one after the other; a new wish during one is honoured when it ends. */
+let morphing: Promise<void> = Promise.resolve();
+
+/** Folds one event into the list of steps: a headline starts or renames a step, an action belongs to the last one. */
+export function advanceRun(run: RunView | null, event: SessionStreamEvent): RunView | null {
+  if (!run || run.outcome) return run;
+  let { steps } = run;
+  if (event.headline && event.step !== undefined) {
+    const { step, headline } = event;
+    steps = steps.some((s) => s.step === step)
+      ? steps.map((s) => (s.step === step ? { ...s, headline } : s))
+      : [...steps, { step, headline, actions: [] }];
+  }
+  if (event.action) {
+    const { id, action, status, error } = event.action;
+    const last = steps.at(-1) ?? { step: 0, headline: 'Working on it', actions: [] };
+    steps = [...steps.slice(0, -1), { ...last, actions: [...last.actions, { id, text: describeAction(action), status, error }] }];
+  }
+  return { ...run, steps, app: event.app ?? run.app };
+}
 
 export const useChuteStore = create<ChuteUIState>((set, get) => ({
   settings: FALLBACK_SETTINGS,
@@ -219,9 +281,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   pendingQuestion: null,
   sessions: [],
   sessionDetails: {},
-  activeSessionId: undefined,
   status: 'idle',
-  statusMessage: 'Ready at the speed of thought. Speak or type a command.',
+  statusMessage: 'Ready. Speak or type what you want done.',
   lastAnswerText: null,
   lastUsedModelLabel: null,
   lastFailoverUsed: false,
@@ -230,7 +291,13 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   recentActions: [],
   a11ySnapshot: null,
   expandedPanel: 'none',
+  morph: 'bar',
+  run: null,
+  shortcuts: [],
   isListeningVoice: false,
+  voiceTranscript: null,
+  voiceLevel: 0,
+  voiceNotice: null,
   updateState: null,
   systemStatus: null,
   mcpServerStatus: null,
@@ -258,6 +325,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       nerdStats,
       mcpServerStatus,
       mcpServers,
+      shortcuts,
     ] = await Promise.all([
       api.getSettings(),
       api.listProviders(),
@@ -276,8 +344,11 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       api.getNerdStats ? api.getNerdStats(30) : Promise.resolve(null),
       api.getMcpServerStatus ? api.getMcpServerStatus() : Promise.resolve(null),
       api.listMcpServers ? api.listMcpServers() : Promise.resolve([]),
+      api.listShortcuts ? api.listShortcuts() : Promise.resolve([]),
     ]);
     set({
+      morph: isOrb(settings.hudLevel) ? 'orb' : 'bar',
+      shortcuts,
       settings,
       providers,
       failoverChain,
@@ -332,21 +403,31 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   setHudLevel: async (level) => {
-    const api = window.chute;
-    if (level !== 'full') {
-      set({ expandedPanel: 'none' });
-    }
-    if (api?.setHudLevel) {
-      const updated = await api.setHudLevel(level);
-      set({ settings: updated });
-    } else {
-      set((s) => ({ settings: { ...s.settings, hudLevel: level } }));
-    }
+    set((s) => ({ settings: { ...s.settings, hudLevel: level } }));
+    if (isOrb(level)) set({ expandedPanel: 'none' });
+    morphing = morphing.then(async () => {
+      const wanted = get().settings.hudLevel;
+      const now = get().morph;
+      if (isOrb(wanted) === (now === 'orb')) return;
+      const calm = prefersReducedMotion();
+      if (isOrb(wanted)) {
+        set({ morph: 'closing' });
+        if (!calm) await pause(ROLL_MS);
+        // The bar is now a circle under the orb: from here on the window is the orb and flies.
+        set({ morph: 'orb' });
+        await window.chute?.setHudLevel(wanted);
+      } else {
+        set({ morph: 'opening' });
+        await window.chute?.setHudLevel(wanted);
+        set({ morph: 'bar' });
+      }
+    });
+    await morphing;
   },
 
   testVoice: async (provider, voice, rate) => {
     const s = get().settings;
-    const sample = 'Hi! Chute is ready at the speed of thought. Your site had 1,420 visits this week.';
+    const sample = 'Hi! Chute is ready. Your site had 1,420 visits this week.';
     window.chute?.setCaption(sample, `Voice Preview · ${provider}`);
     const outcome = await playSpeech(sample, {
       provider,
@@ -655,13 +736,19 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     }));
   },
 
-  sendCommand: async (prompt) => {
+  sendCommand: async (prompt, opts) => {
     const trimmed = prompt.trim();
     if (!trimmed) return;
-    const { settings, activeSessionId } = get();
+    const { settings, shortcuts } = get();
+    const shortcut = opts?.shortcutId
+      ? shortcuts.find((s) => s.id === opts.shortcutId)
+      : // Saying the name of a shortcut runs it.
+        shortcuts.find((s) => s.name.toLowerCase() === trimmed.toLowerCase().replace(/[.!?]+$/, ''));
+    const task = shortcut?.prompt ?? trimmed;
     set({
       status: 'thinking',
-      statusMessage: `Running "${trimmed}" in ${settings.activeMode} mode...`,
+      statusMessage: 'Looking at the screen',
+      run: { prompt: task, steps: [] },
       recentActions: [],
     });
 
@@ -669,7 +756,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     if (!api) {
       set({
         status: 'idle',
-        statusMessage: `Preview executed "${trimmed}" in ${settings.activeMode} mode.`,
+        statusMessage: `Preview executed "${task}" in ${settings.activeMode} mode.`,
         lastTtfaMs: 18,
         lastTotalMs: 24,
       });
@@ -677,25 +764,41 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     }
 
     // Auto-morph HUD to top-right Animated Orb as soon as Chute starts working
-    if (settings.autoOrbMode && settings.hudLevel !== 'edge-pill') {
-      set({ expandedPanel: 'none' });
+    if (settings.autoOrbMode && !isOrb(settings.hudLevel)) {
       void get().setHudLevel('edge-pill');
     }
 
+    const run = ++runCounter;
     const res = await api.sendCommand({
-      sessionId: activeSessionId,
-      prompt: trimmed,
+      prompt: task,
       mode: settings.activeMode,
       dryRun: settings.dryRun,
+      shortcutId: shortcut?.id,
     });
 
-    const [metrics, sessions, nerdStats] = await Promise.all([
+    const [metrics, sessions, nerdStats, saved] = await Promise.all([
       api.getMetricsSummary(),
-      api.listSessions(15),
+      api.listSessions(40),
       api.getNerdStats ? api.getNerdStats(30) : Promise.resolve(null),
+      api.listShortcuts ? api.listShortcuts() : Promise.resolve([]),
     ]);
-    set({
-      activeSessionId: res.sessionId,
+    // A newer command replaced this one: its own result is the one to show and say.
+    if (run !== runCounter) return;
+    set((s) => ({
+      shortcuts: saved,
+      run: {
+        prompt: task,
+        app: s.run?.app,
+        steps: s.run?.steps ?? [],
+        outcome: {
+          ok: res.status === 'completed' && !res.incomplete,
+          text: res.status === 'interrupted' ? 'Stopped.' : res.answerText || res.summary,
+          sessionId: res.sessionId,
+          undoable: res.undoable ?? [],
+          dryRun: Boolean(settings.dryRun) && res.actionsCount > 0,
+          actionsCount: res.actionsCount,
+        },
+      },
       status: res.status === 'error' ? 'error' : res.status === 'interrupted' ? 'interrupted' : 'idle',
       statusMessage: res.summary,
       lastAnswerText: res.answerText || res.summary,
@@ -707,9 +810,9 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       metrics,
       sessions,
       nerdStats,
-    });
+    }));
 
-    // If an error occurred while minimized in Orb mode, auto-expand back to Full HUD so the user sees it
+    // Something went wrong while only the orb was there: open the bar, so the user sees what
     if (res.status === 'error' && get().settings.hudLevel === 'edge-pill') {
       void get().setHudLevel('full');
     }
@@ -749,15 +852,13 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   answerQuestion: async (questionId, answer) => {
-    const api = window.chute;
-    if (api?.answerQuestion) {
-      await api.answerQuestion(questionId, answer);
-    }
+    // First here, then to the engine: its next events must win.
     set({
       pendingQuestion: null,
-      status: answer === '__cancel__' ? 'idle' : 'thinking',
-      statusMessage: answer === '__cancel__' ? 'Question dismissed.' : `Replied: "${answer}"`,
+      status: answer === CANCEL ? 'idle' : 'thinking',
+      statusMessage: answer === CANCEL ? 'Cancelled.' : 'Continuing',
     });
+    await window.chute?.answerQuestion?.(questionId, answer);
   },
 
   refreshNerdStats: async () => {
@@ -787,16 +888,43 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
 
   setExpandedPanel: (panel) => {
     const current = get().expandedPanel;
-    const next = current === panel ? 'none' : panel;
-    set({ expandedPanel: next });
-    window.chute?.resizeHud(next !== 'none');
+    set({ expandedPanel: current === panel ? 'none' : panel });
   },
 
   setListeningVoice: (listening) => set({ isListeningVoice: listening }),
 
+  setVoice: (patch) => set(patch),
+
   applyUpdateStatus: (updateState) => set({ updateState }),
 
-  applySettings: (settings) => set({ settings }),
+  applySettings: (settings) => {
+    const { hudLevel } = get().settings;
+    set({ settings: { ...settings, hudLevel } });
+    if (isOrb(settings.hudLevel) !== isOrb(hudLevel)) void get().setHudLevel(settings.hudLevel);
+  },
+
+  undoLastRun: async () => {
+    const res = await window.chute?.undoLastRun();
+    if (!res) return;
+    set((s) => ({
+      statusMessage: res.message,
+      run: s.run?.outcome ? { ...s.run, outcome: { ...s.run.outcome, ok: res.ok, text: res.message, undoable: [] } } : s.run,
+    }));
+    const memories = await window.chute?.listMemories();
+    if (memories) set({ memories });
+  },
+
+  saveShortcut: async (name, run) => {
+    const shortcuts = await window.chute?.saveShortcut({ name, ...run });
+    if (shortcuts) set({ shortcuts });
+  },
+
+  deleteShortcut: async (id) => {
+    const shortcuts = await window.chute?.deleteShortcut(id);
+    if (shortcuts) set({ shortcuts });
+  },
+
+  dismissRun: () => set({ run: null }),
 
   checkForUpdates: async () => {
     const api = window.chute;
@@ -904,11 +1032,26 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   applyStreamEvent: (event) => {
+    if (event.speak) {
+      const { settings } = get();
+      if (settings.voiceFeedback) {
+        void playSpeech(event.speak, {
+          provider: settings.ttsProvider,
+          voice: settings.ttsVoice,
+          rate: settings.ttsRate,
+          pitch: settings.ttsPitch,
+          volume: settings.ttsVolume,
+          streamSentences: false,
+        });
+      }
+      return;
+    }
     const shouldExpandOnError =
       event.status === 'error' && get().settings.hudLevel === 'edge-pill';
     set((state) => ({
       status: event.status,
       statusMessage: event.message ?? state.statusMessage,
+      run: advanceRun(state.run, event),
       lastTtfaMs: event.ttfaMs ?? state.lastTtfaMs,
       lastTotalMs: event.totalMs ?? state.lastTotalMs,
       lastUsedModelLabel: event.usedModelLabel ?? state.lastUsedModelLabel,

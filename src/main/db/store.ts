@@ -17,9 +17,11 @@ import {
   ProviderId,
   ReasoningStepRecord,
   RunTelemetryRecord,
+  TaskShortcut,
   SessionRecord,
   StoredActionRecord,
 } from '../../shared/types';
+import { describeAction } from '../../shared/describe';
 import { BUILTIN_SKILLS } from '../skills/builtins';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -33,6 +35,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
   dryRun: true,
   guardrailsEnabled: true,
+  confirmRisky: true,
+  setupDone: false,
   voiceFeedback: true,
   liveCaptionsEnabled: true,
   hudLevel: 'full',
@@ -51,16 +55,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceVadSensitivity: 0.045,
   voiceSilenceMs: 1300,
   voiceLanguage: 'en-US',
-  voiceSttEngine: 'browser-webspeech',
+  voiceSttEngine: 'auto',
   voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
   voiceChimesEnabled: true,
+  voiceLiveTranscript: true,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
   modeCycleHotkey: 'CommandOrControl+Shift+M',
   autoUpdateEnabled: true,
   analyticsEnabled: true,
   launchAtStartup: false,
-  mcpServerEnabled: true,
+  mcpServerEnabled: false,
   mcpServerPort: 3847,
 };
 
@@ -79,6 +84,7 @@ export class LocalStore {
   private db!: Database;
   private dbPath: string | null;
   private ready = false;
+  private persistTimer: NodeJS.Timeout | undefined;
 
   constructor(dbPath: string | null = null) {
     this.dbPath = dbPath;
@@ -258,14 +264,32 @@ export class LocalStore {
     }
   }
 
+  /**
+   * sql.js can only write the whole database. Doing that on every insert blocked the main process several
+   * times per step, so writes are gathered for a moment and flushed on quit.
+   */
   private persist(): void {
+    if (!this.dbPath || this.persistTimer) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = undefined;
+      this.flush();
+    }, 400);
+    this.persistTimer.unref?.();
+  }
+
+  flush(): void {
+    clearTimeout(this.persistTimer);
+    this.persistTimer = undefined;
     if (!this.dbPath) return;
     const dir = path.dirname(this.dbPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
     const data = this.db.export();
-    fs.writeFileSync(this.dbPath, Buffer.from(data));
+    // Write aside and rename: a crash halfway must not leave a truncated database.
+    const temp = `${this.dbPath}.tmp`;
+    fs.writeFileSync(temp, Buffer.from(data));
+    fs.renameSync(temp, this.dbPath);
   }
 
   getSettings(): AppSettings {
@@ -324,6 +348,56 @@ export class LocalStore {
        ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
       [key, JSON.stringify(value), Date.now()],
     );
+    this.persist();
+  }
+
+  listShortcuts(): TaskShortcut[] {
+    return this.getSettingValue<TaskShortcut[]>('shortcuts', []);
+  }
+
+  /** One shortcut per name: saving again replaces the steps. */
+  saveShortcut(input: Pick<TaskShortcut, 'name' | 'prompt' | 'steps'>): TaskShortcut[] {
+    const name = input.name.trim().slice(0, 60);
+    const prompt = input.prompt.trim();
+    if (!name || !prompt) throw new Error('A shortcut needs a name and a task');
+    const others = this.listShortcuts().filter((s) => s.name.toLowerCase() !== name.toLowerCase());
+    const next = [{ id: crypto.randomUUID(), name, prompt, steps: input.steps.slice(0, 40), createdAt: Date.now(), runs: 0 }, ...others];
+    this.setSettingValue('shortcuts', next);
+    return next;
+  }
+
+  deleteShortcut(id: string): TaskShortcut[] {
+    const next = this.listShortcuts().filter((s) => s.id !== id);
+    this.setSettingValue('shortcuts', next);
+    return next;
+  }
+
+  markShortcutRun(id: string): TaskShortcut | undefined {
+    const all = this.listShortcuts();
+    const found = all.find((s) => s.id === id);
+    if (found) {
+      found.runs++;
+      found.lastRunAt = Date.now();
+      this.setSettingValue('shortcuts', all);
+    }
+    return found;
+  }
+
+  /** What a run did, in plain words, without the steps that make no sense to repeat. */
+  stepsOfRun(sessionId: string, prompt: string): string[] {
+    const talk = this.listInteractions(sessionId);
+    const from = talk.map((i) => i.role === 'user' && i.content === prompt).lastIndexOf(true);
+    if (from < 0) return [];
+    const next = talk.findIndex((i, at) => at > from && i.role === 'user');
+    const own = new Set(talk.slice(from + 1, next < 0 ? undefined : next).map((i) => i.id));
+    const skip = new Set(['wait', 'move', 'speak', 'ask_user', 'annotate', 'highlight_element']);
+    return this.listActionsForSession(sessionId)
+      .filter((a) => own.has(a.interactionId) && (a.status === 'executed' || a.status === 'simulated') && !skip.has(a.type))
+      .map((a) => describeAction(a.payload));
+  }
+
+  updateInteraction(id: string, content: string): void {
+    this.db.run('UPDATE interactions SET content = ? WHERE id = ?', [content, id]);
     this.persist();
   }
 
@@ -425,7 +499,7 @@ export class LocalStore {
   listInteractions(sessionId: string): InteractionRecord[] {
     const stmt = this.db.prepare(
       `SELECT id, session_id, role, content, mode_used, latency_ms, created_at
-       FROM interactions WHERE session_id = ? ORDER BY created_at ASC`,
+       FROM interactions WHERE session_id = ? ORDER BY created_at ASC, rowid ASC`,
     );
     stmt.bind([sessionId]);
     const rows: InteractionRecord[] = [];
@@ -468,7 +542,7 @@ export class LocalStore {
       FROM actions a
       INNER JOIN interactions i ON i.id = a.interaction_id
       WHERE i.session_id = ?
-      ORDER BY a.created_at ASC
+      ORDER BY a.created_at ASC, a.rowid ASC
     `);
     stmt.bind([sessionId]);
     const rows: StoredActionRecord[] = [];
@@ -955,7 +1029,7 @@ export class LocalStore {
 
   close(): void {
     if (this.ready) {
-      this.persist();
+      this.flush();
       this.db.close();
       this.ready = false;
     }

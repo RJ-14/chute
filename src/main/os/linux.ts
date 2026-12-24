@@ -1,183 +1,276 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { A11yNode, A11ySnapshot, ComputerAction, OSCapabilities } from '../../shared/types';
-import { OSDriver } from './driver';
+import { spawn } from 'node:child_process';
+import { A11ySnapshot, ComputerAction, OSCapabilities } from '../../shared/types';
+import { OSDriver, OSPermissions, ScreenFingerprint } from './driver';
+import { normalizeHotkey, toX11Combo, toYdotoolKeys } from './keys';
+import { resolveNativeAsset } from './nativeAssets';
+import { failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
+import { toOpenableUrl } from '../security/urls';
+import { NativeWorkerClient } from './workerClient';
 
-const execFileAsync = promisify(execFile);
+/** Runs a program without a shell; `stdin` is how text reaches the clipboard tools safely. */
+export type RunTool = (command: string, args: string[], stdin?: string) => Promise<string>;
 
-const ATSPI_PY = `
-import json
-try:
-  import pyatspi
-  desktop = pyatspi.Registry.getDesktop(0)
-  nodes = []
-  win_title = "Desktop"
-  proc_name = "linux"
-  for app in desktop:
-    if not app: continue
-    for win in app:
-      try:
-        st = win.getState()
-        if st.contains(pyatspi.STATE_ACTIVE):
-          win_title = win.name or app.name
-          proc_name = app.name or "linux"
-          def walk(el, depth=0):
-            if depth > 5 or len(nodes) >= 70: return
-            try:
-              comp = el.queryComponent()
-              ext = comp.getExtents(pyatspi.DESKTOP_COORDS)
-              if el.name and ext.width > 4 and ext.height > 4:
-                nodes.append({
-                  "id": f"atspi-{len(nodes)}",
-                  "role": el.getRoleName(),
-                  "name": el.name,
-                  "bounds": {"x": ext.x, "y": ext.y, "width": ext.width, "height": ext.height},
-                  "enabled": True
-                })
-            except Exception:
-              pass
-            for child in el:
-              walk(child, depth + 1)
-          walk(win)
-          break
-      except Exception:
-        pass
-  print(json.dumps({"windowTitle": win_title, "processName": proc_name, "nodes": nodes}))
-except Exception as e:
-  print(json.dumps({"windowTitle": "Desktop", "processName": "linux", "nodes": []}))
-`;
+const runTool: RunTool = (command, args, stdin) =>
+  new Promise((resolve, reject) => {
+    // Clipboard tools fork and keep stdout open to serve pastes, so only wait for output when it is wanted.
+    const child = spawn(command, args, { stdio: [stdin === undefined ? 'ignore' : 'pipe', stdin === undefined ? 'pipe' : 'ignore', 'pipe'] });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`${command} timed out`));
+    }, 10_000);
+    child.stdout?.on('data', (d: Buffer) => (out += d.toString('utf8')));
+    child.stderr?.on('data', (d: Buffer) => (err += d.toString('utf8')));
+    child.on('error', (e: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
+      reject(e.code === 'ENOENT' ? new Error(`"${command}" is not installed. Install it with your package manager to let Chute control this computer.`) : e);
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(out);
+      else reject(new Error(`${command} failed${err ? `: ${err.trim().slice(0, 160)}` : ` (code ${code})`}`));
+    });
+    if (stdin !== undefined) child.stdin?.end(stdin);
+  });
 
+const px = (n: number) => String(Math.round(n));
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+const BROWSERS: Record<string, string[]> = {
+  chrome: ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'],
+  chromium: ['chromium', 'chromium-browser'],
+  edge: ['microsoft-edge', 'microsoft-edge-stable'],
+  firefox: ['firefox'],
+  brave: ['brave-browser', 'brave'],
+};
+
+/** Accessibility through native/linux/helper.py; input through xdotool (X11) or ydotool (Wayland). */
 export class LinuxDriver implements OSDriver {
   readonly platform = 'linux' as const;
-  private isWayland = Boolean(process.env.WAYLAND_DISPLAY);
+  private readonly wayland: boolean;
+
+  constructor(
+    private readonly worker = new NativeWorkerClient('Linux', () => ({
+      command: 'python3',
+      args: ['-u', resolveNativeAsset('linux/helper.py')],
+      env: { ...process.env, CHUTE_OWN_PIDS: String(process.pid) },
+    })),
+    private readonly run: RunTool = runTool,
+    env: NodeJS.ProcessEnv = process.env,
+  ) {
+    this.wayland = env.XDG_SESSION_TYPE === 'wayland' || (Boolean(env.WAYLAND_DISPLAY) && env.XDG_SESSION_TYPE !== 'x11');
+  }
 
   getCapabilities(): OSCapabilities {
     return {
       platform: 'linux',
-      driverName: this.isWayland ? 'Linux Wayland (ydotool + AT-SPI2)' : 'Linux X11 (xdotool + AT-SPI2)',
+      driverName: this.wayland ? 'Linux Wayland (AT-SPI2 + ydotool)' : 'Linux X11 (AT-SPI2 + xdotool)',
       supportsA11yTree: true,
       supportsInputControl: true,
       supportsScreenCapture: true,
-      notes: this.isWayland
-        ? 'Uses ydotool for Wayland input and python3-pyatspi for AT-SPI2 accessibility trees.'
-        : 'Uses xdotool for X11 input and python3-pyatspi for AT-SPI2 accessibility trees.',
+      notes: this.wayland
+        ? 'Needs ydotool (with ydotoold running), wl-clipboard, python3-gi and gir1.2-atspi-2.0. Wayland does not let apps raise other windows.'
+        : 'Needs xdotool, xclip, x11-utils, python3-gi and gir1.2-atspi-2.0.',
     };
+  }
+
+  async warmUp(): Promise<void> {
+    await this.worker.ensure();
+  }
+
+  async permissions(): Promise<OSPermissions> {
+    return this.worker.send<OSPermissions>({ op: 'permissions' });
   }
 
   async inspectA11yTree(): Promise<A11ySnapshot> {
     const start = performance.now();
     try {
-      const { stdout } = await execFileAsync('python3', ['-c', ATSPI_PY], { timeout: 4000 });
-      const parsed = JSON.parse(stdout.trim()) as {
-        windowTitle?: string;
-        processName?: string;
-        nodes?: A11yNode[];
-      };
-      return {
-        platform: 'linux',
-        windowTitle: parsed.windowTitle || 'Desktop',
-        processName: parsed.processName || 'linux',
-        capturedAt: Date.now(),
-        captureDurationMs: Math.max(1, Math.round(performance.now() - start)),
-        nodes: parsed.nodes || [],
-      };
-    } catch {
-      return {
-        platform: 'linux',
-        windowTitle: 'Desktop (Install python3-pyatspi for A11y)',
-        processName: 'linux',
-        capturedAt: Date.now(),
-        captureDurationMs: Math.max(1, Math.round(performance.now() - start)),
-        nodes: [],
-      };
+      return toSnapshot('linux', await this.worker.send<RawSnapshot>({ op: 'inspect', budgetMs: 400 }, 3000), start);
+    } catch (err) {
+      return failedSnapshot('linux', err, start);
     }
   }
 
+  async fingerprint(): Promise<ScreenFingerprint> {
+    return this.worker.send<ScreenFingerprint>({ op: 'fingerprint' }, 1000);
+  }
+
+  private async moveTo(x: number, y: number): Promise<void> {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Missing coordinates');
+    if (this.wayland) await this.run('ydotool', ['mousemove', '--absolute', '-x', px(x), '-y', px(y)]);
+    else await this.run('xdotool', ['mousemove', px(x), px(y)]);
+  }
+
+  private async press(keys: string[]): Promise<void> {
+    const { modifiers, key } = normalizeHotkey(keys);
+    if (!key && modifiers.length === 0) throw new Error('hotkey needs at least one key');
+    if (this.wayland) await this.run('ydotool', ['key', ...toYdotoolKeys(keys)]);
+    else await this.run('xdotool', ['key', '--clearmodifiers', toX11Combo(keys)]);
+  }
+
+  private async setClipboard(text: string): Promise<void> {
+    if (this.wayland) await this.run('wl-copy', [], text);
+    else await this.run('xclip', ['-selection', 'clipboard'], text);
+  }
+
+  private async readClipboard(): Promise<string | undefined> {
+    return (this.wayland ? this.run('wl-paste', ['--no-newline']) : this.run('xclip', ['-selection', 'clipboard', '-o'])).catch(
+      () => undefined,
+    );
+  }
+
+  private async typeText(text: string, pressEnter?: boolean): Promise<void> {
+    if (text.length > 60 || /[^\x20-\x7e]/.test(text)) {
+      const saved = await this.readClipboard();
+      await this.setClipboard(text);
+      await this.press(['ctrl', 'v']);
+      await sleep(150);
+      if (saved !== undefined) await this.setClipboard(saved);
+    } else if (this.wayland) {
+      await this.run('ydotool', ['type', '--key-delay', '4', '--', text]);
+    } else {
+      await this.run('xdotool', ['type', '--clearmodifiers', '--delay', '4', '--', text]);
+    }
+    if (pressEnter) {
+      await sleep(25);
+      await this.press(['return']);
+    }
+  }
+
+  private async focusWindow(appName: string, titleContains = ''): Promise<void> {
+    if (this.wayland) {
+      // The compositor decides about focus; starting the app again raises its window on GNOME and KDE.
+      await this.launch(appName);
+      return;
+    }
+    const find = () =>
+      this.worker.send<{ windowId: string } | null>({ op: 'find_window', appName, titleContains }).catch(() => null);
+    let hit = await find();
+    if (!hit) {
+      await this.launch(appName);
+      for (let i = 0; i < 60 && !hit; i++) {
+        await sleep(100);
+        hit = await find();
+      }
+      if (!hit) throw new Error(`"${appName}" was started but no window appeared`);
+    }
+    await this.run('xdotool', ['windowactivate', '--sync', hit.windowId]);
+  }
+
+  private async launch(appName: string): Promise<void> {
+    const app = await this.worker.send<{ desktopId: string } | null>({ op: 'find_app', appName });
+    if (!app) throw new Error(`No window or installed app matches "${appName}"`);
+    await this.run('gtk-launch', [app.desktopId]);
+  }
+
+  private async openUrl(rawUrl: string, browser = ''): Promise<void> {
+    const url = toOpenableUrl(rawUrl);
+    const wanted = Object.keys(BROWSERS).find((b) => browser.toLowerCase().includes(b));
+    for (const command of wanted ? BROWSERS[wanted] : []) {
+      try {
+        // A browser that is not running yet stays in the foreground of its launcher, so do not wait for it.
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(command, [url], { detached: true, stdio: 'ignore' });
+          child.once('error', reject);
+          child.once('spawn', () => {
+            child.unref();
+            resolve();
+          });
+        });
+        return;
+      } catch {
+        // Not installed under this name.
+      }
+    }
+    await this.run('xdg-open', [url]);
+  }
+
   async execute(action: ComputerAction): Promise<void> {
-    const tool = this.isWayland ? 'ydotool' : 'xdotool';
     switch (action.type) {
       case 'move':
-        await execFileAsync(tool, ['mousemove', String(Math.round(action.x)), String(Math.round(action.y))]);
-        break;
+        await this.moveTo(action.x, action.y);
+        return;
       case 'click': {
-        await execFileAsync(tool, ['mousemove', String(Math.round(action.x)), String(Math.round(action.y))]);
-        if (this.isWayland) {
-          await execFileAsync('ydotool', ['click', action.button === 'right' ? '0xC1' : '0xC0']);
+        await this.moveTo(action.x, action.y);
+        const repeat = action.button === 'double' ? '2' : '1';
+        if (this.wayland) {
+          await this.run('ydotool', ['click', '--repeat', repeat, '--next-delay', '40', action.button === 'right' ? '0xC1' : '0xC0']);
         } else {
-          const btn = action.button === 'right' ? '3' : '1';
-          const args = action.button === 'double' ? ['click', '--repeat', '2', btn] : ['click', btn];
-          await execFileAsync('xdotool', args);
+          await this.run('xdotool', ['click', '--repeat', repeat, '--delay', '40', action.button === 'right' ? '3' : '1']);
         }
-        break;
+        return;
       }
       case 'type':
-        await execFileAsync(tool, ['type', '--', action.text]);
-        if (action.pressEnter) {
-          await execFileAsync(tool, ['key', 'Return']);
+        await this.typeText(action.text, action.pressEnter);
+        return;
+      case 'hotkey':
+        await this.press(action.keys);
+        return;
+      case 'key_hold': {
+        const ms = Math.max(50, Math.min(2500, action.durationMs));
+        if (this.wayland) {
+          const events = toYdotoolKeys([action.key]);
+          const down = events.filter((e) => e.endsWith(':1'));
+          await this.run('ydotool', ['key', ...down]);
+          await sleep(ms);
+          await this.run('ydotool', ['key', ...events.filter((e) => e.endsWith(':0'))]);
+        } else {
+          const key = toX11Combo([action.key]);
+          await this.run('xdotool', ['keydown', key]);
+          await sleep(ms);
+          await this.run('xdotool', ['keyup', key]);
         }
-        break;
-      case 'hotkey': {
-        const combo = action.keys.join('+');
-        await execFileAsync(tool, ['key', combo]);
-        break;
+        return;
       }
       case 'scroll': {
-        const btn = action.deltaY > 0 ? '5' : '4';
-        await execFileAsync(tool, ['click', btn]);
-        break;
-      }
-      case 'focus_window': {
-        if (!this.isWayland) {
-          await execFileAsync('xdotool', ['search', '--name', action.appName, 'windowactivate']).catch(() => {});
-        }
-        break;
-      }
-      case 'open_url': {
-        const cmd = action.browser?.toLowerCase().includes('chrome') ? 'google-chrome' : 'xdg-open';
-        await execFileAsync(cmd, [action.url]).catch(() => execFileAsync('xdg-open', [action.url]));
-        break;
+        if (Number.isFinite(action.x) && Number.isFinite(action.y)) await this.moveTo(action.x, action.y);
+        const notches = Math.max(1, Math.min(30, Math.round(Math.abs(action.deltaY) / 120)));
+        const down = action.deltaY > 0;
+        if (this.wayland) await this.run('ydotool', ['mousemove', '--wheel', '-x', '0', '-y', String(down ? -notches : notches)]);
+        else await this.run('xdotool', ['click', '--repeat', String(notches), '--delay', '8', down ? '5' : '4']);
+        return;
       }
       case 'drag': {
-        if (!this.isWayland) {
-          await execFileAsync('xdotool', [
-            'mousemove',
-            String(Math.round(action.fromX)),
-            String(Math.round(action.fromY)),
-            'mousedown',
-            '1',
-            'mousemove',
-            '--sync',
-            String(Math.round(action.toX)),
-            String(Math.round(action.toY)),
-            'mouseup',
-            '1',
-          ]);
+        const steps = 12;
+        const pause = Math.max(8, Math.min(1500, action.durationMs ?? 240) / steps);
+        await this.moveTo(action.fromX, action.fromY);
+        const button = (press: boolean) =>
+          this.wayland
+            ? this.run('ydotool', ['click', press ? '0x40' : '0x80'])
+            : this.run('xdotool', [press ? 'mousedown' : 'mouseup', '1']);
+        await button(true);
+        try {
+          for (let i = 1; i <= steps; i++) {
+            await this.moveTo(
+              action.fromX + ((action.toX - action.fromX) * i) / steps,
+              action.fromY + ((action.toY - action.fromY) * i) / steps,
+            );
+            await sleep(pause);
+          }
+        } finally {
+          await button(false);
         }
-        break;
+        return;
       }
-      case 'key_hold': {
-        if (!this.isWayland) {
-          await execFileAsync('xdotool', ['keydown', action.key]);
-          await new Promise((r) => setTimeout(r, Math.max(50, Math.min(2500, action.durationMs))));
-          await execFileAsync('xdotool', ['keyup', action.key]);
-        }
-        break;
-      }
-      case 'clipboard_write': {
-        await execFileAsync('sh', ['-c', `printf %s ${JSON.stringify(action.text)} | xclip -selection clipboard`]).catch(
-          () => {},
-        );
-        break;
-      }
+      case 'clipboard_write':
+        await this.setClipboard(action.text);
+        return;
+      case 'focus_window':
+        await this.focusWindow(action.appName, action.titleContains);
+        return;
+      case 'open_url':
+        await this.openUrl(action.url, action.browser);
+        return;
       case 'wait':
-        await new Promise((r) => setTimeout(r, action.ms));
-        break;
+        await sleep(Math.min(5000, Math.max(0, action.ms)));
+        return;
       default:
-        break;
+        return;
     }
   }
 
   dispose(): void {
-    // Stateless CLI calls
+    this.worker.dispose();
   }
 }

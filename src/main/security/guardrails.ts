@@ -1,4 +1,5 @@
 import { ComputerAction } from '../../shared/types';
+import { normalizeHotkey } from '../os/keys';
 
 export interface GuardrailDecision {
   allowed: boolean;
@@ -17,9 +18,10 @@ const DANGEROUS_TEXT_PATTERNS: RegExp[] = [
 
 const DANGEROUS_HOTKEYS = new Set([
   'alt+f4',
-  'ctrl+alt+delete',
+  'alt+ctrl+delete',
   'meta+q',
-  'cmd+q',
+  'meta+shift+q', // log out
+  'alt+meta+escape', // force quit
 ]);
 
 export function evaluateGuardrail(
@@ -40,7 +42,9 @@ export function evaluateGuardrail(
   }
 
   if (action.type === 'hotkey') {
-    const combo = action.keys.map((k) => k.toLowerCase().trim()).join('+');
+    // Same combination whatever the order or spelling: "q", "Command" and "cmd+q".
+    const { modifiers, key } = normalizeHotkey(action.keys);
+    const combo = [...[...modifiers].sort(), key].join('+');
     if (DANGEROUS_HOTKEYS.has(combo)) {
       return {
         allowed: false,

@@ -140,28 +140,28 @@ export const McpPanel: React.FC<McpPanelProps> = ({
     .reduce((sum, s) => sum + s.tools.length, 0);
 
   return (
-    <div className="space-y-2.5 text-xs">
+    <div className="panel-stack">
       {/* 1. Chute MCP Server (Inbound — Control Chute via MCP) */}
-      <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2">
+      <div className="panel-group space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="font-semibold text-slate-200 flex items-center gap-1.5">
-            <Server className="w-3.5 h-3.5 text-sky-400" />
-            Chute MCP Server (Control Chute)
+            <Server className="w-3.5 h-3.5 text-slate-400" />
+            Let other programs control Chute (MCP)
           </div>
-          <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-300">
+          <label className="flex items-center gap-1.5 cursor-pointer text-[13px] text-slate-300">
             <input
               type="checkbox"
               checked={Boolean(serverStatus?.enabled)}
               onChange={(e) => onConfigureServer({ enabled: e.target.checked })}
-              className="accent-sky-400"
+              className="accent-sky-500"
             />
             {serverStatus?.running ? 'Running' : 'Stopped'}
           </label>
         </div>
 
-        <div className="flex items-center justify-between gap-2 bg-slate-950/70 px-2.5 py-2 rounded-lg border border-slate-800/80">
+        <div className="flex items-center justify-between gap-2 py-2">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 font-mono text-[11px] text-sky-300 truncate">
+            <div className="flex items-center gap-1.5 font-mono text-[13px] text-sky-300 truncate">
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
                   serverStatus?.running ? 'bg-emerald-400' : 'bg-slate-500'
@@ -169,7 +169,7 @@ export const McpPanel: React.FC<McpPanelProps> = ({
               />
               <span className="truncate">{endpoint}</span>
             </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">
+            <div className="text-xs text-slate-400 mt-0.5">
               Exposes {serverStatus?.toolsCount ?? 10} tools &amp; 4 resources over local loopback JSON-RPC 2.0.
               {serverStatus?.error && <span className="text-rose-400 ml-1">{serverStatus.error}</span>}
             </div>
@@ -180,36 +180,36 @@ export const McpPanel: React.FC<McpPanelProps> = ({
               type="number"
               value={portInput}
               onChange={(e) => setPortInput(e.target.value)}
-              className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-200"
+              className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[13px] font-mono text-slate-200"
               aria-label="MCP Server Port"
             />
             <button
               type="button"
               onClick={() => onConfigureServer({ port: Number(portInput) || 3847, enabled: true })}
-              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-medium"
+              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
             >
               Apply
             </button>
             <button
               type="button"
               onClick={() => void copyClientSnippet()}
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-[10px] font-medium"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-medium"
             >
-              {copiedConfig ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-              {copiedConfig ? 'Copied!' : 'Copy Config'}
+              {copiedConfig ? <Check className="w-3 h-3 text-slate-400" /> : <Copy className="w-3 h-3" />}
+              {copiedConfig ? 'Copied!' : 'Copy settings'}
             </button>
           </div>
         </div>
       </div>
 
-      {/* 2. External MCP Servers (Outbound — Chute Controls Other Apps/Processes) */}
-      <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2">
+      {/* 2. Tools Chute can use (Outbound — Chute Controls Other Apps/Processes) */}
+      <div className="panel-group space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="font-semibold text-slate-200 flex items-center gap-1.5">
-            <Plug className="w-3.5 h-3.5 text-emerald-400" />
-            External MCP Servers ({servers.length})
+            <Plug className="w-3.5 h-3.5 text-slate-400" />
+            Tools Chute can use ({servers.length})
           </div>
-          <span className="text-[10px] font-mono text-emerald-300 flex items-center gap-1">
+          <span className="text-xs font-mono text-emerald-300 flex items-center gap-1">
             <Wrench className="w-3 h-3" />
             {totalConnectedTools} live tools available to AI
           </span>
@@ -217,13 +217,13 @@ export const McpPanel: React.FC<McpPanelProps> = ({
 
         {/* Quick presets */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] text-slate-400">Quick add:</span>
+          <span className="text-xs text-slate-400">Quick add:</span>
           {PRESETS.map((p) => (
             <button
               key={p.label}
               type="button"
               onClick={() => void onAddServer(p.config)}
-              className="px-2 py-0.5 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-700/80 text-[10px] text-slate-300"
+              className="px-2 py-0.5 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-700/80 text-xs text-slate-300"
             >
               + {p.label}
             </button>
@@ -238,12 +238,12 @@ export const McpPanel: React.FC<McpPanelProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Server name (e.g. GitHub)"
-              className="col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500"
+              className="col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[13px] text-slate-100 placeholder:text-slate-400"
             />
             <select
               value={transport}
               onChange={(e) => setTransport(e.target.value as McpTransportType)}
-              className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200"
+              className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[13px] text-slate-200"
             >
               <option value="stdio">stdio (local)</option>
               <option value="http">HTTP (JSON-RPC)</option>
@@ -257,19 +257,19 @@ export const McpPanel: React.FC<McpPanelProps> = ({
                 value={command}
                 onChange={(e) => setCommand(e.target.value)}
                 placeholder="npx / uvx / node"
-                className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-100"
+                className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[13px] font-mono text-slate-100"
               />
               <input
                 type="text"
                 value={argsText}
                 onChange={(e) => setArgsText(e.target.value)}
                 placeholder="Args (e.g. -y @playwright/mcp@latest)"
-                className="col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-100 placeholder:text-slate-500"
+                className="col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[13px] font-mono text-slate-100 placeholder:text-slate-400"
               />
               <button
                 type="submit"
                 disabled={adding || !name.trim()}
-                className="flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-[11px]"
+                className="flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-sky-500 hover:bg-sky-600 disabled:opacity-40 text-white font-semibold text-[13px]"
               >
                 <Plus className="w-3 h-3" />
                 Add
@@ -282,12 +282,12 @@ export const McpPanel: React.FC<McpPanelProps> = ({
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="http://127.0.0.1:3000/mcp"
-                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-100"
+                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[13px] font-mono text-slate-100"
               />
               <button
                 type="submit"
                 disabled={adding || !name.trim() || !url.trim()}
-                className="flex items-center justify-center gap-1 px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-[11px]"
+                className="flex items-center justify-center gap-1 px-3 py-1 rounded-lg bg-sky-500 hover:bg-sky-600 disabled:opacity-40 text-white font-semibold text-[13px]"
               >
                 <Plus className="w-3 h-3" />
                 Add
@@ -298,8 +298,8 @@ export const McpPanel: React.FC<McpPanelProps> = ({
 
         {/* Server list */}
         {servers.length === 0 ? (
-          <div className="text-[10px] text-slate-500 py-1.5">
-            No external MCP servers connected yet. Add one above so Chute can call its tools directly.
+          <div className="text-xs text-slate-400 py-1.5">
+            No tools yet.
           </div>
         ) : (
           <div className="space-y-1.5 max-h-[180px] overflow-y-auto pr-1">
@@ -320,10 +320,10 @@ export const McpPanel: React.FC<McpPanelProps> = ({
                       }`}
                     />
                     <span className="font-semibold text-slate-100 truncate">{st.config.name}</span>
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                    <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
                       {st.config.transport}
                     </span>
-                    <span className="text-[9px] font-mono text-emerald-300">
+                    <span className="text-xs font-mono text-emerald-300">
                       {st.tools.length} tools
                     </span>
                   </div>
@@ -357,20 +357,20 @@ export const McpPanel: React.FC<McpPanelProps> = ({
                     </button>
                   </div>
                 </div>
-                {st.error && <div className="text-[10px] text-rose-400 truncate">{st.error}</div>}
+                {st.error && <div className="text-xs text-rose-400 truncate">{st.error}</div>}
                 {st.tools.length > 0 && (
                   <div className="flex flex-wrap gap-1 pt-0.5">
                     {st.tools.slice(0, 8).map((t) => (
                       <span
                         key={`${st.config.id}-${t.name}`}
                         title={t.description}
-                        className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-[9px] text-sky-300"
+                        className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-xs text-sky-300"
                       >
                         {t.name}
                       </span>
                     ))}
                     {st.tools.length > 8 && (
-                      <span className="text-[9px] text-slate-500">+{st.tools.length - 8} more</span>
+                      <span className="text-xs text-slate-400">+{st.tools.length - 8} more</span>
                     )}
                   </div>
                 )}

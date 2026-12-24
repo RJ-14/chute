@@ -27,6 +27,8 @@ interface ChuteOrbProps {
   hasQuestion?: boolean;
   dryRun?: boolean;
   preview?: boolean;
+  /** What a click does. */
+  hint?: string;
   onClick?: () => void;
 }
 
@@ -102,6 +104,7 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
   hasQuestion,
   dryRun,
   preview = false,
+  hint = 'Open Chute',
   onClick,
 }) => {
   const uid = useId().replace(/:/g, '');
@@ -606,9 +609,9 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
     <button
       type="button"
       onClick={onClick}
-      title={`${meta.label} — Click to expand Chute HUD`}
-      aria-label={`Chute Orb (${meta.label}) — Click to expand HUD`}
-      className="no-drag group relative w-[86px] h-[86px] flex items-center justify-center focus:outline-none chute-orb-enter cursor-pointer select-none"
+      title={`${meta.label} ${hint}`}
+      aria-label={`Chute Orb (${meta.label}): ${hint}`}
+      className="no-drag group relative w-[86px] h-[86px] flex items-center justify-center focus-visible:outline-2 focus-visible:outline-sky-300 rounded-full cursor-pointer select-none"
     >
       {(state === 'listening' || state === 'question') && (
         <span
@@ -634,10 +637,6 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
           />
         )}
       </svg>
-
-      <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-slate-950/90 border border-slate-700/80 text-[9px] font-semibold tracking-wide text-slate-200 whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity">
-        {meta.label}
-      </span>
     </button>
   );
 };
