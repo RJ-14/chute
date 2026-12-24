@@ -1,0 +1,137 @@
+import React from 'react';
+import { act, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanTranscript, isStopPhrase } from '../../src/shared/speech';
+import { AudioClipRecorder } from '../../src/renderer/audio/voicePipeline';
+import { VoiceTranscript } from '../../src/renderer/components/VoiceTranscript';
+import { PermissionNotice } from '../../src/renderer/components/PermissionNotice';
+import { useChuteStore } from '../../src/renderer/store/useChuteStore';
+import { TTSService } from '../../src/main/ai/tts';
+import { LocalStore } from '../../src/main/db/store';
+import { SecretVault } from '../../src/main/security/vault';
+
+/** Loudness the fake microphone reports; tests raise it to "speak". */
+let level = 0;
+
+class FakeRecorder {
+  static isTypeSupported = () => true;
+  state = 'inactive';
+  ondataavailable?: (e: { data: Blob }) => void;
+  onstop?: () => void;
+  private timer?: ReturnType<typeof setInterval>;
+  start(ms: number) {
+    this.state = 'recording';
+    this.timer = setInterval(() => this.ondataavailable?.({ data: new Blob(['a'.repeat(10)]) }), ms);
+  }
+  stop() {
+    clearInterval(this.timer);
+    this.state = 'inactive';
+    this.onstop?.();
+  }
+}
+class FakeAudioContext {
+  createAnalyser = () => ({ fftSize: 0, getFloatTimeDomainData: (b: Float32Array) => b.fill(level) });
+  createMediaStreamSource = () => ({ connect: () => {} });
+  close = async () => {};
+}
+
+const transcribe = vi.fn();
+beforeEach(() => {
+  vi.useFakeTimers();
+  level = 0;
+  transcribe.mockReset();
+  vi.stubGlobal('MediaRecorder', FakeRecorder);
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }) } });
+  (window as unknown as { chute: unknown }).chute = { transcribeAudio: transcribe };
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  delete (window as unknown as { chute?: unknown }).chute;
+});
+
+const ok = (text: string) => ({ ok: true, text, providerUsed: 'groq-whisper', latencyMs: 1 });
+
+describe('Live transcription', () => {
+  it('shows words while the user is still talking and reuses the last text as the result', async () => {
+    transcribe.mockResolvedValueOnce(ok('Open')).mockResolvedValue(ok('Open my calendar'));
+    const partials: string[] = [];
+    const pending = new AudioClipRecorder().recordAndTranscribe({ engine: 'auto', silenceMs: 1000, onPartial: (t) => partials.push(t) });
+    await vi.advanceTimersByTimeAsync(50);
+    level = 0.2;
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(partials).toContain('Open');
+    level = 0;
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await pending).toEqual({ outcome: 'spoken', text: 'Open my calendar' });
+    // The pause before the end already produced the final text: no extra request.
+    expect(transcribe.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it('sends nothing when nobody spoke, or only a click was heard', async () => {
+    const pending = new AudioClipRecorder().recordAndTranscribe({ engine: 'auto' });
+    await vi.advanceTimersByTimeAsync(100);
+    level = 0.3;
+    await vi.advanceTimersByTimeAsync(100);
+    level = 0;
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(await pending).toEqual({ outcome: 'silent', text: '' });
+    expect(transcribe).not.toHaveBeenCalled();
+  });
+
+  it('throws the recording away when cancelled', async () => {
+    transcribe.mockResolvedValue(ok('delete everything'));
+    const rec = new AudioClipRecorder();
+    const pending = rec.recordAndTranscribe({ engine: 'auto' });
+    level = 0.2;
+    await vi.advanceTimersByTimeAsync(1500);
+    rec.cancel();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await pending).toEqual({ outcome: 'cancelled', text: '' });
+  });
+
+  it('reports a missing speech engine instead of failing silently', async () => {
+    vi.useRealTimers();
+    const store = new LocalStore(null);
+    await store.init();
+    const vault = new SecretVault(null);
+    const tts = new TTSService(store, vault);
+    const none = await tts.transcribe({ audioBase64: '', mimeType: 'audio/webm', engine: 'browser-webspeech' });
+    expect(none.error).toMatch(/Add a free Groq key/);
+    vault.setSecret('apiKey:groq-free', 'k');
+    expect(tts.resolveSttEngine('auto')).toBe('groq-whisper');
+    expect(tts.resolveSttEngine('local-whisper')).toBe('local-whisper');
+  });
+
+  it('drops what Whisper invents from noise and keeps real speech', () => {
+    for (const noise of ['Thank you.', 'Thanks for watching!', ' you ', '[Music]', '...', 'Bedankt voor het kijken!']) expect(cleanTranscript(noise), noise).toBe('');
+    expect(cleanTranscript(' Open  my calendar. ')).toBe('Open my calendar.');
+    expect(cleanTranscript('Thank you mail to Anna')).toBe('Thank you mail to Anna');
+  });
+
+  it('knows when "stop" is a command and when it is part of one', () => {
+    for (const s of ['Stop!', 'please stop', 'cancel that', 'Stop maar.', 'never mind']) expect(isStopPhrase(s), s).toBe(true);
+    for (const s of ['stop the music in Spotify', 'cancel my 3pm meeting']) expect(isStopPhrase(s), s).toBe(false);
+  });
+
+  it('renders the words, the final text and errors in the HUD', () => {
+    vi.useRealTimers();
+    render(<VoiceTranscript />);
+    act(() => useChuteStore.setState({ isListeningVoice: true, voiceTranscript: { text: '', final: false } }));
+    expect(screen.getByTestId('voice-transcript')).toHaveTextContent('Listening...');
+    act(() => useChuteStore.getState().setVoice({ voiceTranscript: { text: 'open my cal', final: false } }));
+    expect(screen.getByTestId('voice-transcript')).toHaveTextContent('open my cal');
+    act(() => useChuteStore.setState({ isListeningVoice: false, voiceTranscript: null, voiceNotice: 'No microphone found.' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('No microphone found.');
+    act(() => useChuteStore.setState({ voiceNotice: null }));
+  });
+
+  it('asks for the macOS permission that is missing', async () => {
+    vi.useRealTimers();
+    (window as unknown as { chute: unknown }).chute = { getPermissions: async () => ({ required: true, accessibility: false, screen: true }) };
+    render(<PermissionNotice />);
+    expect(await screen.findByText(/Chute needs Accessibility/)).toBeInTheDocument();
+    expect(screen.queryByText(/Screen Recording/)).not.toBeInTheDocument();
+  });
+});

@@ -236,13 +236,21 @@ function readEvent(protocol: ProviderApiProtocol, ev: Json): Delta {
 }
 
 /** Yields the JSON payload of each server-sent event. Any traffic, including keep-alives, calls `onActivity`. */
-export async function* readSse(body: ReadableStream<Uint8Array>, onActivity: () => void): AsyncGenerator<Json> {
+export async function* readSse(
+  body: ReadableStream<Uint8Array>,
+  onActivity: () => void,
+  signal: AbortSignal,
+): AsyncGenerator<Json> {
   const reader = body.getReader();
+  // Cancelling settles a pending read at once, whether or not the fetch implementation watches the signal.
+  const hangUp = () => void reader.cancel().catch(() => undefined);
+  signal.addEventListener('abort', hangUp, { once: true });
   const decoder = new TextDecoder();
   let buffer = '';
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      if (signal.aborted) throw signal.reason;
       buffer += done ? `${decoder.decode()}\n\n` : decoder.decode(value, { stream: true });
       let match: RegExpExecArray | null;
       while ((match = /\r?\n\r?\n/.exec(buffer))) {
@@ -266,7 +274,8 @@ export async function* readSse(body: ReadableStream<Uint8Array>, onActivity: () 
     }
   } finally {
     // Also closes the connection when the caller stops early, so the provider stops generating.
-    await reader.cancel().catch(() => undefined);
+    signal.removeEventListener('abort', hangUp);
+    hangUp();
   }
 }
 
@@ -355,7 +364,7 @@ export async function sendWireRequest(req: WireRequest, fetchFn: typeof fetch): 
     for await (const ev of readSse(res.body as ReadableStream<Uint8Array>, () => {
       result.firstTokenMs ??= Math.round(performance.now() - started);
       if (!complete) dog.arm(req.timeouts.idleMs, 'the stream was silent');
-    })) {
+    }, signal)) {
       const before = result.text.length;
       absorb(readEvent(req.protocol, ev));
       if (complete && (result.text.trimEnd().length > before || result.completionTokens !== undefined)) break;

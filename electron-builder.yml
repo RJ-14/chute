@@ -51,8 +51,10 @@ mac:
   icon: build/icon.icns
   category: public.app-category.productivity
   target:
-    - dmg
-    - zip
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
   extendInfo:
     NSMicrophoneUsageDescription: Chute uses the microphone for real-time voice commands.
     NSScreenCaptureUsageDescription: Chute streams your screen to perform real-time computer use.

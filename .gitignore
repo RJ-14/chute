@@ -8,3 +8,4 @@ release/
 chute.sqlite
 native/bin/
 __pycache__/
+test-results/
