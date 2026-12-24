@@ -34,7 +34,7 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({ activeMode, metrics,
         const def = EXECUTION_MODES[modeId];
         const isActive = activeMode === modeId;
         const stat = metrics.find((m) => m.mode === modeId);
-        const latencyLabel = stat && stat.runs > 0 ? `${stat.avgTtfaMs}ms` : `~${def.estimatedTtfaMs}ms`;
+        const latencyLabel = stat && stat.runs > 0 ? `${stat.avgTtfaMs}ms` : null;
 
         return (
           <button
@@ -52,13 +52,13 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({ activeMode, metrics,
           >
             {MODE_ICONS[modeId]}
             <span>{def.shortName}</span>
-            <span
+            {latencyLabel && (<span
               className={`font-mono text-[10px] px-1 rounded ${
                 isActive ? 'bg-black/30 text-current' : 'text-slate-500'
               }`}
             >
               {latencyLabel}
-            </span>
+            </span>)}
           </button>
         );
       })}
