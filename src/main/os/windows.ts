@@ -123,10 +123,28 @@ function Handle-ChuteCommand($cmd) {
         return @{ id = $id; ok = $true }
       }
       'type' {
-        $escaped = [System.Text.RegularExpressions.Regex]::Replace([string]$cmd.text, '([+^%~(){}\\[\\]])', '{$1}')
-        [System.Windows.Forms.SendKeys]::SendWait($escaped)
-        if ($cmd.pressEnter) {
-          [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        $text = [string]$cmd.text
+        $usePaste = ($text.Length -gt 24) -or ($text -match '[\r\n]') -or ($text -match '[^\x20-\x7E]')
+        if ($usePaste) {
+          $prevClip = $null
+          try { $prevClip = Get-Clipboard -Raw -ErrorAction SilentlyContinue } catch {}
+          Set-Clipboard -Value $text
+          Start-Sleep -Milliseconds 35
+          [System.Windows.Forms.SendKeys]::SendWait('^v')
+          Start-Sleep -Milliseconds 45
+          if ($cmd.pressEnter) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+          }
+          if ($null -ne $prevClip) {
+            Start-Sleep -Milliseconds 70
+            try { Set-Clipboard -Value $prevClip } catch {}
+          }
+        } else {
+          $escaped = [System.Text.RegularExpressions.Regex]::Replace($text, '([+^%~(){}\\[\\]])', '{$1}')
+          [System.Windows.Forms.SendKeys]::SendWait($escaped)
+          if ($cmd.pressEnter) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+          }
         }
         return @{ id = $id; ok = $true }
       }
@@ -176,7 +194,7 @@ function Handle-ChuteCommand($cmd) {
         }
         if ($match) {
           [ChuteWin32]::ForceForeground($match.Hwnd)
-          Start-Sleep -Milliseconds 100
+          Start-Sleep -Milliseconds 120
           return @{ id = $id; ok = $true; data = @{ title = $match.Title; processName = $match.ProcessName } }
         }
         return @{ id = $id; ok = $false; error = "No open window matching '$($cmd.appName)'" }
@@ -215,15 +233,18 @@ function Handle-ChuteCommand($cmd) {
           $procName = $fgProc.ProcessName
           $fgTitle = $fgProc.MainWindowTitle
         } catch {}
+        $isForeground = $true
         if ($fgTitle -like 'Chute*' -or $procName -eq 'electron' -or $procName -eq 'Chute') {
           if ($wins.Count -gt 0) {
             $hwnd = $wins[0].Hwnd
             $procName = $wins[0].ProcessName
+            $isForeground = $false
           }
         }
         $nodes = New-Object System.Collections.ArrayList
         $title = 'Desktop'
         $activeUrl = ''
+        $winBounds = $null
         $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
         $interactiveRoles = @{
           Button = $true; Hyperlink = $true; MenuItem = $true; TabItem = $true;
@@ -235,6 +256,17 @@ function Handle-ChuteCommand($cmd) {
           $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
           if ($root) {
             $title = $root.Current.Name
+            try {
+              $rr = $root.Current.BoundingRectangle
+              if ($rr.Width -gt 0 -and $rr.Height -gt 0 -and -not [double]::IsInfinity($rr.X)) {
+                $winBounds = @{
+                  x = [int]$rr.X
+                  y = [int]$rr.Y
+                  width = [int]$rr.Width
+                  height = [int]$rr.Height
+                }
+              }
+            } catch {}
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             # Deep browser-aware BFS with ControlViewWalker + 950ms budget so Chrome DOM menus/links are indexed
             $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
@@ -251,10 +283,13 @@ function Handle-ChuteCommand($cmd) {
                   $rect = $cur.Current.BoundingRectangle
                   $name = $cur.Current.Name
                   $roleName = ($cur.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', '')
-                  if (-not $activeUrl -and $roleName -eq 'Edit' -and $name -match 'Address and search bar|Search or enter address|URL') {
+                  if (-not $activeUrl -and $roleName -eq 'Edit') {
                     try {
                       $vp = $cur.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-                      if ($vp -and $vp.Current.Value) { $activeUrl = [string]$vp.Current.Value }
+                      $val = if ($vp) { [string]$vp.Current.Value } else { '' }
+                      $nameMatch = $name -match 'Address|Adres|Adresse|URL|zoekbalk|search bar|omnibox|Location'
+                      $valMatch = $val -match '^https?://' -or $val -match '^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/|\?|$)'
+                      if ($val -and ($nameMatch -or $valMatch)) { $activeUrl = $val }
                     } catch {}
                   }
                   $isInteractive = $interactiveRoles.ContainsKey($roleName)
@@ -297,6 +332,8 @@ function Handle-ChuteCommand($cmd) {
             windowTitle = $title
             processName = $procName
             activeUrl = $activeUrl
+            isForeground = $isForeground
+            windowBounds = $winBounds
             screen = @{ width = [int]$screenBounds.Width; height = [int]$screenBounds.Height }
             nodes = @($nodes)
             openWindows = @($openWindows)
@@ -325,6 +362,10 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
   }
 }
 `;
+
+export function shouldUseClipboardPaste(text: string): boolean {
+  return text.length > 24 || /[\r\n]/.test(text) || /[^\x20-\x7E]/.test(text);
+}
 
 export function toVirtualKeyCode(key: string): number {
   const k = key.toLowerCase().trim();
@@ -514,6 +555,8 @@ export class WindowsDriver implements OSDriver {
         windowTitle?: string;
         processName?: string;
         activeUrl?: string;
+        isForeground?: boolean;
+        windowBounds?: { x: number; y: number; width: number; height: number };
         screen?: { width: number; height: number; scaleFactor?: number };
         nodes?: A11yNode[];
         openWindows?: OpenWindowInfo[];
@@ -523,6 +566,8 @@ export class WindowsDriver implements OSDriver {
         windowTitle: data?.windowTitle || 'Desktop',
         processName: data?.processName || 'explorer',
         activeUrl: data?.activeUrl || undefined,
+        isForeground: typeof data?.isForeground === 'boolean' ? data.isForeground : true,
+        windowBounds: data?.windowBounds || undefined,
         screen: data?.screen,
         capturedAt: Date.now(),
         captureDurationMs: Math.max(1, Math.round(performance.now() - start)),
@@ -553,7 +598,7 @@ export class WindowsDriver implements OSDriver {
         await this.send({ op: 'scroll', x: action.x, y: action.y, deltaY: action.deltaY });
         break;
       case 'type':
-        await this.send({ op: 'type', text: action.text, pressEnter: Boolean(action.pressEnter) });
+        await this.send({ op: 'type', text: action.text, pressEnter: Boolean(action.pressEnter) }, 12_000);
         break;
       case 'hotkey':
         await this.send({ op: 'hotkey', sendKeys: toSendKeys(action.keys) });

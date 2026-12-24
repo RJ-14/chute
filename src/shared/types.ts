@@ -122,6 +122,8 @@ export interface ScreenGeometry {
   imageWidth: number;
   imageHeight: number;
   scaleFactor: number;
+  originX?: number;
+  originY?: number;
 }
 
 export interface A11ySnapshot {
@@ -133,6 +135,8 @@ export interface A11ySnapshot {
   nodes: A11yNode[];
   openWindows?: OpenWindowInfo[];
   activeUrl?: string;
+  isForeground?: boolean;
+  windowBounds?: BoundingBox;
   screen?: { width: number; height: number; scaleFactor?: number };
 }
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   A11ySnapshot,
   AgentQuestion,
+  BoundingBox,
   ComputerAction,
   ExecutedActionRecord,
   ExecutionModeId,
@@ -27,7 +28,9 @@ export interface OrchestratorHooks {
   onSessionEvent?: (event: SessionStreamEvent) => void;
   onOverlayUpdate?: (state: OverlayState) => void;
   captureScreenshotBase64?: () => Promise<string | undefined>;
-  captureScreenshotWithMeta?: () => Promise<{ base64: string; geometry: ScreenGeometry } | undefined>;
+  captureScreenshotWithMeta?: (
+    windowBounds?: BoundingBox,
+  ) => Promise<{ base64: string; geometry: ScreenGeometry } | undefined>;
   openFile?: (filePath: string) => Promise<string | void>;
   documentsDir?: string;
 }
@@ -376,40 +379,27 @@ export class SessionOrchestrator {
         // Drain any live user steering notes queued without interrupting flow
         const liveSteering = this.liveSteeringQueue.splice(0, this.liveSteeringQueue.length);
 
-        // Phase 1: Mode-aware speculative context capture
+        // Phase 1: Mode-aware context capture (A11y first so screenshot targets exact active monitor)
         let a11ySnapshot: A11ySnapshot | undefined;
         let screenshotBase64 = step === 1 ? req.screenshotBase64 : undefined;
         let screenGeometry: ScreenGeometry | undefined;
 
-        const tasks: Promise<void>[] = [];
         if (modeDef.usesAccessibilityTree) {
-          tasks.push(
-            this.osDriver.inspectA11yTree().then((snap) => {
-              a11ySnapshot = snap;
-            }),
-          );
+          a11ySnapshot = await this.osDriver.inspectA11yTree();
+          if (signal.aborted) throw new Error('Interrupted');
         }
         if (modeDef.usesVideoStream && !screenshotBase64) {
           if (this.hooks.captureScreenshotWithMeta) {
-            tasks.push(
-              this.hooks.captureScreenshotWithMeta().then((res) => {
-                if (res) {
-                  screenshotBase64 = res.base64;
-                  screenGeometry = res.geometry;
-                }
-              }),
-            );
+            const res = await this.hooks.captureScreenshotWithMeta(a11ySnapshot?.windowBounds);
+            if (res) {
+              screenshotBase64 = res.base64;
+              screenGeometry = res.geometry;
+            }
           } else if (this.hooks.captureScreenshotBase64) {
-            tasks.push(
-              this.hooks.captureScreenshotBase64().then((img) => {
-                screenshotBase64 = img;
-              }),
-            );
+            screenshotBase64 = await this.hooks.captureScreenshotBase64();
           }
+          if (signal.aborted) throw new Error('Interrupted');
         }
-
-        await Promise.all(tasks);
-        if (signal.aborted) throw new Error('Interrupted');
         const currentFingerprint = computeScreenFingerprint(a11ySnapshot);
 
         const activeSkills = this.skills
@@ -789,11 +779,12 @@ export class SessionOrchestrator {
           } else if (
             action.type === 'focus_window' &&
             a11ySnapshot &&
+            a11ySnapshot.isForeground !== false &&
             a11ySnapshot.processName.toLowerCase().includes(action.appName.toLowerCase()) &&
             (!action.titleContains ||
               a11ySnapshot.windowTitle.toLowerCase().includes(action.titleContains.toLowerCase()))
           ) {
-            // Already focused on the requested window — skip redundant OS focus call
+            // Already truly foreground on the requested window — skip redundant OS focus call
           } else if (!dryRun) {
             await this.osDriver.execute(action);
           }
@@ -838,6 +829,47 @@ export class SessionOrchestrator {
 
         if (userCancelledQuestion) {
           break;
+        }
+
+        // Smart post-navigation settle so Step N+1 receives fresh updated page title/URL/DOM
+        const willContinue =
+          !dryRun &&
+          step < MAX_STEPS &&
+          (plan.done === false || askedUserThisStep || mcpNeedsRetry || this.liveSteeringQueue.length > 0);
+        if (willContinue && modeDef.usesAccessibilityTree && currentFingerprint) {
+          const hadNavAction = plan.actions.some(
+            (a) =>
+              a.type === 'open_url' ||
+              a.type === 'click' ||
+              a.type === 'focus_window' ||
+              (a.type === 'type' && Boolean(a.pressEnter)) ||
+              (a.type === 'hotkey' &&
+                a.keys.some((k) => /^(enter|return|l|f5)$/i.test(k.trim()))),
+          );
+          if (hadNavAction) {
+            const totalWaitedMs = plan.actions.reduce(
+              (sum, a) => (a.type === 'wait' ? sum + Math.min(1000, Math.max(50, a.ms)) : sum),
+              0,
+            );
+            const delays = totalWaitedMs >= 600 ? [250] : [260, 350, 450];
+            for (const ms of delays) {
+              if (signal.aborted) break;
+              await new Promise((r) => setTimeout(r, ms));
+              const fresh = await this.osDriver.inspectA11yTree();
+              const freshFp = computeScreenFingerprint(fresh);
+              if (freshFp && freshFp !== currentFingerprint) {
+                if (
+                  fresh.windowTitle !== a11ySnapshot?.windowTitle ||
+                  (fresh.activeUrl && fresh.activeUrl !== a11ySnapshot?.activeUrl)
+                ) {
+                  previousSteps.push(
+                    `[Page updated -> "${fresh.windowTitle}"${fresh.activeUrl ? ` (${fresh.activeUrl})` : ''}]`,
+                  );
+                }
+                break;
+              }
+            }
+          }
         }
 
         // If user answered an ask_user question, an MCP call failed (needs self-correction), or user queued steering, keep looping!
@@ -1154,17 +1186,19 @@ export class SessionOrchestrator {
       return action;
     }
 
+    const ox = geometry.originX ?? 0;
+    const oy = geometry.originY ?? 0;
     const scalePoint = (x: number, y: number, space?: ComputerAction extends never ? never : string) => {
       if (space === 'norm1000') {
         return {
-          x: Math.round((x * geometry.screenWidth) / 1000),
-          y: Math.round((y * geometry.screenHeight) / 1000),
+          x: ox + Math.round((x * geometry.screenWidth) / 1000),
+          y: oy + Math.round((y * geometry.screenHeight) / 1000),
         };
       }
       if (space === 'image' && geometry.imageWidth > 0 && geometry.imageHeight > 0) {
         return {
-          x: Math.round((x * geometry.screenWidth) / geometry.imageWidth),
-          y: Math.round((y * geometry.screenHeight) / geometry.imageHeight),
+          x: ox + Math.round((x * geometry.screenWidth) / geometry.imageWidth),
+          y: oy + Math.round((y * geometry.screenHeight) / geometry.imageHeight),
         };
       }
       if (
@@ -1176,8 +1210,8 @@ export class SessionOrchestrator {
         y <= geometry.imageHeight
       ) {
         return {
-          x: Math.round((x * geometry.screenWidth) / geometry.imageWidth),
-          y: Math.round((y * geometry.screenHeight) / geometry.imageHeight),
+          x: ox + Math.round((x * geometry.screenWidth) / geometry.imageWidth),
+          y: oy + Math.round((y * geometry.screenHeight) / geometry.imageHeight),
         };
       }
       return { x: Math.round(x), y: Math.round(y) };

@@ -17,6 +17,7 @@ import {
 import { IPC_CHANNELS, ConfigureProviderRequest, SendCommandRequest } from '../shared/ipc';
 import {
   AppSettings,
+  BoundingBox,
   ChuteSkill,
   ExecutionModeId,
   FailoverChainEntry,
@@ -92,14 +93,18 @@ function getAppIcon(): Electron.NativeImage | undefined {
   return img.isEmpty() ? undefined : img;
 }
 
-async function capturePrimaryScreenWithMeta(): Promise<
+async function capturePrimaryScreenWithMeta(activeWindowBounds?: BoundingBox): Promise<
   { base64: string; geometry: ScreenGeometry } | undefined
 > {
   try {
-    const primaryDisplay = screen.getPrimaryDisplay();
-    const scaleFactor = primaryDisplay.scaleFactor || 1;
-    const screenWidth = Math.round(primaryDisplay.size.width * scaleFactor);
-    const screenHeight = Math.round(primaryDisplay.size.height * scaleFactor);
+    const targetDisplay = activeWindowBounds
+      ? screen.getDisplayMatching(activeWindowBounds)
+      : screen.getPrimaryDisplay();
+    const scaleFactor = targetDisplay.scaleFactor || 1;
+    const screenWidth = Math.round(targetDisplay.size.width * scaleFactor);
+    const screenHeight = Math.round(targetDisplay.size.height * scaleFactor);
+    const originX = Math.round(targetDisplay.bounds.x * scaleFactor);
+    const originY = Math.round(targetDisplay.bounds.y * scaleFactor);
     const maxW = 1920;
     const ratio = screenWidth > maxW ? maxW / screenWidth : 1;
     const targetW = Math.max(640, Math.round(screenWidth * ratio));
@@ -109,10 +114,11 @@ async function capturePrimaryScreenWithMeta(): Promise<
       types: ['screen'],
       thumbnailSize: { width: targetW, height: targetH },
     });
-    const primary = sources[0];
-    if (!primary) return undefined;
-    const thumbSize = primary.thumbnail.getSize();
-    const jpeg = primary.thumbnail.toJPEG(84);
+    const matched =
+      sources.find((s) => s.display_id === String(targetDisplay.id)) || sources[0];
+    if (!matched) return undefined;
+    const thumbSize = matched.thumbnail.getSize();
+    const jpeg = matched.thumbnail.toJPEG(84);
     return {
       base64: jpeg.toString('base64'),
       geometry: {
@@ -121,6 +127,8 @@ async function capturePrimaryScreenWithMeta(): Promise<
         imageWidth: thumbSize.width || targetW,
         imageHeight: thumbSize.height || targetH,
         scaleFactor,
+        originX,
+        originY,
       },
     };
   } catch {
