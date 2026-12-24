@@ -19,10 +19,13 @@ import { EXECUTION_MODES } from '../../shared/modes';
 import { SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
 import { LocalStore } from '../db/store';
 import { OSDriver } from '../os/driver';
-import { AIProviderRegistry } from '../ai/providers';
+import { AIProviderRegistry, ConversationTurn } from '../ai/providers';
 import { SkillManager } from '../skills/manager';
 import { McpClientManager } from '../mcp/mcpClient';
 import { evaluateGuardrail } from '../security/guardrails';
+import { isOpenableDocument } from '../security/urls';
+import { normalizeLabel, resolveTarget, toOverlayPoint } from './targeting';
+import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 
 export interface OrchestratorHooks {
   onSessionEvent?: (event: SessionStreamEvent) => void;
@@ -31,23 +34,36 @@ export interface OrchestratorHooks {
   captureScreenshotWithMeta?: (
     windowBounds?: BoundingBox,
   ) => Promise<{ base64: string; geometry: ScreenGeometry } | undefined>;
+  /** Geometry of the display the window is on, for modes that take no screenshot. */
+  getGeometry?: (windowBounds?: BoundingBox) => ScreenGeometry | undefined;
   captureTimeoutMs?: number;
   openFile?: (filePath: string) => Promise<string | void>;
   documentsDir?: string;
+  /** Says a line aloud while the run continues. */
+  speak?: (text: string) => void;
+  /** Runs around every OS input, so the host can suspend its own global shortcuts and release focus. */
+  aroundInput?: (action: ComputerAction, perform: () => Promise<void>) => Promise<void>;
 }
+
+/** Follow-ups such as "try that again" refer to the last few minutes, not to yesterday. */
+const CONVERSATION_WINDOW_MS = 20 * 60 * 1000;
+const MAX_VERIFIER_VETOES = 2;
+const MAX_FAILED_STEPS = 3;
+
+const INPUT_ACTIONS = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'scroll', 'drag']);
+/** These either throw or have worked; looking at the screen again adds nothing. */
+const SELF_EVIDENT = new Set<ComputerAction['type']>([
+  'open_url', 'focus_window', 'open_file', 'save_document', 'clipboard_write', 'remember', 'speak', 'annotate', 'wait',
+]);
+const SIMPLE_GOAL = /^(?:please\s+|can you\s+)?(?:open|go to|launch|start|switch to|focus|show|bring up|copy|remember|save)\b(?!.*\b(?:and|then|check|how many|find)\b)/i;
+
+/** Raised for problems another model step cannot solve. */
+class FatalRunError extends Error {}
 
 export function isLoggedInOrActiveBrowserGoal(prompt: string): boolean {
   return /\b(open browser|active browser|existing browser|my chrome|my browser|my edge|my firefox|already open|logged[- ]?in|matomo|analytics\.omnisyncfi|google analytics|gmail|outlook|slack|stripe dashboard|notion)\b/i.test(
     prompt,
   );
-}
-
-function normalizeLabel(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/\b(menu|button|link|icon|tab|item|field|input|dropdown|toggle|checkbox)\b/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
 }
 
 function withSoftTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -77,13 +93,11 @@ function withSoftTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promi
   });
 }
 
-function computeScreenFingerprint(snapshot?: A11ySnapshot): string {
-  if (!snapshot) return '';
-  const topNodes = snapshot.nodes
-    .slice(0, 8)
-    .map((n) => `${n.role}:${n.name.slice(0, 24)}`)
-    .join('|');
-  return `${snapshot.windowTitle}|${snapshot.activeUrl || ''}|${topNodes}`;
+interface ScreenView {
+  a11y?: A11ySnapshot;
+  screenshotBase64?: string;
+  geometry?: ScreenGeometry;
+  fingerprint?: string;
 }
 
 export class SessionOrchestrator {
@@ -98,6 +112,7 @@ export class SessionOrchestrator {
   private overlayState: OverlayState;
   private skills?: SkillManager;
   private mcpClient?: McpClientManager;
+  private recentTurns: Array<ConversationTurn & { at: number }> = [];
 
   constructor(
     private store: LocalStore,
@@ -384,7 +399,14 @@ export class SessionOrchestrator {
       let totalCompletionTokens = 0;
       let anyTokensEstimated = false;
       const reasoningTrace: ReasoningStepRecord[] = [];
-      const recentClicks: Array<{ x: number; y: number; label: string; fingerprint: string }> = [];
+      const recentClicks: Array<{
+        x: number;
+        y: number;
+        label: string;
+        fingerprint: string;
+        screenshot?: string;
+        step: number;
+      }> = [];
       let lastPlanSummary = '';
       let lastPlanAnswer: string | undefined;
       let lastUsedProviderId: SendCommandResponse['usedProviderId'];
@@ -393,6 +415,13 @@ export class SessionOrchestrator {
       let lastFailoverUsed = false;
       let lastAttempts: SendCommandResponse['failoverAttempts'];
       let lastInteractionId = '';
+      let carriedSnapshot: A11ySnapshot | undefined;
+      let pageBefore: A11ySnapshot | undefined;
+      let vetoes = 0;
+      let failedSteps = 0;
+      let finished = false;
+      const actionTypes = new Set<ComputerAction['type']>();
+      const recentTurns = this.recentTurns.filter((t) => Date.now() - t.at < CONVERSATION_WINDOW_MS);
       const annotations: OverlayAnnotation[] = [...this.overlayState.annotations.slice(-4)];
 
       for (let step = 1; step <= MAX_STEPS; step++) {
@@ -407,9 +436,7 @@ export class SessionOrchestrator {
         // Drain any live user steering notes queued without interrupting flow
         const liveSteering = this.liveSteeringQueue.splice(0, this.liveSteeringQueue.length);
 
-        // Phase 1: Mode-aware context capture (A11y first so screenshot targets exact active monitor)
-        const captureTimeout = this.hooks.captureTimeoutMs ?? 4500;
-        const a11yTimeout = this.hooks.captureTimeoutMs ?? 5500;
+        // Phase 1: observe
         if (settings.verbosity !== 'minimal' || step === 1) {
           emit({
             status: 'thinking',
@@ -424,35 +451,28 @@ export class SessionOrchestrator {
           });
         }
 
-        let a11ySnapshot: A11ySnapshot | undefined;
-        let screenshotBase64 = step === 1 ? req.screenshotBase64 : undefined;
-        let screenGeometry: ScreenGeometry | undefined;
-
-        if (modeDef.usesAccessibilityTree) {
-          a11ySnapshot = await withSoftTimeout(this.osDriver.inspectA11yTree(), a11yTimeout, undefined);
-          if (signal.aborted) throw new Error('Interrupted');
+        const observeStart = performance.now();
+        const view: ScreenView = await this.observe(modeDef, carriedSnapshot, step === 1 ? req.screenshotBase64 : undefined);
+        carriedSnapshot = undefined;
+        const { a11y: a11ySnapshot, screenshotBase64, geometry: screenGeometry, fingerprint: nativeFingerprint } = view;
+        const observeMs = Math.round(performance.now() - observeStart);
+        if (signal.aborted) throw new Error('Interrupted');
+        if (step === 1 && a11ySnapshot?.accessibilityDenied && !dryRun) {
+          emit({
+            status: 'thinking',
+            message: 'Chute has no Accessibility access yet, so it can look but not click or type.',
+          });
         }
-        if (modeDef.usesVideoStream && !screenshotBase64) {
-          if (this.hooks.captureScreenshotWithMeta) {
-            const res = await withSoftTimeout(
-              this.hooks.captureScreenshotWithMeta(a11ySnapshot?.windowBounds),
-              captureTimeout,
-              undefined,
-            );
-            if (res) {
-              screenshotBase64 = res.base64;
-              screenGeometry = res.geometry;
-            }
-          } else if (this.hooks.captureScreenshotBase64) {
-            screenshotBase64 = await withSoftTimeout(
-              this.hooks.captureScreenshotBase64(),
-              captureTimeout,
-              undefined,
+        const currentFingerprint = snapshotFingerprint(a11ySnapshot);
+        if (pageBefore && a11ySnapshot) {
+          const urlChanged = a11ySnapshot.activeUrl && a11ySnapshot.activeUrl !== pageBefore.activeUrl;
+          if (a11ySnapshot.windowTitle !== pageBefore.windowTitle || urlChanged) {
+            previousSteps.push(
+              `[Page updated -> "${a11ySnapshot.windowTitle}"${a11ySnapshot.activeUrl ? ` (${a11ySnapshot.activeUrl})` : ''}]`,
             );
           }
-          if (signal.aborted) throw new Error('Interrupted');
         }
-        const currentFingerprint = computeScreenFingerprint(a11ySnapshot);
+        pageBefore = a11ySnapshot;
 
         const activeSkills = this.skills
           ? this.skills.findRelevantSkills(req.prompt, a11ySnapshot?.windowTitle, a11ySnapshot?.processName)
@@ -470,6 +490,7 @@ export class SessionOrchestrator {
         }
 
         // Phase 2: Plan actions with failover chain or single active provider
+        const modelStart = performance.now();
         let plan;
         try {
           plan = await this.providers.planWithFailover(
@@ -487,6 +508,10 @@ export class SessionOrchestrator {
               memories,
               activeSkills,
               mcpTools: this.mcpClient?.getAllTools(),
+              recentTurns,
+              onSummary: (summary) => {
+                if (!signal.aborted) emit({ status: 'thinking', message: summary });
+              },
               signal: stepController.signal,
             },
             {
@@ -513,8 +538,9 @@ export class SessionOrchestrator {
 
         if (signal.aborted) throw new Error('Interrupted');
 
-        const stepStart = performance.now();
-        const stepTtfa = Math.max(1, Math.round(stepStart - startedAt));
+        const modelMs = Math.max(1, Math.round(performance.now() - modelStart));
+        const actStart = performance.now();
+        const stepTtfa = Math.max(1, Math.round(actStart - startedAt));
         if (step === 1) firstTtfaMs = stepTtfa;
         const stepPromptTok = plan.promptTokens ?? Math.ceil(req.prompt.length / 4);
         const stepCompletionTok = plan.completionTokens ?? Math.max(1, plan.tokensEst);
@@ -526,6 +552,8 @@ export class SessionOrchestrator {
         let askedUserThisStep = false;
         let userCancelledQuestion = false;
         let mcpNeedsRetry = false;
+        let actionFailed = false;
+        let targetFocused = a11ySnapshot?.isForeground !== false;
         lastPlanSummary = plan.summary;
         if (plan.answer) lastPlanAnswer = plan.answer;
         lastUsedProviderId = plan.usedProviderId;
@@ -580,8 +608,28 @@ export class SessionOrchestrator {
             }
           }
 
-          const action = this.resolveElementCoordinates(normalizedRaw, a11ySnapshot, screenGeometry);
           const actionStart = performance.now();
+          const failAction = (failed: ComputerAction, reason: string) => {
+            const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
+            previousSteps.push(`[${failed.type} FAILED, later actions of this step were skipped]: ${reason}`);
+            this.store.recordAction(assistantInteraction.id, failed, 'failed', durationMs, reason);
+            stepActionsLog.push({ type: failed.type, status: 'failed', durationMs, error: reason });
+            emit({
+              interactionId: assistantInteraction.id,
+              status: 'acting',
+              message: `Could not ${failed.type.replace(/_/g, ' ')}: ${reason}`,
+              action: { id: crypto.randomUUID(), action: failed, status: 'failed', durationMs, error: reason, timestamp: Date.now() },
+            });
+            actionFailed = true;
+          };
+
+          let action: ComputerAction;
+          try {
+            action = resolveTarget(normalizedRaw, a11ySnapshot, screenGeometry);
+          } catch (err) {
+            failAction(normalizedRaw, err instanceof Error ? err.message : String(err));
+            break;
+          }
           const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
 
           // Stuck-loop detection: clicking same spot or same label twice with unchanged screen
@@ -589,21 +637,24 @@ export class SessionOrchestrator {
             const labelKey = normalizeLabel(action.label || '');
             const prevSame = recentClicks.find(
               (c) =>
+                c.step !== step &&
                 c.fingerprint === currentFingerprint &&
+                c.screenshot === screenshotBase64 &&
                 currentFingerprint !== '' &&
                 (Math.hypot(c.x - action.x, c.y - action.y) <= 40 ||
                   (labelKey.length >= 3 && c.label === labelKey)),
             );
             if (prevSame) {
-              const warning = `[STUCK LOOP DETECTED]: Previous click at (${prevSame.x}, ${prevSame.y})${prevSame.label ? ` ("${prevSame.label}")` : ''} did NOT change the screen. STOP clicking that area. Pivot immediately: use an elementId from UI Nodes, press Ctrl+F -> type target text -> Esc -> Enter, edit the URL with Ctrl+L, expand a collapsed sidebar toggle, or ask_user if blocked by login.`;
+              const warning = `[STUCK LOOP DETECTED]: Previous click at (${prevSame.x}, ${prevSame.y})${prevSame.label ? ` ("${prevSame.label}")` : ''} did NOT change the screen. STOP clicking that area. Pivot immediately: use an elementId from UI Nodes, find the text with the keyboard, edit the URL, expand a collapsed sidebar toggle, or ask_user if blocked by login.`;
               previousSteps.push(warning);
-              mcpNeedsRetry = true;
             }
             recentClicks.push({
               x: action.x,
               y: action.y,
               label: labelKey,
               fingerprint: currentFingerprint,
+              screenshot: screenshotBase64,
+              step,
             });
           }
 
@@ -618,18 +669,18 @@ export class SessionOrchestrator {
             };
             this.store.recordAction(assistantInteraction.id, action, 'blocked', 0, guardrail.reason);
             emit({ interactionId: assistantInteraction.id, status: 'acting', action: rec, message: guardrail.reason });
+            previousSteps.push(`[${action.type} BLOCKED by the user's guardrails]: ${guardrail.reason}`);
             continue;
           }
 
-          const dipScale = screenGeometry?.scaleFactor || a11ySnapshot?.screen?.scaleFactor || 1;
+          const scale = screenGeometry?.scaleFactor || 1;
           if (action.type === 'annotate') {
             annotations.push({
               id: crypto.randomUUID(),
               bounds: {
-                x: Math.round(action.bounds.x / dipScale),
-                y: Math.round(action.bounds.y / dipScale),
-                width: Math.round(action.bounds.width / dipScale),
-                height: Math.round(action.bounds.height / dipScale),
+                ...toOverlayPoint(action.bounds.x, action.bounds.y, screenGeometry),
+                width: Math.round(action.bounds.width / scale),
+                height: Math.round(action.bounds.height / scale),
               },
               label: action.label,
               color: action.color || '#38bdf8',
@@ -641,8 +692,7 @@ export class SessionOrchestrator {
               status: 'acting',
               cursor: {
                 visible: true,
-                x: Math.round(action.x / dipScale),
-                y: Math.round(action.y / dipScale),
+                ...toOverlayPoint(action.x, action.y, screenGeometry),
                 clicking: action.type === 'click',
                 label: action.label,
               },
@@ -705,6 +755,9 @@ export class SessionOrchestrator {
             if (!dryRun) {
               if (!fs.existsSync(targetPath)) {
                 previousSteps.push(`[open_file failed]: File not found at ${targetPath}`);
+              } else if (!isOpenableDocument(targetPath)) {
+                failAction(action, `"${path.basename(targetPath)}" is not a document; Chute does not start programs this way`);
+                break;
               } else if (this.hooks.openFile) {
                 await this.hooks.openFile(targetPath);
                 previousSteps.push(`[Opened file]: ${targetPath}`);
@@ -721,7 +774,8 @@ export class SessionOrchestrator {
             }
           } else if (action.type === 'mcp_call') {
             if (!this.mcpClient) {
-              throw new Error('MCP client manager is not initialized');
+              failAction(action, 'No MCP servers are connected');
+              break;
             }
             if (
               action.toolName.startsWith('browser_') &&
@@ -824,6 +878,8 @@ export class SessionOrchestrator {
           } else if (action.type === 'wait') {
             const cappedMs = Math.min(1000, Math.max(50, action.ms));
             await new Promise((r) => setTimeout(r, cappedMs));
+          } else if (action.type === 'speak') {
+            if (!dryRun) this.hooks.speak?.(action.text);
           } else if (
             action.type === 'focus_window' &&
             a11ySnapshot &&
@@ -834,8 +890,23 @@ export class SessionOrchestrator {
           ) {
             // Already truly foreground on the requested window — skip redundant OS focus call
           } else if (!dryRun) {
-            await this.osDriver.execute(action);
+            try {
+              if (!targetFocused && INPUT_ACTIONS.has(action.type) && a11ySnapshot) {
+                // Chute's own window had focus, so keystrokes would land in Chute instead of the user's app.
+                await this.osDriver.execute({ type: 'focus_window', appName: a11ySnapshot.processName, titleContains: a11ySnapshot.windowTitle });
+              }
+              targetFocused = true;
+              const perform = () => this.osDriver.execute(action);
+              await (this.hooks.aroundInput ? this.hooks.aroundInput(action, perform) : perform());
+            } catch (err) {
+              if (signal.aborted) throw err;
+              const reason = err instanceof Error ? err.message : String(err);
+              failAction(action, reason);
+              if (/permission is missing/i.test(reason)) throw new FatalRunError(reason);
+              break;
+            }
           }
+          actionTypes.add(action.type);
 
           const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
           const status = dryRun && action.type !== 'ask_user' ? 'simulated' : 'executed';
@@ -867,7 +938,13 @@ export class SessionOrchestrator {
           step,
           summary: plan.summary,
           modelLabel: plan.usedModelLabel,
-          latencyMs: stepTtfa,
+          latencyMs: modelMs,
+          timing: {
+            observeMs,
+            modelMs,
+            firstTokenMs: plan.firstTokenMs,
+            actMs: Math.round(performance.now() - actStart),
+          },
           promptTokens: stepPromptTok,
           completionTokens: stepCompletionTok,
           actions: stepActionsLog,
@@ -879,108 +956,72 @@ export class SessionOrchestrator {
           break;
         }
 
-        // Smart post-navigation settle so Step N+1 receives fresh updated page title/URL/DOM
-        const willContinue =
-          !dryRun &&
-          step < MAX_STEPS &&
-          (plan.done === false || askedUserThisStep || mcpNeedsRetry || this.liveSteeringQueue.length > 0);
-        if (willContinue && modeDef.usesAccessibilityTree && currentFingerprint) {
-          const hadNavAction = plan.actions.some(
-            (a) =>
-              a.type === 'open_url' ||
-              a.type === 'click' ||
-              a.type === 'focus_window' ||
-              (a.type === 'type' && Boolean(a.pressEnter)) ||
-              (a.type === 'hotkey' &&
-                a.keys.some((k) => /^(enter|return|l|f5)$/i.test(k.trim()))),
-          );
-          if (hadNavAction) {
-            const totalWaitedMs = plan.actions.reduce(
-              (sum, a) => (a.type === 'wait' ? sum + Math.min(1000, Math.max(50, a.ms)) : sum),
-              0,
-            );
-            const delays = totalWaitedMs >= 600 ? [250] : [260, 350, 450];
-            emit({ status: 'thinking', message: `Step ${step}: Waiting for page to update...` });
-            for (const ms of delays) {
-              if (signal.aborted) break;
-              await new Promise((r) => setTimeout(r, ms));
-              const fresh = await withSoftTimeout(
-                this.osDriver.inspectA11yTree(),
-                2000,
-                a11ySnapshot,
-              );
-              if (!fresh) continue;
-              const freshFp = computeScreenFingerprint(fresh);
-              if (freshFp && freshFp !== currentFingerprint) {
-                if (
-                  fresh.windowTitle !== a11ySnapshot?.windowTitle ||
-                  (fresh.activeUrl && fresh.activeUrl !== a11ySnapshot?.activeUrl)
-                ) {
-                  previousSteps.push(
-                    `[Page updated -> "${fresh.windowTitle}"${fresh.activeUrl ? ` (${fresh.activeUrl})` : ''}]`,
-                  );
-                }
-                break;
-              }
-            }
+        if (actionFailed) {
+          failedSteps++;
+          if (failedSteps >= MAX_FAILED_STEPS) {
+            lastPlanAnswer = `I got stuck: ${failedSteps} attempts in a row failed. ${previousSteps.at(-2) ?? ''}`.trim();
+            break;
           }
+        } else if (plan.actions.length > 0) {
+          failedSteps = 0;
+        }
+
+        const willContinue =
+          step < MAX_STEPS &&
+          (plan.done === false || askedUserThisStep || mcpNeedsRetry || actionFailed || this.liveSteeringQueue.length > 0);
+        const budget = dryRun ? undefined : settleBudget(plan.actions);
+        if (budget && (willContinue || settings.verifierEnabled)) {
+          const settleStart = performance.now();
+          carriedSnapshot = await waitForSettle(
+            this.osDriver,
+            { fingerprint: nativeFingerprint, snapshot: a11ySnapshot },
+            budget,
+            signal,
+          );
+          const timing = reasoningTrace[reasoningTrace.length - 1].timing;
+          if (timing) timing.settleMs = Math.round(performance.now() - settleStart);
+          if (signal.aborted) throw new Error('Interrupted');
         }
 
         // If user answered an ask_user question, an MCP call failed (needs self-correction), or user queued steering, keep looping!
-        if ((askedUserThisStep || mcpNeedsRetry || this.liveSteeringQueue.length > 0) && step < MAX_STEPS) {
+        if ((askedUserThisStep || mcpNeedsRetry || actionFailed || this.liveSteeringQueue.length > 0) && step < MAX_STEPS) {
           continue;
         }
 
         // In Dry-Run mode we only simulate 1 step
         if (dryRun) {
+          finished = true;
           break;
         }
 
         // If the primary Actor thinks it's done (or returned no actions), ask the separate Verifier model
         const actorClaimsDone = plan.done !== false || plan.actions.length === 0;
         if (actorClaimsDone) {
+          // The model that answered was looking at the result: it acted earlier and now sees the effect,
+          // or it only had to read the screen. A second opinion is worth its seconds only when it
+          // declares success before seeing what its last actions did.
+          const sawTheResult = plan.actions.length === 0 && (totalExecutedCount > 0 || Boolean(plan.answer));
+          const selfEvident = SIMPLE_GOAL.test(req.prompt.trim()) && [...actionTypes].every((t) => SELF_EVIDENT.has(t));
           const canVerify =
             settings.verifierEnabled &&
             step < MAX_STEPS &&
+            vetoes < MAX_VERIFIER_VETOES &&
+            (!sawTheResult || vetoes > 0) &&
+            !selfEvident &&
             lastUsedProviderId !== 'demo-instant';
 
           if (!canVerify) {
+            finished = true;
             break;
           }
 
-          // Let UI settle before fresh verification capture
-          if (plan.actions.length > 0) {
-            await new Promise((r) => setTimeout(r, 180));
-          }
-          if (signal.aborted) throw new Error('Interrupted');
-
           emit({
             status: 'thinking',
-            message: 'Supervisor model verifying whether your goal is achieved...',
+            message: 'Checking the result...',
           });
 
-          let verifyA11y: A11ySnapshot | undefined;
-          let verifyScreenshot: string | undefined;
-          let verifyGeometry: ScreenGeometry | undefined;
-          const vTasks: Promise<void>[] = [];
-          if (modeDef.usesAccessibilityTree) {
-            vTasks.push(this.osDriver.inspectA11yTree().then((s) => { verifyA11y = s; }));
-          }
-          if (modeDef.usesVideoStream) {
-            if (this.hooks.captureScreenshotWithMeta) {
-              vTasks.push(
-                this.hooks.captureScreenshotWithMeta().then((res) => {
-                  if (res) {
-                    verifyScreenshot = res.base64;
-                    verifyGeometry = res.geometry;
-                  }
-                }),
-              );
-            } else if (this.hooks.captureScreenshotBase64) {
-              vTasks.push(this.hooks.captureScreenshotBase64().then((img) => { verifyScreenshot = img; }));
-            }
-          }
-          await Promise.all(vTasks);
+          const after = await this.observe(modeDef, carriedSnapshot);
+          carriedSnapshot = undefined;
           if (signal.aborted) throw new Error('Interrupted');
 
           const check = await this.providers.verifyGoalCompletion({
@@ -989,9 +1030,9 @@ export class SessionOrchestrator {
             claimedAnswer: plan.answer,
             sessionId,
             previousSteps,
-            a11y: verifyA11y,
-            screenshotBase64: verifyScreenshot,
-            screenGeometry: verifyGeometry,
+            a11y: after.a11y,
+            screenshotBase64: after.screenshotBase64,
+            screenGeometry: after.geometry,
             primaryProviderId: lastUsedProviderId,
             verifierProvider: settings.verifierProvider,
             signal,
@@ -1004,8 +1045,10 @@ export class SessionOrchestrator {
           if (check.achieved) {
             verified = !check.skipped;
             if (check.answer) lastPlanAnswer = check.answer;
+            finished = true;
             break;
           }
+          vetoes++;
 
           // Not achieved yet — steer the primary model and keep going!
           verifierFeedback =
@@ -1024,11 +1067,13 @@ export class SessionOrchestrator {
           continue;
         }
 
-        // Wait briefly for OS / browser UI to update before observing next step
-        await new Promise((r) => setTimeout(r, 180));
       }
 
-      const baseAnswer = lastPlanAnswer || lastPlanSummary;
+      const incomplete = !finished && !lastPlanAnswer?.startsWith('Cancelled');
+      const baseAnswer =
+        incomplete && failedSteps < MAX_FAILED_STEPS
+          ? `Stopped after ${stepsExecuted} steps without finishing. Last: ${lastPlanAnswer || lastPlanSummary}`
+          : lastPlanAnswer || lastPlanSummary;
       const finalAnswer =
         savedFiles.length > 0
           ? `${baseAnswer} (Saved to: ${savedFiles[savedFiles.length - 1]})`
@@ -1060,6 +1105,8 @@ export class SessionOrchestrator {
         failoverUsed: lastFailoverUsed,
         reasoningTrace,
       });
+
+      this.rememberTurn(req.prompt, finalAnswer);
 
       const captionMetaParts: string[] = [];
       if (lastUsedModelLabel) {
@@ -1116,6 +1163,7 @@ export class SessionOrchestrator {
         totalMs,
         actionsCount: totalExecutedCount,
         savedFiles: savedFiles.length > 0 ? savedFiles : undefined,
+        incomplete: incomplete || undefined,
         stepsExecuted,
         usedProviderId: lastUsedProviderId,
         usedModel: lastUsedModel,
@@ -1146,6 +1194,7 @@ export class SessionOrchestrator {
         totalMs,
       });
 
+      this.rememberTurn(req.prompt, isInterrupted ? 'Stopped by the user before it finished.' : `Failed: ${errMsg}`);
       if (this.currentAbort === abortController) {
         this.currentAbort = null;
       }
@@ -1163,142 +1212,44 @@ export class SessionOrchestrator {
     }
   }
 
-  private resolveElementCoordinates(
-    action: ComputerAction,
-    snapshot?: A11ySnapshot,
-    geometry?: ScreenGeometry,
-  ): ComputerAction {
-    if (action.type === 'click' && snapshot) {
-      // 1) Explicit elementId match (0px error)
-      if (action.elementId) {
-        const node = snapshot.nodes.find((n) => n.id === action.elementId);
-        if (node) {
-          return {
-            ...action,
-            x: Math.round(node.bounds.x + node.bounds.width / 2),
-            y: Math.round(node.bounds.y + node.bounds.height / 2),
-            coordSpace: 'screen',
-            label: action.label || node.name,
-          };
-        }
-      }
-      // 2) A11y label snap for interactive elements when model omitted elementId
-      if (!action.elementId && action.label) {
-        const target = normalizeLabel(action.label);
-        if (target.length >= 3) {
-          const interactive = new Set([
-            'Hyperlink',
-            'MenuItem',
-            'Button',
-            'TabItem',
-            'TreeItem',
-            'ListItem',
-            'Edit',
-            'ComboBox',
-            'CheckBox',
-            'RadioButton',
-            'HeaderItem',
-          ]);
-          const matched =
-            snapshot.nodes.find(
-              (n) => interactive.has(n.role) && normalizeLabel(n.name) === target,
-            ) ||
-            snapshot.nodes.find((n) => {
-              if (!interactive.has(n.role) || n.name.length > 60) return false;
-              const nn = normalizeLabel(n.name);
-              return nn.length >= 3 && (nn.includes(target) || target.includes(nn));
-            });
-          if (matched) {
-            return {
-              ...action,
-              x: Math.round(matched.bounds.x + matched.bounds.width / 2),
-              y: Math.round(matched.bounds.y + matched.bounds.height / 2),
-              coordSpace: 'screen',
-              elementId: matched.id,
-              label: action.label || matched.name,
-            };
-          }
-        }
-      }
-    }
+  private rememberTurn(prompt: string, outcome: string): void {
+    this.recentTurns = [...this.recentTurns, { prompt, outcome, at: Date.now() }].slice(-4);
+  }
 
-    if (action.type === 'highlight_element' && snapshot) {
-      const node = snapshot.nodes.find((n) => n.id === action.elementId);
-      if (node) {
-        return {
-          type: 'annotate',
-          bounds: node.bounds,
-          coordSpace: 'screen',
-          label: action.label || node.name,
-          color: '#34d399',
-        };
-      }
-    }
+  /** Reads controls and pixels side by side when the driver can tell cheaply which display to look at. */
+  private async observe(
+    mode: { usesAccessibilityTree: boolean; usesVideoStream: boolean },
+    carried?: A11ySnapshot,
+    providedScreenshot?: string,
+  ): Promise<ScreenView> {
+    const timeout = this.hooks.captureTimeoutMs ?? 3000;
+    const fingerprint = this.osDriver.fingerprint
+      ? await withSoftTimeout(this.osDriver.fingerprint(), 500, undefined)
+      : undefined;
 
-    // 3) Coordinate space scaling (norm1000 / image -> physical screen pixels)
-    if (!geometry || geometry.screenWidth <= 0 || geometry.screenHeight <= 0) {
-      return action;
-    }
+    const inspecting: Promise<A11ySnapshot | undefined> = carried
+      ? Promise.resolve(carried)
+      : mode.usesAccessibilityTree
+        ? withSoftTimeout(this.osDriver.inspectA11yTree(), timeout, undefined)
+        : Promise.resolve(undefined);
 
-    const ox = geometry.originX ?? 0;
-    const oy = geometry.originY ?? 0;
-    const scalePoint = (x: number, y: number, space?: ComputerAction extends never ? never : string) => {
-      if (space === 'norm1000') {
-        return {
-          x: ox + Math.round((x * geometry.screenWidth) / 1000),
-          y: oy + Math.round((y * geometry.screenHeight) / 1000),
-        };
+    const capture = async (): Promise<Pick<ScreenView, 'screenshotBase64' | 'geometry'>> => {
+      if (!mode.usesVideoStream) {
+        return { geometry: this.hooks.getGeometry?.(fingerprint?.windowBounds ?? (await inspecting)?.windowBounds) };
       }
-      if (space === 'image' && geometry.imageWidth > 0 && geometry.imageHeight > 0) {
-        return {
-          x: ox + Math.round((x * geometry.screenWidth) / geometry.imageWidth),
-          y: oy + Math.round((y * geometry.screenHeight) / geometry.imageHeight),
-        };
+      if (providedScreenshot) return { screenshotBase64: providedScreenshot };
+      if (this.hooks.captureScreenshotWithMeta) {
+        const bounds = fingerprint?.windowBounds ?? (await inspecting)?.windowBounds;
+        const shot = await withSoftTimeout(this.hooks.captureScreenshotWithMeta(bounds), timeout, undefined);
+        return { screenshotBase64: shot?.base64, geometry: shot?.geometry };
       }
-      if (
-        !space &&
-        geometry.imageWidth > 0 &&
-        geometry.imageHeight > 0 &&
-        geometry.screenWidth > geometry.imageWidth * 1.15 &&
-        x <= geometry.imageWidth &&
-        y <= geometry.imageHeight
-      ) {
-        return {
-          x: ox + Math.round((x * geometry.screenWidth) / geometry.imageWidth),
-          y: oy + Math.round((y * geometry.screenHeight) / geometry.imageHeight),
-        };
+      if (this.hooks.captureScreenshotBase64) {
+        return { screenshotBase64: await withSoftTimeout(this.hooks.captureScreenshotBase64(), timeout, undefined) };
       }
-      return { x: Math.round(x), y: Math.round(y) };
+      return {};
     };
 
-    if (action.type === 'click' || action.type === 'move' || action.type === 'scroll') {
-      const pt = scalePoint(action.x, action.y, action.coordSpace);
-      return { ...action, x: pt.x, y: pt.y, coordSpace: 'screen' };
-    }
-    if (action.type === 'drag') {
-      const from = scalePoint(action.fromX, action.fromY, action.coordSpace);
-      const to = scalePoint(action.toX, action.toY, action.coordSpace);
-      return { ...action, fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, coordSpace: 'screen' };
-    }
-    if (action.type === 'annotate') {
-      const p1 = scalePoint(action.bounds.x, action.bounds.y, action.coordSpace);
-      const p2 = scalePoint(
-        action.bounds.x + action.bounds.width,
-        action.bounds.y + action.bounds.height,
-        action.coordSpace,
-      );
-      return {
-        ...action,
-        bounds: {
-          x: p1.x,
-          y: p1.y,
-          width: Math.max(1, p2.x - p1.x),
-          height: Math.max(1, p2.y - p1.y),
-        },
-        coordSpace: 'screen',
-      };
-    }
-
-    return action;
+    const [a11y, shot] = await Promise.all([inspecting, capture()]);
+    return { a11y, ...shot, fingerprint: fingerprint?.value };
   }
 }
