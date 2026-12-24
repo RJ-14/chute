@@ -33,6 +33,8 @@
     "build:renderer": "vite build",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
+    "test:functional": "vitest run tests/functional",
+    "test:live": "node tests/live/run.mjs",
     "test:watch": "vitest",
     "package:win": "pnpm build && electron-builder --win --publish never",
     "package:mac": "pnpm build && electron-builder --mac --publish never",
