@@ -73,13 +73,12 @@ export class RuleBook {
   }
 
   check(action: ComputerAction, screen?: A11ySnapshot): Verdict {
-    const place = placeOf(action, screen);
+    const { place, hidden } = placeOf(action, screen);
     const no = (ability: Ability, rule?: AppRule): Verdict => ({ answer: 'never', place, ability, reason: rule && ruleSentence(rule), learnable: false });
     const input = INPUT.has(action.type);
     if (input || action.type === 'fetch_url') {
-      if (screen?.hidden && input) return no('look', this.decide('look', place));
       const look = this.decide('look', place);
-      if (look?.answer === 'never') return no('look', look);
+      if (hidden || look?.answer === 'never') return { ...no('look', look), reason: look ? ruleSentence(look) : `${place.app} is hidden by the user's rules.` };
     }
     const act = input ? this.decide('act', place) : undefined;
     if (act?.answer === 'never') return no('act', act);
@@ -152,25 +151,28 @@ export class RuleBook {
 }
 
 /** Websites are remembered by their address, everything else by the app. */
-const targetOf = (place: Place): string => (isBrowser(place.app) && hostOf(place.url)) || place.app;
+export const targetOf = (place: Place): string => (isBrowser(place.app) && hostOf(place.url)) || place.app;
 const keyOf = (kind: RiskKind, place: Place, recipient?: string): string => [kind, targetOf(place), recipient ?? ''].join('|').toLowerCase();
 
 export const placeOfScreen = (s?: Pick<A11ySnapshot, 'processName' | 'windowTitle' | 'activeUrl'>): Place => ({ app: s?.processName ?? '', title: s?.windowTitle, url: s?.activeUrl });
 
-function placeOf(action: ComputerAction, screen?: A11ySnapshot): Place {
-  if (action.type === 'mcp_call') return { app: action.serverId };
-  if (action.type === 'fetch_url') return { app: '', url: action.url };
+type Spot = { place: Place; hidden?: boolean };
+
+function placeOf(action: ComputerAction, screen?: A11ySnapshot): Spot {
+  if (action.type === 'mcp_call') return { place: { app: action.serverId } };
+  if (action.type === 'fetch_url') return { place: { app: '', url: action.url } };
   if ((action.type === 'click' || action.type === 'scroll' || action.type === 'move') && screen) return under(action.x, action.y, screen);
   if (action.type === 'drag' && screen) return under(action.fromX, action.fromY, screen);
-  return placeOfScreen(screen);
+  return { place: placeOfScreen(screen), hidden: screen?.hidden };
 }
 
 /** A click belongs to the window under it, which is not always the one in front. */
-function under(x: number, y: number, screen: A11ySnapshot): Place {
+function under(x: number, y: number, screen: A11ySnapshot): Spot {
+  const front = { place: placeOfScreen(screen), hidden: screen.hidden };
   const inside = (b?: { x: number; y: number; width: number; height: number }) => b && x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
-  if (inside(screen.windowBounds)) return placeOfScreen(screen);
+  if (inside(screen.windowBounds)) return front;
   const hit = screen.openWindows?.find((w) => inside(w.bounds));
-  return hit && hit.processName !== screen.processName ? { app: hit.processName, title: hit.title } : placeOfScreen(screen);
+  return hit && (hit.hidden || hit.processName !== screen.processName) ? { place: { app: hit.processName, title: hit.title }, hidden: hit.hidden } : front;
 }
 
 const signsIn = (a: ComputerAction): boolean => a.type === 'click' && SIGN_IN.test(a.label ?? '');

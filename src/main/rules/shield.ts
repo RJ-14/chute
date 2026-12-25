@@ -16,7 +16,7 @@ export class Shield {
   /** A window list has no addresses. This is what inspecting a browser window with this title showed. */
   private seen = new Map<string, boolean>();
 
-  constructor(private inner: OSDriver, private rules: RuleBook) {
+  constructor(private inner: OSDriver, readonly rules: RuleBook) {
     this.driver = new Proxy(inner, {
       get: (target, key) => {
         if (key === 'inspectA11yTree') return async () => this.redact(await target.inspectA11yTree());
@@ -29,12 +29,9 @@ export class Shield {
   private redact(s: A11ySnapshot): A11ySnapshot {
     const hidden = this.rules.hides(placeOfScreen(s));
     this.remember(s.processName, s.windowTitle, hidden);
-    const openWindows = s.openWindows?.map((w) => (this.hides(w.processName, w.title) ? { ...w, title: '' } : w));
+    const openWindows = s.openWindows?.map((w) => (this.hides(w.processName, w.title) ? { ...w, title: '', hidden: true } : w));
     if (!hidden) return { ...s, openWindows };
-    return {
-      platform: s.platform, hidden: true, processName: s.processName, windowTitle: `${s.processName} (hidden by the user's rules)`, nodes: [], openWindows,
-      windowBounds: s.windowBounds, isForeground: s.isForeground, capturedAt: s.capturedAt, captureDurationMs: s.captureDurationMs,
-    };
+    return hiddenView({ ...s, openWindows });
   }
 
   private remember(app: string, title: string, hidden: boolean): void {
@@ -79,6 +76,13 @@ export class Shield {
     return areas;
   }
 }
+
+/** What is left of a window the user hides: which app it is and where. */
+export const hiddenView = (s: A11ySnapshot): A11ySnapshot => ({
+  platform: s.platform, hidden: true, processName: s.processName, windowTitle: `${s.processName} (hidden by the user's rules)`, nodes: [],
+  openWindows: s.openWindows?.map((w) => (w.processName === s.processName ? { ...w, title: '', hidden: true } : w)),
+  windowBounds: s.windowBounds, isForeground: s.isForeground, capturedAt: s.capturedAt, captureDurationMs: s.captureDurationMs,
+});
 
 /** The up to four parts of `a` that `b` does not cover. */
 function without(a: BoundingBox, b: BoundingBox): BoundingBox[] {

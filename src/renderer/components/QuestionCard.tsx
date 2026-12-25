@@ -123,8 +123,8 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
   );
 };
 
-const YES: Record<NonNullable<AgentQuestion['approval']>['risk'], string> = { send: 'Send', publish: 'Go ahead', pay: 'Pay', delete: 'Delete' };
-const NO: typeof YES = { send: 'Don’t send', publish: 'Cancel', pay: 'Don’t pay', delete: 'Keep it' };
+const YES: Record<NonNullable<AgentQuestion['approval']>['risk'], string> = { send: 'Send', publish: 'Go ahead', pay: 'Pay', delete: 'Delete', signin: 'Sign in', act: 'Yes' };
+const NO: typeof YES = { send: 'Don’t send', publish: 'Cancel', pay: 'Don’t pay', delete: 'Keep it', signin: 'Not now', act: 'No' };
 
 /** The last look before something leaves the computer or disappears. Text that goes out can be changed here. */
 const ApprovalCard: React.FC<{ question: AgentQuestion; submitting: boolean; onAnswer: (answer: string) => Promise<void> }> = ({ question, submitting, onAnswer }) => {
@@ -135,6 +135,7 @@ const ApprovalCard: React.FC<{ question: AgentQuestion; submitting: boolean; onA
     <div role="dialog" aria-label="Chute asks for your approval" className="chute-card no-drag chute-question-fade space-y-3">
       <div>
         <p className="text-[17px] leading-snug">{question.question}</p>
+        {question.context && <p className="text-[13px] text-slate-400">{question.context}</p>}
         {app && <p className="text-[13px] text-slate-400">In {app}</p>}
       </div>
       {draft !== undefined && (

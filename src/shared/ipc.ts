@@ -41,6 +41,8 @@ import {
   UpdateState,
 } from './types';
 
+import { AppRule, RuleInput, RuleSuggestion } from './rules';
+
 export const IPC_CHANNELS = {
   SESSION_SEND: 'chute:session:send',
   SESSION_STEER: 'chute:session:steer',
@@ -48,6 +50,10 @@ export const IPC_CHANNELS = {
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   SESSION_UNDO: 'chute:session:undo',
+  RULES_LIST: 'chute:rules:list',
+  RULES_SAVE: 'chute:rules:save',
+  RULES_REMOVE: 'chute:rules:remove',
+  RULES_SUGGESTION: 'chute:rules:suggestion',
   SHORTCUTS_LIST: 'chute:shortcuts:list',
   SHORTCUTS_SAVE: 'chute:shortcuts:save',
   SHORTCUTS_DELETE: 'chute:shortcuts:delete',
@@ -147,6 +153,8 @@ export interface SendCommandResponse {
   savedFiles?: string[];
   /** What `undoLastRun` can put back. */
   undoable?: string[];
+  /** Something the user's answers have taught. */
+  suggestion?: RuleSuggestion;
   usedProviderId?: ProviderId;
   usedModel?: string;
   usedModelLabel?: string;
@@ -171,6 +179,11 @@ export interface ChuteBridgeAPI {
   answerQuestion: (questionId: string, answer: string) => Promise<{ ok: boolean }>;
   interrupt: () => Promise<{ ok: boolean }>;
   undoLastRun: () => Promise<UndoResult>;
+  /** The user's own and learned rules; the built-in ones are in shared/rules.ts. */
+  listRules: () => Promise<AppRule[]>;
+  saveRule: (rule: RuleInput) => Promise<AppRule[]>;
+  removeRule: (id: string) => Promise<AppRule[]>;
+  answerRuleSuggestion: (id: string, yes: boolean) => Promise<AppRule[]>;
   listShortcuts: () => Promise<TaskShortcut[]>;
   /** Saves a finished run under a name; a shortcut with the same name is replaced. */
   saveShortcut: (req: { name: string; sessionId: string; prompt: string }) => Promise<TaskShortcut[]>;

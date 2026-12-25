@@ -19,16 +19,19 @@ import {
 import { EXECUTION_MODES } from '../../shared/modes';
 import { SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
 import { LocalStore } from '../db/store';
-import { OSDriver } from '../os/driver';
+import { OSDriver, ScreenFingerprint } from '../os/driver';
 import { AIProviderRegistry, ConversationTurn } from '../ai/providers';
 import { SkillManager } from '../skills/manager';
 import { McpClientManager } from '../mcp/mcpClient';
 import { evaluateGuardrail } from '../security/guardrails';
 import { isOpenableDocument } from '../security/urls';
 import { normalizeLabel, resolveTarget, toOverlayPoint } from './targeting';
-import { assessRisk } from './approvals';
+import { placeOfScreen, RuleBook, targetOf, Verdict } from '../rules/ruleBook';
+import { hiddenView, Shield } from '../rules/shield';
+import { looksLikeMoney } from '../rules/money';
+import { isBrowser, isSite } from '../../shared/rules';
 import { UndoJournal } from './undo';
-import { readApproval } from '../../shared/approval';
+import { CANCEL, readApproval } from '../../shared/approval';
 import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 
 export interface OrchestratorHooks {
@@ -99,9 +102,23 @@ function withSoftTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promi
 
 interface ScreenView {
   a11y?: A11ySnapshot;
+  /** What the rules are applied to; also there in modes that give the model no controls. */
+  front?: A11ySnapshot;
   screenshotBase64?: string;
   geometry?: ScreenGeometry;
   fingerprint?: string;
+}
+
+const EXTERNAL_ANSWER_MS = 2 * 60 * 1000;
+
+function approvalQuestion(sessionId: string, verdict: Verdict, app?: string, draft?: string): AgentQuestion {
+  const place = targetOf(verdict.place);
+  const kind = verdict.risk?.kind ?? (verdict.ability === 'signin' ? 'signin' : 'act');
+  const asked = kind === 'signin' ? `Sign in ${isSite(place) ? 'on' : 'to'} ${place}?` : `May Chute click and type ${isSite(place) ? 'on' : 'in'} ${place}?`;
+  return {
+    id: crypto.randomUUID(), sessionId, question: verdict.risk?.question ?? asked, kind: 'approval', suggestions: [], createdAt: Date.now(),
+    approval: { risk: kind, app, draft },
+  };
 }
 
 export class SessionOrchestrator {
@@ -118,6 +135,7 @@ export class SessionOrchestrator {
   private mcpClient?: McpClientManager;
   private recentTurns: Array<ConversationTurn & { at: number }> = [];
   private undo = new UndoJournal();
+  readonly rules: RuleBook;
 
   constructor(
     private store: LocalStore,
@@ -126,7 +144,10 @@ export class SessionOrchestrator {
     private hooks: OrchestratorHooks = {},
     skills?: SkillManager,
     mcpClient?: McpClientManager,
+    shield = new Shield(osDriver, new RuleBook(store)),
   ) {
+    this.osDriver = shield.driver;
+    this.rules = shield.rules;
     this.skills = skills;
     this.mcpClient = mcpClient;
     this.overlayState = {
@@ -274,6 +295,54 @@ export class SessionOrchestrator {
     this.hooks.onOverlayUpdate?.(this.overlayState);
   }
 
+  /** The desktop as the user's rules allow it to be seen. */
+  get driver(): OSDriver {
+    return this.osDriver;
+  }
+
+  /**
+   * One action asked for by another program. The same rules and the same questions as in a task: whoever asks,
+   * the user is the one who says yes.
+   */
+  async performExternal(raw: ComputerAction): Promise<void> {
+    if (this.currentAbort) throw new Error('Chute is working on a task. Try again when it is done.');
+    const guard = new AbortController();
+    this.currentAbort = guard;
+    try {
+      const screen = await this.osDriver.inspectA11yTree();
+      const action = resolveTarget(raw, screen);
+      const verdict = this.rules.check(action, screen);
+      if (verdict.answer === 'never') throw new Error(`Not allowed: ${verdict.reason}`);
+      if (verdict.answer === 'ask') {
+        await this.askForExternal(verdict, screen, action, guard);
+        // Answering put Chute in front.
+        await this.osDriver.execute({ type: 'focus_window', appName: screen.processName, titleContains: screen.windowTitle });
+      }
+      const act = () => this.osDriver.execute(action);
+      await (this.hooks.aroundInput ? this.hooks.aroundInput(action, act) : act());
+    } finally {
+      if (this.currentAbort === guard) this.currentAbort = null;
+    }
+  }
+
+  private async askForExternal(verdict: Verdict, screen: A11ySnapshot, action: ComputerAction, guard: AbortController): Promise<void> {
+    const emit = (partial: Omit<SessionStreamEvent, 'sessionId' | 'mode' | 'timestamp'>) =>
+      this.hooks.onSessionEvent?.({ sessionId: 'external', mode: this.store.getSettings().activeMode, timestamp: Date.now(), ...partial });
+    const timer = setTimeout(() => guard.abort(new Error('No answer')), EXTERNAL_ANSWER_MS);
+    const question = { ...approvalQuestion('external', verdict, screen.processName, action.type === 'type' ? action.text : undefined), context: 'Another program asks for this.' };
+    let approved = false;
+    try {
+      approved = readApproval(await this.waitForUserAnswer(question, guard.signal, emit, () => {})).kind === 'approve';
+      this.rules.noted(verdict, approved ? 'same' : 'refused');
+    } catch {
+      // Stopped, or nobody answered in time.
+    } finally {
+      clearTimeout(timer);
+      emit({ status: 'idle', pendingQuestion: null });
+    }
+    if (!approved) throw new Error('The user did not approve this.');
+  }
+
   answerQuestion(questionId: string, answer: string): boolean {
     if (!this.pendingQuestion) return false;
     if (questionId && this.pendingQuestion.question.id !== questionId) return false;
@@ -379,6 +448,9 @@ export class SessionOrchestrator {
 
     this.undo.clear();
     const knownSteps = req.shortcutId ? this.store.markShortcutRun(req.shortcutId)?.steps : undefined;
+    /** Apps and sites the user has said yes to during this task. */
+    const allowed = new Set<string>();
+    let askedAboutMoney = false;
     // Nothing is sent or deleted in a simulation, so there is nothing to approve either.
     const asksBeforeRisk = settings.confirmRisky !== false && !dryRun;
 
@@ -446,6 +518,41 @@ export class SessionOrchestrator {
       const recentTurns = this.recentTurns.filter((t) => Date.now() - t.at < CONVERSATION_WINDOW_MS);
       const annotations: OverlayAnnotation[] = [...this.overlayState.annotations.slice(-4)];
 
+      /** Nothing on a page with money reaches a model before the user has said so. */
+      const cleared = async (view: ScreenView): Promise<ScreenView> => {
+        const { front } = view;
+        if (!front || front.hidden || this.rules.knowsLook(placeOfScreen(front)) || !looksLikeMoney(front)) return view;
+        const place = targetOf(placeOfScreen(front));
+        if (allowed.has(`look|${place}`)) return view;
+        const nothing: ScreenView = { ...view, a11y: view.a11y && hiddenView(front), front: hiddenView(front), screenshotBase64: undefined };
+        if (askedAboutMoney) return nothing;
+        askedAboutMoney = true;
+        const [no, once, always] = ['Don’t look here', 'Look this time', 'Always fine here'];
+        const answer = await this.waitForUserAnswer(
+          {
+            id: crypto.randomUUID(),
+            sessionId,
+            question: `${place} shows payment or account details. May Chute look?`,
+            context: 'If it looks, the model you use sees this page too.',
+            kind: 'choice',
+            suggestions: [no, once, always],
+            createdAt: Date.now(),
+          },
+          signal,
+          emit,
+          pushOverlay,
+        );
+        if (answer === CANCEL) {
+          abortController.abort(new Error('Interrupted by user'));
+          throw new Error('Interrupted');
+        }
+        if (answer === no || answer === always) this.rules.save({ target: place, ability: 'look', answer: answer === no ? 'never' : 'yes' });
+        if (answer === once) allowed.add(`look|${place}`);
+        if (answer !== once && answer !== always) return nothing;
+        // Answering put Chute in front, so typing has to go back to the app first.
+        return { ...view, a11y: view.a11y && { ...view.a11y, isForeground: false }, front: { ...front, isForeground: false } };
+      };
+
       for (let step = 1; step <= MAX_STEPS; step++) {
         if (signal.aborted) throw new Error('Interrupted');
         stepsExecuted = step;
@@ -474,9 +581,12 @@ export class SessionOrchestrator {
         }
 
         const observeStart = performance.now();
-        const view: ScreenView = await this.observe(modeDef, carriedSnapshot, step === 1 ? req.screenshotBase64 : undefined);
+        const view = await cleared(await this.observe(modeDef, carriedSnapshot, step === 1 ? req.screenshotBase64 : undefined));
         carriedSnapshot = undefined;
-        const { a11y: a11ySnapshot, screenshotBase64, geometry: screenGeometry, fingerprint: nativeFingerprint } = view;
+        const { a11y: a11ySnapshot, screenshotBase64, geometry: screenGeometry, fingerprint: nativeFingerprint, front: frontView } = view;
+        if (frontView?.hidden) {
+          previousSteps.push(`[HIDDEN]: The user does not let Chute see or use ${frontView.processName}. Work in another app, or finish and say so.`);
+        }
         const observeMs = Math.round(performance.now() - observeStart);
         if (signal.aborted) throw new Error('Interrupted');
         if (step === 1 && a11ySnapshot?.accessibilityDenied && !dryRun) {
@@ -516,7 +626,7 @@ export class SessionOrchestrator {
         let userCancelledQuestion = false;
         let mcpNeedsRetry = false;
         let actionFailed = false;
-        let targetFocused = a11ySnapshot?.isForeground !== false;
+        let targetFocused = frontView?.isForeground !== false;
         /** Set once an action may have brought another app or page to the front. */
         let screenMoved = false;
         let visitedUrl: string | undefined;
@@ -539,20 +649,20 @@ export class SessionOrchestrator {
 
         /** What is in front right now; the snapshot dates from the start of the step. */
         const frontNow = async (): Promise<A11ySnapshot | undefined> => {
-          if (!screenMoved || !a11ySnapshot) return a11ySnapshot;
+          if (!screenMoved || !frontView) return frontView;
           const now = await this.osDriver.fingerprint?.().catch(() => undefined);
-          return { ...a11ySnapshot, processName: now?.processName ?? a11ySnapshot.processName, activeUrl: visitedUrl ?? a11ySnapshot.activeUrl };
+          const activeUrl = visitedUrl ?? frontView.activeUrl;
+          if (!now?.processName || now.processName === frontView.processName) return { ...frontView, activeUrl };
+          return { ...frontView, hidden: undefined, processName: now.processName, activeUrl: visitedUrl, windowBounds: now.windowBounds };
         };
 
-        /** Asks before something is sent, paid or deleted. Returns the action to do, or undefined to leave it. */
-        const approve = async (action: ComputerAction): Promise<ComputerAction | undefined> => {
-          const front = await frontNow();
-          const risk = assessRisk(action, front);
-          if (!risk) return action;
-          const typing = action.type === 'type';
+        /** Asks what the rules leave to the user. Returns the action to do, or undefined to leave it. */
+        const approve = async (action: ComputerAction, verdict: Verdict, front?: A11ySnapshot): Promise<ComputerAction | undefined> => {
+          const { risk } = verdict;
+          const typing = action.type === 'type' && risk !== undefined;
           const draft = typing
             ? action.text
-            : risk.kind === 'send' || risk.kind === 'publish'
+            : risk?.kind === 'send' || risk?.kind === 'publish'
               ? [...typedTexts].sort((p, q) => q.length - p.length)[0]
               : undefined;
           // The user already read and approved exactly this text; only the typing had to be redone.
@@ -561,25 +671,13 @@ export class SessionOrchestrator {
             return action;
           }
 
-          const reply = readApproval(
-            await this.waitForUserAnswer(
-              {
-                id: crypto.randomUUID(),
-                sessionId,
-                question: risk.question,
-                kind: 'approval',
-                suggestions: [],
-                createdAt: Date.now(),
-                approval: { risk: risk.kind, app: front?.processName, draft },
-              },
-              signal,
-              emit,
-              pushOverlay,
-            ),
-          );
+          const question = approvalQuestion(sessionId, verdict, front?.processName, draft);
+          const reply = readApproval(await this.waitForUserAnswer(question, signal, emit, pushOverlay));
           // Answering put Chute's window in front.
           targetFocused = false;
           refocus = front;
+          this.rules.noted(verdict, reply.kind === 'approve' ? 'same' : reply.kind === 'edit' ? 'changed' : 'refused');
+          if (reply.kind === 'approve' && verdict.ability === 'act') allowed.add(`act|${targetOf(verdict.place)}`);
           if (reply.kind === 'cancel') {
             userCancelledQuestion = true;
             lastPlanAnswer = 'Cancelled. Chute stopped before that last step.';
@@ -594,7 +692,7 @@ export class SessionOrchestrator {
             previousSteps.push(
               reply.kind === 'edit'
                 ? `[The user approved sending, but with other text. NOT sent yet]: replace what you typed with exactly this, then send it:\n${reply.text}`
-                : `[The user did not approve "${risk.question}" and said]: ${reply.text}`,
+                : `[The user did not approve "${question.question}" and said]: ${reply.text}`,
             );
             return undefined;
           }
@@ -669,7 +767,10 @@ export class SessionOrchestrator {
             failAction(normalizedRaw, err instanceof Error ? err.message : String(err));
             return 'stop';
           }
-          const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
+          const front = await frontNow();
+          const verdict = this.rules.check(action, front);
+          const danger = evaluateGuardrail(action, settings.guardrailsEnabled);
+          const guardrail = danger.allowed && verdict.answer === 'never' ? { allowed: false, reason: verdict.reason } : danger;
 
           // Stuck-loop detection: clicking same spot or same label twice with unchanged screen
           if (action.type === 'click') {
@@ -709,13 +810,14 @@ export class SessionOrchestrator {
             };
             this.store.recordAction(interactionId, action, 'blocked', 0, guardrail.reason);
             emit({ interactionId: interactionId, status: 'acting', action: rec, message: guardrail.reason });
-            previousSteps.push(`[${action.type} BLOCKED by the user's guardrails]: ${guardrail.reason}`);
+            previousSteps.push(`[${action.type} BLOCKED by the user's rules]: ${guardrail.reason}`);
             return 'next';
           }
 
-          if (asksBeforeRisk) {
+          const agreed = verdict.ability === 'act' && allowed.has(`act|${targetOf(verdict.place)}`);
+          if (verdict.answer === 'ask' && !agreed && !dryRun) {
             try {
-              const approved = await approve(action);
+              const approved = await approve(action, verdict, front);
               if (!approved) return 'stop';
               action = approved;
             } catch (err) {
@@ -1205,7 +1307,7 @@ export class SessionOrchestrator {
             step: step + 0.5,
           });
 
-          const after = await this.observe(modeDef, carriedSnapshot);
+          const after = await cleared(await this.observe(modeDef, carriedSnapshot));
           carriedSnapshot = undefined;
           if (signal.aborted) throw new Error('Interrupted');
 
@@ -1270,6 +1372,8 @@ export class SessionOrchestrator {
 
       const totalMs = Math.max(firstTtfaMs, Math.round(performance.now() - startedAt));
       this.store.recordMetric(sessionId, mode, firstTtfaMs, totalMs, totalTokensEst);
+      // One extra question per task is enough.
+      const suggestion = askedAboutMoney ? undefined : this.rules.takeSuggestion();
       const tokensPerSec = totalMs > 0 ? Number(((totalCompletionTokens / totalMs) * 1000).toFixed(1)) : 0;
       this.store.recordRunTelemetry({
         sessionId,
@@ -1333,6 +1437,7 @@ export class SessionOrchestrator {
         failoverUsed: lastFailoverUsed,
         failoverAttempts: lastAttempts,
         undoable: this.undo.labels(),
+        suggestion,
         dryRun,
       });
 
@@ -1351,6 +1456,7 @@ export class SessionOrchestrator {
         actionsCount: totalExecutedCount,
         savedFiles: savedFiles.length > 0 ? savedFiles : undefined,
         undoable: this.undo.labels(),
+        suggestion,
         incomplete: incomplete || undefined,
         stepsExecuted,
         usedProviderId: lastUsedProviderId,
@@ -1415,9 +1521,10 @@ export class SessionOrchestrator {
       ? await withSoftTimeout(this.osDriver.fingerprint(), 500, undefined)
       : undefined;
 
+    // Only the address says which site a browser shows, so the rules need it even when the model gets no controls.
     const inspecting: Promise<A11ySnapshot | undefined> = carried
       ? Promise.resolve(carried)
-      : mode.usesAccessibilityTree
+      : mode.usesAccessibilityTree || (fingerprint?.processName && isBrowser(fingerprint.processName))
         ? withSoftTimeout(this.osDriver.inspectA11yTree(), timeout, undefined)
         : Promise.resolve(undefined);
 
@@ -1438,6 +1545,24 @@ export class SessionOrchestrator {
     };
 
     const [a11y, shot] = await Promise.all([inspecting, capture()]);
-    return { a11y, ...shot, fingerprint: fingerprint?.value };
+    const front = a11y ?? this.shallow(fingerprint);
+    return {
+      ...shot,
+      a11y: mode.usesAccessibilityTree ? a11y : undefined,
+      front,
+      // The picture can be a moment older than the knowledge of what this window shows.
+      screenshotBase64: front?.hidden ? undefined : shot.screenshotBase64,
+      fingerprint: fingerprint?.value,
+    };
+  }
+
+  /** Enough to apply the rules in a mode that reads no controls. */
+  private shallow(f?: ScreenFingerprint): A11ySnapshot | undefined {
+    if (!f?.processName) return undefined;
+    const snapshot: A11ySnapshot = {
+      platform: this.osDriver.platform, processName: f.processName, windowTitle: '', nodes: [], capturedAt: Date.now(), captureDurationMs: 0,
+      isForeground: f.isForeground, windowBounds: f.windowBounds,
+    };
+    return this.rules.hides(placeOfScreen(snapshot)) ? hiddenView(snapshot) : snapshot;
   }
 }

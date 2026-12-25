@@ -48,7 +48,7 @@ describe('what may happen', () => {
     rules.save({ target: 'Notes', ability: 'act', answer: 'never' });
     expect(rules.check(press('Next'), mail(undefined, { processName: 'Bank' })).answer).toBe('never');
     expect(rules.check({ type: 'type', text: 'x' }, mail(undefined, { processName: 'Notes' })).answer).toBe('never');
-    expect(rules.check({ type: 'wait', durationMs: 1 } as ComputerAction, mail(undefined, { processName: 'Notes' })).answer).toBe('yes');
+    expect(rules.check({ type: 'wait', ms: 1 }, mail(undefined, { processName: 'Notes' })).answer).toBe('yes');
     expect(rules.check({ type: 'fetch_url', url: 'https://mijn.ing.nl' }, mail()).answer).toBe('never');
   });
 

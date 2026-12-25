@@ -323,7 +323,8 @@ export class ChuteMcpServer {
         const res = await this.orchestrator.runCommand({
           prompt,
           mode: args.mode as ExecutionModeId | undefined,
-          dryRun: typeof args.dryRun === 'boolean' ? args.dryRun : undefined,
+          // Another program may ask for a preview, never for the opposite.
+          dryRun: args.dryRun === true || undefined,
         });
         return ok(res);
       }
@@ -351,7 +352,7 @@ export class ChuteMcpServer {
         const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
         if (!guardrail.allowed) throw new Error(guardrail.reason);
         if (settings.dryRun) return ok({ ok: true, simulated: action.type, note: 'Chute is in dry-run mode.' });
-        await this.osDriver.execute(action);
+        await this.orchestrator.performExternal(action);
         return ok({ ok: true, executed: action.type });
       }
 

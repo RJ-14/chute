@@ -7,6 +7,7 @@ import path from 'node:path';
 import { ChuteMcpServer } from '../../src/main/mcp/mcpServer';
 import { LocalStore } from '../../src/main/db/store';
 import { SessionOrchestrator } from '../../src/main/engine/orchestrator';
+import { AIProviderRegistry } from '../../src/main/ai/providers';
 import { SimDesktop } from './simDesktop';
 
 let server: ChuteMcpServer;
@@ -31,7 +32,7 @@ beforeEach(async () => {
   await store.init();
   store.updateSettings({ dryRun: false });
   desktop = new SimDesktop([{ app: 'A', title: 'A', controls: [] }]);
-  server = new ChuteMcpServer(store, desktop, {} as SessionOrchestrator);
+  server = new ChuteMcpServer(store, desktop, new SessionOrchestrator(store, desktop, {} as AIProviderRegistry));
   port = (await server.start(0)).port;
 });
 afterEach(() => server.stop());

@@ -49,7 +49,7 @@ describe('what Chute reads', () => {
     const seen = await shield.driver.inspectA11yTree();
     expect(seen.hidden).toBeUndefined();
     expect(seen.nodes).toHaveLength(1);
-    expect(seen.openWindows).toEqual([{ title: '', processName: 'Bank' }, { title: 'Notes', processName: 'Notes' }]);
+    expect(seen.openWindows).toEqual([{ title: '', processName: 'Bank', hidden: true }, { title: 'Notes', processName: 'Notes' }]);
   });
 });
 

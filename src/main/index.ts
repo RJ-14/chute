@@ -39,6 +39,7 @@ import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { createOSDriver, OSDriver } from './os/driver';
 import { RuleBook } from './rules/ruleBook';
+import { RuleInput } from '../shared/rules';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
 import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
@@ -464,6 +465,11 @@ function registerIpcHandlers(): void {
     async (_ev, req: { name: string; sessionId: string; prompt: string }) =>
       store.saveShortcut({ name: req.name, prompt: req.prompt, steps: store.stepsOfRun(req.sessionId, req.prompt) }),
   );
+
+  ipcMain.handle(IPC_CHANNELS.RULES_LIST, async () => ruleBook.list());
+  ipcMain.handle(IPC_CHANNELS.RULES_SAVE, async (_ev, rule: RuleInput) => ruleBook.save(rule));
+  ipcMain.handle(IPC_CHANNELS.RULES_REMOVE, async (_ev, id: string) => ruleBook.remove(id));
+  ipcMain.handle(IPC_CHANNELS.RULES_SUGGESTION, async (_ev, id: string, yes: boolean) => ruleBook.answerSuggestion(id, yes));
 
   ipcMain.handle(IPC_CHANNELS.SHORTCUTS_DELETE, async (_ev, id: string) => store.deleteShortcut(id));
 
@@ -918,6 +924,7 @@ async function bootstrap(): Promise<void> {
     },
     skillManager,
     mcpClient,
+    shield,
   );
   mcpServer = new ChuteMcpServer(store, osDriver, orchestrator, app.getVersion());
 
