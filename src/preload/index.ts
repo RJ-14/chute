@@ -118,7 +118,7 @@ const api: ChuteBridgeAPI = {
   answerQuestion: (questionId: string, answer: string) =>
     ipcRenderer.invoke(CHANNELS.SESSION_ANSWER_QUESTION, questionId, answer),
   interrupt: () => ipcRenderer.invoke(CHANNELS.SESSION_INTERRUPT),
-  undoLastRun: () => ipcRenderer.invoke(CHANNELS.SESSION_UNDO),
+  undoLastRun: (changeId?: string) => ipcRenderer.invoke(CHANNELS.SESSION_UNDO, changeId),
   listRules: () => ipcRenderer.invoke(CHANNELS.RULES_LIST),
   saveRule: (rule) => ipcRenderer.invoke(CHANNELS.RULES_SAVE, rule),
   removeRule: (id: string) => ipcRenderer.invoke(CHANNELS.RULES_REMOVE, id),

@@ -109,6 +109,24 @@ interface ScreenView {
   fingerprint?: string;
 }
 
+const WRITING_TOOL = /(^|[_-])(create|update|write|add|set|move|rename|edit|insert|upload)([_-]|$)/i;
+
+/** A risky step in the past tense, and why it cannot be undone from here. */
+function reportOf({ risk, place, recipient }: Verdict): [text: string, why: string] {
+  const target = targetOf(place);
+  const where = `${isSite(target) ? 'on' : 'in'} ${target}`;
+  switch (risk!.kind) {
+    case 'send':
+      return [`sent a message ${recipient ? `to ${recipient} ` : ''}${where}`, 'A sent message cannot be called back'];
+    case 'publish':
+      return [`published something ${where}`, 'Remove it on the page itself'];
+    case 'pay':
+      return [`made a payment ${where}`, 'A payment cannot be taken back from here'];
+    case 'delete':
+      return [`deleted something ${where}`, `If it can come back, it is in the bin of ${target}`];
+  }
+}
+
 const EXTERNAL_ANSWER_MS = 2 * 60 * 1000;
 
 function approvalQuestion(sessionId: string, verdict: Verdict, app?: string, draft?: string): AgentQuestion {
@@ -400,9 +418,9 @@ export class SessionOrchestrator {
   }
 
   /** Puts back what the last finished run changed, as far as that is possible. */
-  async undoLastRun(): Promise<UndoResult> {
+  async undoLastRun(changeId?: string): Promise<UndoResult> {
     if (this.currentAbort) return { ok: false, message: 'Stop the current task first.' };
-    return this.undo.revertAll();
+    return this.undo.revert(changeId);
   }
 
   interrupt(): boolean {
@@ -1004,6 +1022,7 @@ export class SessionOrchestrator {
               return 'next';
             }
             previousSteps.push(`[MCP ${action.toolName} (ok)]: ${snippet}`);
+            if (verdict.risk || WRITING_TOOL.test(action.toolName)) this.undo.did(`used ${action.toolName.replace(/[_-]+/g, ' ')}`, 'Only that tool can take it back');
           } else if (action.type === 'ask_user') {
             const kind = action.kind || 'confirm';
             const defaultSuggestions =
@@ -1060,6 +1079,7 @@ export class SessionOrchestrator {
                 const front = await frontNow();
                 this.undo.input(action, this.osDriver, front && { processName: front.processName, title: screenMoved ? '' : front.windowTitle });
               }
+              if (verdict.risk) this.undo.did(...reportOf(verdict), front?.processName);
               if (action.type === 'focus_window' || action.type === 'open_url' || action.type === 'click') screenMoved = true;
               if (action.type === 'open_url') visitedUrl = action.url;
             } catch (err) {
@@ -1456,6 +1476,7 @@ export class SessionOrchestrator {
         actionsCount: totalExecutedCount,
         savedFiles: savedFiles.length > 0 ? savedFiles : undefined,
         undoable: this.undo.labels(),
+        changes: this.undo.changes(),
         suggestion,
         incomplete: incomplete || undefined,
         stepsExecuted,
