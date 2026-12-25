@@ -6,6 +6,8 @@ export type RiskKind = 'send' | 'publish' | 'pay' | 'delete';
 export interface Risk {
   kind: RiskKind;
   question: string;
+  /** The control or command it is about. */
+  target?: string;
 }
 
 /** Labels that finish something others can see or that cannot be taken back, in the languages of common apps. */
@@ -28,7 +30,7 @@ const QUESTION: Record<RiskKind, (target?: string) => string> = {
   delete: (t) => `Go ahead with “${t ?? 'Delete'}”?`,
 };
 
-const risk = (kind: RiskKind, target?: string): Risk => ({ kind, question: QUESTION[kind](target) });
+const risk = (kind: RiskKind, target?: string): Risk => ({ kind, question: QUESTION[kind](target), target });
 
 export function riskOfLabel(label: string): RiskKind | undefined {
   const text = label.replace(/^[^\p{L}]+/u, '').trim();
@@ -79,6 +81,6 @@ export function assessRisk(action: ComputerAction, screen?: A11ySnapshot): Risk 
 
 const contains = (b: BoundingBox, x: number, y: number) => x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height;
 
-function inChat(screen?: A11ySnapshot): boolean {
+export function inChat(screen?: A11ySnapshot): boolean {
   return CHAT_APP.test(screen?.processName ?? '') || CHAT_URL.test(screen?.activeUrl ?? '');
 }

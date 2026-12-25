@@ -134,6 +134,8 @@ export interface ScreenGeometry {
 }
 
 export interface A11ySnapshot {
+  /** A rule of the user hides this app: there is nothing here but its name. */
+  hidden?: boolean;
   platform: OSPlatform;
   windowTitle: string;
   processName: string;
