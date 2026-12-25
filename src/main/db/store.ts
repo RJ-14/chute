@@ -37,6 +37,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   guardrailsEnabled: true,
   confirmRisky: true,
   setupDone: false,
+  tour: 'new',
+  askedLater: [],
   voiceFeedback: true,
   liveCaptionsEnabled: true,
   hudLevel: 'full',
@@ -303,6 +305,7 @@ export class LocalStore {
         try {
           const saved = JSON.parse(row.value_json) as Partial<AppSettings>;
           merged = { ...DEFAULT_SETTINGS, ...saved };
+          if (saved.tour === undefined) merged.tour = saved.setupDone ? 'news' : 'new';
           // Up to 0.6.0 hiding the bar during a task was the default, and saved as if it had been chosen.
           if (saved.barPosition === undefined) merged.autoOrbMode = DEFAULT_SETTINGS.autoOrbMode;
         } catch {

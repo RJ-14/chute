@@ -1,10 +1,10 @@
 import React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanTranscript, isStopPhrase } from '../../src/shared/speech';
 import { AudioClipRecorder } from '../../src/renderer/audio/voicePipeline';
 import { VoiceTranscript } from '../../src/renderer/components/VoiceTranscript';
-import { PermissionNotice } from '../../src/renderer/components/PermissionNotice';
+import { AskLater } from '../../src/renderer/hud/AskLater';
 import { useChuteStore } from '../../src/renderer/store/useChuteStore';
 import { TTSService } from '../../src/main/ai/tts';
 import { LocalStore } from '../../src/main/db/store';
@@ -130,8 +130,8 @@ describe('Live transcription', () => {
   it('asks for the macOS permission that is missing', async () => {
     vi.useRealTimers();
     (window as unknown as { chute: unknown }).chute = { getPermissions: async () => ({ required: true, accessibility: false, screen: true }) };
-    render(<PermissionNotice />);
-    expect(await screen.findByText(/Chute needs Accessibility/)).toBeInTheDocument();
-    expect(screen.queryByText(/Screen Recording/)).not.toBeInTheDocument();
+    render(<AskLater what="access" />);
+    expect(await screen.findByRole('button', { name: 'Accessibility' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Screen Recording' })).not.toBeInTheDocument());
   });
 });

@@ -334,7 +334,7 @@ export class SessionOrchestrator {
       if (verdict.answer === 'ask') {
         await this.askForExternal(verdict, screen, action, guard);
         // Answering put Chute in front.
-        await this.osDriver.execute({ type: 'focus_window', appName: screen.processName, titleContains: screen.windowTitle });
+        await this.osDriver.execute({ type: 'focus_window', appName: screen.processName, titleContains: screen.hidden ? undefined : screen.windowTitle });
       }
       const act = () => this.osDriver.execute(action);
       await (this.hooks.aroundInput ? this.hooks.aroundInput(action, act) : act());
@@ -1416,6 +1416,7 @@ export class SessionOrchestrator {
       });
 
       this.rememberTurn(req.prompt, finalAnswer);
+      if (finalAnswer && finalAnswer !== lastPlanSummary) this.store.recordInteraction(sessionId, 'assistant', finalAnswer, mode, 0);
 
       const captionMetaParts: string[] = [];
       if (lastUsedModelLabel) {

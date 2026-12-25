@@ -215,7 +215,7 @@ if (exe) {
     await js(`(async () => {
       await window.chute.configureProvider({ id: 'custom-openai', model: 'scripted-vision', baseUrl: 'http://127.0.0.1:${port}/v1' });
       await window.chute.setFailoverChain([{ providerId: 'custom-openai', model: 'scripted-vision', enabled: true }]);
-      await window.chute.updateSettings({ activeProvider: 'custom-openai', dryRun: ${observeOnly}, voiceFeedback: false, autoUpdateEnabled: false, analyticsEnabled: false, mcpServerEnabled: false, verifierEnabled: false, setupDone: true, confirmRisky: false, autoOrbMode: false });
+      await window.chute.updateSettings({ activeProvider: 'custom-openai', dryRun: ${observeOnly}, voiceFeedback: false, autoUpdateEnabled: false, analyticsEnabled: false, mcpServerEnabled: false, verifierEnabled: false, setupDone: true, tour: 'done', confirmRisky: false, autoOrbMode: false });
     })()`);
     // As after a restart: the page reads its settings afresh.
     await js('window.before = true; setTimeout(() => location.reload(), 30)');

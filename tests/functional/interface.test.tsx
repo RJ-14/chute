@@ -12,7 +12,7 @@ const settings = (patch: Partial<AppSettings>) => set({ settings: { ...useChuteS
 beforeEach(() => {
   delete (window as unknown as { chute?: unknown }).chute;
   useChuteStore.setState(initial, true);
-  settings({ setupDone: true });
+  settings({ setupDone: true, tour: 'done' });
 });
 afterEach(cleanup);
 
@@ -43,41 +43,94 @@ describe('bar and orb', () => {
   });
 });
 
-describe('panels', () => {
-  it('opens every section and tab', () => {
+describe('the sentences', () => {
+  const store = () => useChuteStore.getState();
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Open what Chute can do and may do' }));
+  const phrase = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}:`) });
+
+  it.each([
+    ['Clicking and typing', 'only shows what it would do', { dryRun: true }],
+    ['Before sending, paying or deleting', 'goes ahead', { confirmRisky: false }],
+    ['Dangerous commands', 'allows', { guardrailsEnabled: false }],
+    ['What Chute looks at', 'only a picture of the screen', { activeMode: 'live-stream' }],
+    ['Checking the result', 'does not check', { verifierEnabled: false }],
+    ['Most steps', '20 steps', { maxAgentSteps: 20 }],
+    ['While working', 'every action', { verbosity: 'detailed' }],
+    ['The bar while working', 'rolls up into the orb', { autoOrbMode: true }],
+    ['Captions', 'no captions', { liveCaptionsEnabled: false }],
+    ['Orb style', 'Cyber Neko', { orbStyle: 'cyber-cat' }],
+    ['Speaking', 'stays silent', { voiceFeedback: false }],
+  ])('%s can be changed in its sentence', async (name, choice, patch) => {
+    settings({ dryRun: false });
     render(<HudApp />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open activity and settings' }));
-    const nav = screen.getByRole('navigation');
-    const expected: Record<string, string[]> = {
-      Activity: [], Behaviour: [], Appearance: [], Voice: [], Models: ['Order', 'Keys', 'On this computer'],
-      Knowledge: ['Skills', 'Memory', 'Tools'], System: [], Details: ['Speed and tokens', 'What Chute sees'],
-    };
-    for (const [section, tabs] of Object.entries(expected)) {
-      fireEvent.click(within(nav).getByRole('button', { name: section }));
-      expect(within(nav).getByRole('button', { name: section })).toHaveAttribute('aria-current', 'page');
-      for (const tab of tabs) {
-        fireEvent.click(screen.getByRole('tab', { name: tab }));
-        expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
-      }
+    open();
+    fireEvent.click(phrase(name));
+    fireEvent.click(screen.getByRole('radio', { name: new RegExp(choice) }));
+    await waitFor(() => expect(store().settings).toMatchObject(patch));
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(document.activeElement).toBe(phrase(name));
+  });
+
+  it('Escape closes only the choices, arrows move through them', () => {
+    render(<HudApp />);
+    open();
+    fireEvent.click(phrase('While working'));
+    const chosen = document.activeElement!;
+    expect(chosen).toHaveAttribute('aria-checked', 'true');
+    fireEvent.keyDown(chosen, { key: 'ArrowRight' });
+    expect(document.activeElement).not.toBe(chosen);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(store().expandedPanel).toBe('home');
+  });
+
+  it('opens every subject', () => {
+    render(<HudApp />);
+    for (const [name, panel] of [['What Chute did', 'did'], ['Skills', 'skills'], ['What Chute knows', 'known'], ['Connected tools', 'tools'], ['Thinking and voice', 'thinking'], ['This computer', 'computer']]) {
+      set({ expandedPanel: 'home' });
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}`) }));
+      expect(store().expandedPanel).toBe(panel);
+      expect(screen.getByRole('slider', { name: 'Height' })).toBeInTheDocument();
     }
   });
 
   it('finds a setting by typing and goes there', () => {
     render(<HudApp />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open activity and settings' }));
-    fireEvent.change(screen.getByLabelText('Find a setting'), { target: { value: 'ollama' } });
-    fireEvent.click(screen.getByRole('button', { name: /Models on this computer/ }));
-    expect(screen.getByRole('tab', { name: 'On this computer' })).toHaveAttribute('aria-selected', 'true');
+    open();
+    fireEvent.change(screen.getByLabelText('What should Chute do?'), { target: { value: 'ollama' } });
+    fireEvent.submit(document.querySelector('form')!);
+    expect(store()).toMatchObject({ expandedPanel: 'thinking', heights: { thinking: ['local'] } });
   });
 
-  it('changes safety settings and the orb', () => {
+  it('changes a setting from the closed bar, says so, and can take it back', async () => {
     render(<HudApp />);
-    set({ expandedPanel: 'behaviour' });
-    fireEvent.click(screen.getByRole('switch', { name: /Ask before sending/ }));
-    expect(useChuteStore.getState().settings.confirmRisky).toBe(false);
-    set({ expandedPanel: 'appearance' });
-    fireEvent.click(screen.getByRole('radio', { name: /Cyber Neko/ }));
-    expect(useChuteStore.getState().settings.orbStyle).toBe('cyber-cat');
+    const input = screen.getByLabelText('What should Chute do?');
+    fireEvent.change(input, { target: { value: 'captions off' } });
+    expect(screen.getByText('Enter: turn captions off')).toBeInTheDocument();
+    fireEvent.submit(document.querySelector('form')!);
+    expect(await screen.findByText('Captions are off.')).toBeInTheDocument();
+    expect(store().settings.liveCaptionsEnabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(store().settings.liveCaptionsEnabled).toBe(true));
+  });
+
+  it('shows, adds, changes and strikes out app rules', () => {
+    const saveRule = vi.fn(async () => undefined);
+    const removeRule = vi.fn(async () => undefined);
+    render(<HudApp />);
+    set({ saveRule, removeRule, rules: [{ id: 'r', target: 'Mail', ability: 'send', answer: 'yes', recipient: 'noor@x.nl', source: 'learned', createdAt: 0 }] });
+    open();
+    expect(screen.getByText('learned')).toBeInTheDocument();
+    fireEvent.click(phrase('Mail'));
+    fireEvent.click(screen.getByRole('radio', { name: /asks before sending to noor@x.nl/ }));
+    expect(saveRule).toHaveBeenCalledWith({ target: 'Mail', ability: 'send', answer: 'ask', recipient: 'noor@x.nl' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the rule for Mail' }));
+    expect(removeRule).toHaveBeenCalledWith('r');
+    fireEvent.click(screen.getByRole('button', { name: 'Add a rule' }));
+    fireEvent.change(screen.getByLabelText('App or website'), { target: { value: 'Excel' } });
+    fireEvent.change(screen.getByLabelText('What it is about'), { target: { value: 'act' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'never clicks and types' }));
+    expect(saveRule).toHaveBeenLastCalledWith({ target: 'Excel', ability: 'act', answer: 'never' });
   });
 });
 
@@ -155,19 +208,50 @@ describe('a run', () => {
     expect(saveShortcut).toHaveBeenCalledWith('Invoices', { sessionId: 's', prompt: 'Rename the invoices' });
   });
 
+  describe('that changed something', () => {
+    const change = (id: string, text: string, undoable = true) => ({ id, text, undoable, why: undoable ? undefined : 'A sent message cannot be called back' });
+    const done = (changes: object[], more: object = {}) =>
+      set({ run: { prompt: 'x', app: 'Mail', steps: [{ step: 1, headline: 'x', actions: [] }], outcome: { ok: true, text: 'Done.', sessionId: 's', undoable: [], changes, dryRun: false, actionsCount: 1, ...more } } as never });
+
+    it('is told in one sentence, with a phrase per change', () => {
+      const undoLastRun = vi.fn(async () => undefined);
+      render(<HudApp />);
+      set({ undoLastRun });
+      done([change('1', 'saved plan.md'), change('2', 'typed in Mail'), change('3', 'sent a message to Noor in Mail', false)]);
+      expect(screen.getByLabelText('What changed')).toHaveTextContent('Chute saved plan.md, typed in Mail and sent a message to Noor in Mail.');
+      expect(screen.queryByRole('button', { name: /sent a message/ })).toBeNull();
+      expect(screen.getByTitle('A sent message cannot be called back')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Undo: saved plan.md' }));
+      expect(undoLastRun).toHaveBeenCalledWith('1');
+    });
+
+    it('is one line when there is a lot, and leads to the steps', () => {
+      render(<HudApp />);
+      done(Array.from({ length: 7 }, (_, i) => change(String(i), 'typed in Mail')));
+      expect(screen.getByText(/Made 7 changes in Mail\./)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Show the steps' }));
+      expect(useChuteStore.getState()).toMatchObject({ expandedPanel: 'did', heights: { did: ['s'] } });
+    });
+
+    it('adds nothing to a plain answer', () => {
+      render(<HudApp />);
+      done([]);
+      expect(screen.queryByLabelText('What changed')).toBeNull();
+    });
+
+    it('asks once whether it may stop asking', () => {
+      const answerSuggestion = vi.fn(async () => undefined);
+      render(<HudApp />);
+      set({ answerSuggestion });
+      done([], { suggestion: { id: 'g', text: 'You approved the last 3 messages to Noor in Mail. Stop asking there?' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Keep asking' }));
+      expect(answerSuggestion).toHaveBeenCalledWith('g', false);
+    });
+  });
+
   it('runs a shortcut when its name is said', async () => {
     set({ shortcuts: [{ id: 'k', name: 'Invoices', prompt: 'Rename the invoices', steps: [], createdAt: 0, runs: 0 }] });
     await act(() => useChuteStore.getState().sendCommand('invoices.'));
     expect(useChuteStore.getState().run?.prompt).toBe('Rename the invoices');
-  });
-});
-
-describe('first start', () => {
-  it('shows the checks once', async () => {
-    settings({ setupDone: false });
-    render(<HudApp />);
-    expect(screen.getByLabelText('Set up Chute')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Start using Chute' }));
-    await waitFor(() => expect(screen.queryByLabelText('Set up Chute')).toBeNull());
   });
 });

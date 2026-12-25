@@ -24,6 +24,7 @@ import {
   ProviderId,
   ProviderModelOption,
   ProviderTestResult,
+  RunChange,
   SessionRecord,
   SessionStatus,
   SessionStreamEvent,
@@ -44,11 +45,13 @@ import {
   stopSpeechPlayback,
 } from '../audio/ttsPlayer';
 
+import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
+import { Intent, PanelId, readIntent } from '../intent';
 import { describeAction } from '../../shared/describe';
 import { CANCEL } from '../../shared/approval';
 import { pause, prefersReducedMotion, ROLL_MS } from '../hud/motion';
 
-export type PanelId = 'none' | 'activity' | 'behaviour' | 'appearance' | 'voice' | 'models' | 'knowledge' | 'system' | 'details';
+export type { PanelId };
 
 /** Where the bar is on its way to becoming the orb, or back. */
 export type MorphState = 'bar' | 'closing' | 'orb' | 'opening';
@@ -64,7 +67,8 @@ export interface RunView {
   prompt: string;
   app?: string;
   steps: RunStep[];
-  outcome?: { ok: boolean; text: string; sessionId: string; undoable: string[]; dryRun: boolean; actionsCount: number };
+  outcome?: { ok: boolean; text: string; sessionId: string; undoable: string[]; dryRun: boolean; actionsCount: number;
+    changes?: RunChange[]; suggestion?: RuleSuggestion };
 }
 
 interface ChuteUIState {
@@ -101,6 +105,13 @@ interface ChuteUIState {
   recentActions: ExecutedActionRecord[];
   a11ySnapshot: A11ySnapshot | null;
   expandedPanel: PanelId;
+  /** Per subject, how far down the user was. */
+  heights: Record<string, string[]>;
+  rules: AppRule[];
+  /** What a typed setting or rule has just changed. */
+  notice: { text: string; undo?: () => void } | null;
+  /** null: not tested yet. */
+  modelWorks: boolean | null;
   morph: MorphState;
   run: RunView | null;
   shortcuts: TaskShortcut[];
@@ -147,7 +158,17 @@ interface ChuteUIState {
   useLocalModel: (tag: string) => Promise<void>;
   applyLocalModelProgress: (progress: LocalModelDownloadProgress) => void;
   sendCommand: (prompt: string, opts?: { shortcutId?: string }) => Promise<void>;
-  undoLastRun: () => Promise<void>;
+  /** What was said or typed: a setting, a rule, something to open, or a task. */
+  submit: (text: string, opts?: { spoken?: boolean }) => Promise<void>;
+  applyIntent: (intent: Intent) => Promise<void>;
+  openAt: (panel: PanelId, path?: string[]) => void;
+  setHeight: (subject: string, path: string[]) => void;
+  saveRule: (rule: RuleInput) => Promise<void>;
+  removeRule: (id: string) => Promise<void>;
+  answerSuggestion: (id: string, yes: boolean) => Promise<void>;
+  /** Tries the models in order until one answers. */
+  checkModels: () => Promise<void>;
+  undoLastRun: (changeId?: string) => Promise<void>;
   saveShortcut: (name: string, run: { sessionId: string; prompt: string }) => Promise<void>;
   deleteShortcut: (id: string) => Promise<void>;
   dismissRun: () => void;
@@ -191,6 +212,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   guardrailsEnabled: true,
   confirmRisky: true,
   setupDone: true,
+  tour: 'done',
+  askedLater: [],
   voiceFeedback: true,
   liveCaptionsEnabled: true,
   hudLevel: 'full',
@@ -249,6 +272,24 @@ export function advanceRun(run: RunView | null, event: SessionStreamEvent): RunV
   return { ...run, steps, app: event.app ?? run.app };
 }
 
+/** What Enter does with this line. The name of a shortcut always runs it. */
+export function readLine(text: string, state: { settings: AppSettings; shortcuts: TaskShortcut[] }): Intent {
+  const said = text.trim().toLowerCase().replace(/[.!?]+$/, '');
+  const shortcut = state.shortcuts.find((s) => s.name.toLowerCase() === said);
+  return shortcut ? { kind: 'task', label: `run ${shortcut.name}` } : readIntent(text, state.settings);
+}
+
+/** The models that could answer now, in the order Chute tries them. */
+export function usableModels(s: Pick<ChuteUIState, 'providers' | 'failoverChain' | 'settings'>): Array<{ providerId: ProviderId; model: string; label?: string }> {
+  const usable = (id: string) => {
+    const p = s.providers.find((x) => x.id === id);
+    return id !== 'demo-instant' && Boolean(p && (p.hasApiKey || !p.requiresApiKey));
+  };
+  if (s.settings.autoFailover) return s.failoverChain.filter((e) => e.enabled && usable(e.providerId));
+  const single = s.providers.find((p) => p.id === s.settings.activeProvider);
+  return single && usable(single.id) ? [{ providerId: single.id, model: single.model, label: single.name }] : [];
+}
+
 export const useChuteStore = create<ChuteUIState>((set, get) => ({
   settings: FALLBACK_SETTINGS,
   providers: [
@@ -294,6 +335,10 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   recentActions: [],
   a11ySnapshot: null,
   expandedPanel: 'none',
+  heights: {},
+  rules: [],
+  notice: null,
+  modelWorks: null,
   morph: 'bar',
   run: null,
   shortcuts: [],
@@ -329,6 +374,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       mcpServerStatus,
       mcpServers,
       shortcuts,
+      rules,
     ] = await Promise.all([
       api.getSettings(),
       api.listProviders(),
@@ -348,8 +394,10 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       api.getMcpServerStatus ? api.getMcpServerStatus() : Promise.resolve(null),
       api.listMcpServers ? api.listMcpServers() : Promise.resolve([]),
       api.listShortcuts ? api.listShortcuts() : Promise.resolve([]),
+      api.listRules ? api.listRules() : Promise.resolve([]),
     ]);
     set({
+      rules,
       morph: isOrb(settings.hudLevel) ? 'orb' : 'bar',
       shortcuts,
       settings,
@@ -370,6 +418,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       mcpServerStatus,
       mcpServers,
     });
+    if (settings.tour === 'new') void get().checkModels();
   },
 
   setMode: async (mode) => {
@@ -514,7 +563,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     }
     const res = await api.testProvider(providerId, model);
     const providers = await api.listProviders();
-    set({ providers });
+    set({ providers, ...(res.ok && { modelWorks: true }) });
     return res;
   },
 
@@ -752,6 +801,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       status: 'thinking',
       statusMessage: 'Looking at the screen',
       run: { prompt: task, steps: [] },
+      notice: null,
       recentActions: [],
     });
 
@@ -788,6 +838,13 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     ]);
     // A newer command replaced this one: its own result is the one to show and say.
     if (run !== runCounter) return;
+    if (res.status === 'error' || res.incomplete) {
+      // "What Chute did" then opens where it went wrong.
+      await get().loadSessionDetails(res.sessionId);
+      const wrong = get().sessionDetails[res.sessionId]?.actions.filter((a) => a.status === 'failed' || a.status === 'blocked').at(-1);
+      get().setHeight('did', wrong ? [res.sessionId, wrong.id] : [res.sessionId]);
+      if (run !== runCounter) return;
+    }
     set((s) => ({
       shortcuts: saved,
       run: {
@@ -801,6 +858,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
           undoable: res.undoable ?? [],
           dryRun: Boolean(settings.dryRun) && res.actionsCount > 0,
           actionsCount: res.actionsCount,
+          changes: res.changes,
+          suggestion: res.suggestion,
         },
       },
       status: res.status === 'error' ? 'error' : res.status === 'interrupted' ? 'interrupted' : 'idle',
@@ -894,7 +953,86 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
 
   setExpandedPanel: (panel) => {
     const current = get().expandedPanel;
-    set({ expandedPanel: current === panel ? 'none' : panel });
+    set({ expandedPanel: current === panel ? 'none' : panel, notice: null });
+  },
+
+  openAt: (panel, path) => {
+    if (path) get().setHeight(panel, path);
+    set({ expandedPanel: panel, notice: null });
+  },
+
+  setHeight: (subject, path) => set((s) => ({ notice: null, heights: { ...s.heights, [subject]: path } })),
+
+  submit: async (text, opts) => {
+    const intent = readLine(text, get());
+    // Something a microphone picks up may never give Chute more freedom.
+    const loosens = intent.kind === 'setting' && intent.patch.dryRun === false;
+    if (intent.kind === 'task' || (opts?.spoken && loosens)) {
+      if (get().expandedPanel !== 'none') set({ expandedPanel: 'none' });
+      await get().sendCommand(text);
+    } else await get().applyIntent(intent);
+  },
+
+  applyIntent: async (intent) => {
+    const before = get();
+    if (intent.kind === 'open') before.openAt(intent.panel, intent.path);
+    if (intent.kind === 'tour') {
+      set({ run: null, notice: null, expandedPanel: 'none' });
+      await before.updateSettings({ tour: 'new' });
+    }
+    if (intent.kind === 'setting') {
+      const old = Object.fromEntries(Object.keys(intent.patch).map((k) => [k, before.settings[k as keyof AppSettings]])) as Partial<AppSettings>;
+      await before.updateSettings(intent.patch);
+      set({
+        notice: {
+          text: intent.done,
+          undo: () => {
+            set({ notice: null });
+            void get().updateSettings(old);
+          },
+        },
+      });
+    }
+    if (intent.kind === 'rule') {
+      const { rule } = intent;
+      const old = before.rules.find((r) => r.ability === rule.ability && !r.recipient && sameTarget(r.target, rule.target));
+      await before.saveRule(rule);
+      const made = get().rules.find((r) => r.ability === rule.ability && !r.recipient && sameTarget(r.target, rule.target));
+      if (!made) return;
+      set({
+        notice: {
+          text: ruleSentence(made),
+          undo: () => {
+            set({ notice: null });
+            void (old ? get().saveRule({ target: old.target, ability: old.ability, answer: old.answer }) : get().removeRule(made.id));
+          },
+        },
+      });
+    }
+  },
+
+  saveRule: async (rule) => {
+    const rules = await window.chute?.saveRule(rule);
+    if (rules) set({ rules });
+  },
+
+  removeRule: async (id) => {
+    const rules = await window.chute?.removeRule(id);
+    if (rules) set({ rules });
+  },
+
+  answerSuggestion: async (id, yes) => {
+    set((s) => ({ run: s.run?.outcome ? { ...s.run, outcome: { ...s.run.outcome, suggestion: undefined } } : s.run }));
+    const rules = await window.chute?.answerRuleSuggestion(id, yes);
+    if (rules) set({ rules });
+  },
+
+  checkModels: async () => {
+    for (const model of usableModels(get())) {
+      const res = await get().testProvider(model.providerId, model.model).catch(() => undefined);
+      if (res?.ok) return set({ modelWorks: true });
+    }
+    set({ modelWorks: false });
   },
 
   setListeningVoice: (listening) => set({ isListeningVoice: listening }),
@@ -909,12 +1047,23 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     if (isOrb(settings.hudLevel) !== isOrb(hudLevel)) void get().setHudLevel(settings.hudLevel);
   },
 
-  undoLastRun: async () => {
-    const res = await window.chute?.undoLastRun();
+  undoLastRun: async (changeId) => {
+    const res = await window.chute?.undoLastRun(changeId);
     if (!res) return;
     set((s) => ({
       statusMessage: res.message,
-      run: s.run?.outcome ? { ...s.run, outcome: { ...s.run.outcome, ok: res.ok, text: res.message, undoable: [] } } : s.run,
+      run: s.run?.outcome
+        ? {
+            ...s.run,
+            outcome: {
+              ...s.run.outcome,
+              // One thing taken back shows in its own sentence; the answer stays readable.
+              ...(changeId && res.ok ? {} : { ok: res.ok, text: res.message }),
+              undoable: (res.changes ?? []).filter((c) => c.undoable).map((c) => c.text),
+              changes: res.changes,
+            },
+          }
+        : s.run,
     }));
     const memories = await window.chute?.listMemories();
     if (memories) set({ memories });

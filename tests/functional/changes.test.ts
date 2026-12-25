@@ -65,6 +65,12 @@ describe('what changed', () => {
     expect((await t.orchestrator.runCommand(run('Type'))).changes).toMatchObject([{ text: 'typed in Mail', undoable: true }]);
   });
 
+  it('keeps the answer itself in the history, not only what it was doing', async () => {
+    const s = await start([], 'It is 3 pm');
+    const { sessionId } = await s.orchestrator.runCommand(run('What time is it?'));
+    expect(s.store.listInteractions(sessionId).at(-1)).toMatchObject({ role: 'assistant', content: 'It is 3 pm' });
+  });
+
   it('has nothing to report for an answer, a search or a preview', async () => {
     expect((await (await start([], 'It is 3 pm')).orchestrator.runCommand(run('What time is it?'))).changes).toEqual([]);
     expect((await (await start([focus, type('weather', true)])).orchestrator.runCommand(run('Search'))).changes).toEqual([]);

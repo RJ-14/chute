@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
+import { RunChange } from '../../shared/types';
+import { Glued } from '../panels/Sentence';
 import { RunStep, useChuteStore } from '../store/useChuteStore';
 import { SaveShortcut } from './SaveShortcut';
 
@@ -41,12 +43,41 @@ const Steps: React.FC<{ steps: RunStep[]; running: boolean }> = ({ steps, runnin
   </ol>
 );
 
+/** "Chute saved plan.md and typed in Mail." What can be taken back is underlined. */
+const Changes: React.FC<{ changes: RunChange[]; onUndo: (id: string) => void }> = ({ changes, onUndo }) => (
+  <p aria-label="What changed" className="sentence">
+    Chute{' '}
+    {changes.map((c, i) => (
+      <React.Fragment key={c.id}>
+        {i > 0 && (i === changes.length - 1 ? ' and ' : ' ')}
+        <Glued mark={i === changes.length - 1 ? '.' : i < changes.length - 2 ? ',' : undefined}>
+          {c.undone ? (
+            <s className="whitespace-normal text-slate-400">{c.text}</s>
+          ) : c.undoable ? (
+            <button type="button" className="phrase" aria-label={`Undo: ${c.text}`} title="Take this back" onClick={() => onUndo(c.id)}>
+              {c.text}
+            </button>
+          ) : (
+            <span className="whitespace-normal" title={c.why}>{c.text}</span>
+          )}
+        </Glued>
+      </React.Fragment>
+    ))}
+  </p>
+);
+
+/** The app, when everything happened in the same one. */
+const sameApp = (changes: RunChange[], app?: string) => (app && changes.every((c) => c.text.endsWith(` ${app}`)) ? ` in ${app}` : '');
+const MANY = 5;
+
 /** The steps of the current task and, when it is over, what came of it and what you can do with it. */
-export const RunCard: React.FC<{ showSteps: boolean }> = ({ showSteps }) => {
-  const { run, undoLastRun, dismissRun, updateSettings, sendCommand } = useChuteStore();
+export const RunCard: React.FC<{ showSteps: boolean; asking?: boolean }> = ({ showSteps, asking }) => {
+  const { run, undoLastRun, dismissRun, updateSettings, sendCommand, openAt, answerSuggestion } = useChuteStore();
   const [stepsOpen, setStepsOpen] = useState(false);
   if (!run) return null;
   const { outcome, steps } = run;
+  const changes = outcome?.changes ?? [];
+  const many = changes.length > MANY;
   const visible = steps.length > 0 && (outcome ? stepsOpen : showSteps);
   if (!outcome && !visible) return null;
 
@@ -62,10 +93,11 @@ export const RunCard: React.FC<{ showSteps: boolean }> = ({ showSteps }) => {
           </button>
         </div>
       )}
+      {outcome && changes.length > 0 && (many ? <p aria-label="What changed" className="sentence">{`Made ${changes.length} changes${sameApp(changes, run.app)}.`}</p> : <Changes changes={changes} onUndo={(id) => void undoLastRun(id)} />)}
       {visible && <Steps steps={steps} running={!outcome} />}
       {outcome && (outcome.dryRun || outcome.undoable.length > 0 || steps.length > 0) && (
         <div className="-ml-3 flex flex-wrap items-center gap-1">
-          {outcome.dryRun && (
+          {outcome.dryRun && !asking && (
             <button
               type="button"
               className="btn-primary ml-3"
@@ -76,15 +108,31 @@ export const RunCard: React.FC<{ showSteps: boolean }> = ({ showSteps }) => {
           )}
           {outcome.undoable.length > 0 && (
             <button type="button" className="btn ml-3" title={outcome.undoable.join('\n')} onClick={() => void undoLastRun()}>
-              Undo
+              {outcome.undoable.length > 1 ? 'Undo all' : 'Undo'}
             </button>
           )}
-          {steps.length > 0 && (
+          {many && (
+            <button type="button" className="btn-quiet" onClick={() => openAt('did', [outcome.sessionId])}>
+              Show the steps
+            </button>
+          )}
+          {steps.length > 0 && !many && (
             <button type="button" className="btn-quiet" aria-expanded={stepsOpen} onClick={() => setStepsOpen(!stepsOpen)}>
               {stepsOpen ? 'Hide steps' : 'Show steps'}
             </button>
           )}
           {outcome.ok && outcome.actionsCount > 0 && !outcome.dryRun && <SaveShortcut run={{ sessionId: outcome.sessionId, prompt: run.prompt }} />}
+        </div>
+      )}
+      {outcome?.suggestion && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3 text-[15px]">
+          <p className="min-w-0 flex-1">{outcome.suggestion.text}</p>
+          <button type="button" className="btn" onClick={() => void answerSuggestion(outcome.suggestion!.id, true)}>
+            Stop asking
+          </button>
+          <button type="button" className="btn-quiet" onClick={() => void answerSuggestion(outcome.suggestion!.id, false)}>
+            Keep asking
+          </button>
         </div>
       )}
     </section>
