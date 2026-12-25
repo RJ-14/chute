@@ -1,3 +1,4 @@
+import type { RuleSuggestion } from './rules';
 export type ExecutionModeId = 'hybrid' | 'live-stream' | 'fast-path';
 
 export type ProviderId =
@@ -109,6 +110,8 @@ export interface A11yNode {
 }
 
 export interface OpenWindowInfo {
+  /** A rule of the user hides it; the title is left out. */
+  hidden?: boolean;
   title: string;
   processName: string;
   bounds?: BoundingBox;
@@ -255,7 +258,7 @@ export interface AgentQuestion {
   suggestions: string[];
   createdAt: number;
   approval?: {
-    risk: 'send' | 'publish' | 'pay' | 'delete';
+    risk: 'send' | 'publish' | 'pay' | 'delete' | 'signin' | 'act';
     /** The app it happens in. */
     app?: string;
     /** The text that is about to go out; the user can change it. */
@@ -727,6 +730,8 @@ export interface SessionStreamEvent {
   app?: string;
   /** What `undo` can put back once this run has finished. */
   undoable?: string[];
+  /** Something the user's answers have taught; shown once, with the result. */
+  suggestion?: RuleSuggestion;
   /** The run was simulated. */
   dryRun?: boolean;
   /** Something to say aloud right away, while the run continues. */
