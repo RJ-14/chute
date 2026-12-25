@@ -592,6 +592,10 @@ export interface AppSettings {
   confirmRisky: boolean;
   /** The first-run check of permissions, microphone and model has been completed or skipped. */
   setupDone: boolean;
+  /** new: show the tour; news: one line on what changed; done: neither. */
+  tour: 'new' | 'news' | 'done';
+  /** Questions answered with "Not now"; they are not asked again. */
+  askedLater: string[];
   voiceFeedback: boolean;
   liveCaptionsEnabled: boolean;
   hudLevel: HudDisplayLevel;

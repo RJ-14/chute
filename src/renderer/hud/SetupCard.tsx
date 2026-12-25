@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ProviderTestResult } from '../../shared/types';
-import { usePermissions } from '../components/PermissionNotice';
-import { useChuteStore } from '../store/useChuteStore';
+import { usePermissions } from '../components/usePermissions';
+import { usableModels, useChuteStore } from '../store/useChuteStore';
 
 const Item: React.FC<{ title: string; note: string; ok?: boolean; children?: React.ReactNode }> = ({ title, note, ok, children }) => (
   <li className="flex items-center justify-between gap-6 border-t border-slate-800 py-3">
@@ -37,9 +37,9 @@ async function listenBriefly(onLevel: (level: number) => void, signal: AbortSign
   }
 }
 
-/** Shown once: the three things that decide whether Chute works on this computer. */
+/** The things that decide whether Chute works on this computer. */
 export const SetupCard: React.FC = () => {
-  const { settings, providers, failoverChain, updateSettings, testProvider, setExpandedPanel } = useChuteStore();
+  const { settings, providers, failoverChain, testProvider, openAt } = useChuteStore();
   const permissions = usePermissions();
   const [mic, setMic] = useState<{ state: 'untested' | 'listening' | 'ok' | 'quiet' | 'failed'; level: number }>({ state: 'untested', level: 0 });
   const [model, setModel] = useState<{ testing?: boolean; result?: ProviderTestResult }>({});
@@ -49,16 +49,7 @@ export const SetupCard: React.FC = () => {
     return () => abort.current.abort();
   }, []);
 
-  const usable = (id: string) => {
-    const p = providers.find((x) => x.id === id);
-    return id !== 'demo-instant' && Boolean(p && (p.hasApiKey || !p.requiresApiKey));
-  };
-  const single = providers.find((p) => p.id === settings.activeProvider);
-  const first = settings.autoFailover
-    ? failoverChain.find((e) => e.enabled && usable(e.providerId))
-    : single && usable(single.id)
-      ? { providerId: single.id, model: single.model, label: single.name }
-      : undefined;
+  const [first] = usableModels({ providers, failoverChain, settings });
 
   const testMic = async () => {
     setMic({ state: 'listening', level: 0 });
@@ -79,8 +70,7 @@ export const SetupCard: React.FC = () => {
   const slow = (model.result?.latencyMs ?? 0) > 4000;
 
   return (
-    <section aria-label="Set up Chute" className="chute-card no-drag">
-      <h2 className="pb-3 text-[17px]">Three checks before you start</h2>
+    <section aria-label="Checks">
       <ul>
         {(permissions?.required ?? false) && (
           <>
@@ -133,12 +123,12 @@ export const SetupCard: React.FC = () => {
                   ? model.result.message
                   : speed
                     ? `${speed}${slow ? ' That is slow: each step waits for it. A faster model helps most.' : ''}`
-                    : first.label
+                    : (first.label ?? first.model)
           }
         >
           <span className="flex gap-1">
             {(!first || slow || model.result?.ok === false) && (
-              <button type="button" className="btn-quiet" onClick={() => setExpandedPanel('models')}>
+              <button type="button" className="btn-quiet" onClick={() => openAt('thinking', ['keys'])}>
                 Choose a model
               </button>
             )}
@@ -150,15 +140,6 @@ export const SetupCard: React.FC = () => {
           </span>
         </Item>
       </ul>
-      <div className="flex items-center justify-between gap-4 border-t border-slate-800 pt-3">
-        <label className="flex cursor-pointer items-center gap-3 text-sm">
-          <input type="checkbox" role="switch" className="switch" checked={!settings.dryRun} onChange={(e) => void updateSettings({ dryRun: !e.target.checked })} />
-          Let Chute click and type
-        </label>
-        <button type="button" className="btn-primary" onClick={() => void updateSettings({ setupDone: true })}>
-          Start using Chute
-        </button>
-      </div>
     </section>
   );
 };

@@ -88,7 +88,7 @@ describe('the bar', () => {
   it('puts the input first at the top of the screen and last at the bottom', () => {
     const { container } = render(<HudApp />);
     const put = (edge: 'top' | 'bottom') =>
-      act(() => useChuteStore.setState((s) => ({ expandedPanel: 'behaviour', settings: { ...s.settings, setupDone: true, barPosition: { x: 0, y: 0, edge } } })));
+      act(() => useChuteStore.setState((s) => ({ expandedPanel: 'home', settings: { ...s.settings, setupDone: true, tour: 'done', barPosition: { x: 0, y: 0, edge } } })));
     const order = () => [...container.querySelector('.chute-surface')!.children].map((el) => el.tagName);
     put('top');
     const field = container.querySelector('form');

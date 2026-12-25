@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChuteOrb } from '../components/ChuteOrb';
-import { PermissionNotice } from '../components/PermissionNotice';
 import { QuestionCard } from '../components/QuestionCard';
-import { Panel } from '../panels/Panel';
+import { Panel, PanelKeys } from '../panels/Panel';
 import { useChuteStore } from '../store/useChuteStore';
 import { CommandRow } from './CommandRow';
 import { RunCard } from './RunCard';
-import { SetupCard } from './SetupCard';
+import { AskLater, useAskLater } from './AskLater';
+import { NoticeCard } from './NoticeCard';
+import { Tour } from './Tour';
 import { useVoiceInput } from './useVoiceInput';
 
 /** Room around the bar for its shadow, as in styles.css; the orb's place in the window depends on it (see hudWindow.ts). */
@@ -18,7 +19,7 @@ const MARGIN = 20 * (15 / 13);
  */
 export const HudApp: React.FC = () => {
   const {
-    settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run,
+    settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice,
     hydrate, setHudLevel, setExpandedPanel, answerQuestion, interrupt,
     applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings,
   } = useChuteStore();
@@ -28,10 +29,13 @@ export const HudApp: React.FC = () => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const cameFromOrb = useRef(false);
+  const panelKeys = useRef<PanelKeys>({});
+  const [enterLabel, setEnterLabel] = useState<string | null>(null);
 
   const isOrb = morph === 'orb' || morph === 'opening';
   const busy = status === 'thinking' || status === 'acting';
   const edge = settings.barPosition?.edge ?? 'top';
+  const later = useAskLater(Boolean(input.trim()) || isListeningVoice);
 
   useEffect(() => {
     void hydrate();
@@ -90,11 +94,13 @@ export const HudApp: React.FC = () => {
       if (e.key !== 'Escape') return;
       if (isListeningVoice) cancelVoice();
       else if (busy) void interrupt();
-      else if (!pendingQuestion && expandedPanel !== 'none') setExpandedPanel('none');
+      else if (pendingQuestion || expandedPanel === 'none') return;
+      else if (input) setInput('');
+      else if (!panelKeys.current.back?.()) setExpandedPanel('none');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, isListeningVoice, pendingQuestion, expandedPanel, interrupt, cancelVoice, setExpandedPanel]);
+  }, [busy, input, isListeningVoice, pendingQuestion, expandedPanel, interrupt, cancelVoice, setExpandedPanel]);
 
   const edit = useCallback(
     (prompt: string) => {
@@ -115,15 +121,18 @@ export const HudApp: React.FC = () => {
       toggleVoice={toggleVoice}
       showSteps={showSteps}
       onToggleSteps={() => setShowSteps((on) => !on)}
+      panelKeys={panelKeys}
+      enterLabel={enterLabel}
     />
   );
   const cards = (
     <div key="cards" className="chute-cards">
-      {expandedPanel !== 'none' && <Panel onEdit={edit} />}
-      {expandedPanel === 'none' && !settings.setupDone && <SetupCard />}
-      {expandedPanel === 'none' && settings.setupDone && !busy && <PermissionNotice />}
+      {notice && !busy && <NoticeCard {...notice} />}
+      {settings.tour !== 'done' && !busy && !pendingQuestion && !later && <Tour edge={edge} />}
+      {expandedPanel !== 'none' && <Panel filter={input} setFilter={setInput} inputRef={inputRef} onEdit={edit} keys={panelKeys} onEnterLabel={setEnterLabel} />}
       {pendingQuestion && <QuestionCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} />}
-      {expandedPanel === 'none' && !pendingQuestion && run && <RunCard showSteps={showSteps} />}
+      {expandedPanel === 'none' && !pendingQuestion && run && <RunCard showSteps={showSteps} asking={later === 'act'} />}
+      {later && <AskLater what={later} />}
     </div>
   );
 

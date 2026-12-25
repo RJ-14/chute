@@ -1,252 +1,129 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ProviderId } from '../../shared/types';
-import { FailoverChainPanel } from '../components/FailoverChainPanel';
-import { LocalModelsPanel } from '../components/LocalModelsPanel';
-import { McpPanel } from '../components/McpPanel';
-import { MemoryPanel } from '../components/MemoryPanel';
-import { NerdStatsPanel } from '../components/NerdStatsPanel';
-import { SkillsLibraryPanel } from '../components/SkillsLibraryPanel';
-import { SystemUpdatesPanel } from '../components/SystemUpdatesPanel';
-import { VoiceTtsPanel } from '../components/VoiceTtsPanel';
-import { openPage } from '../openPage';
-import { PanelId, useChuteStore } from '../store/useChuteStore';
-import { ActivityPanel } from './ActivityPanel';
-import { AppearancePanel } from './AppearancePanel';
-import { BehaviourPanel } from './BehaviourPanel';
-import { Tabs } from './controls';
-import { KeysPanel } from './KeysPanel';
-import { ScreenPanel } from './ScreenPanel';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { readLine, useChuteStore } from '../store/useChuteStore';
+import { Descent, follow } from './Descent';
+import { findSetting, Hit, HomePanel } from './HomePanel';
+import { useSubject } from './subjects';
 
-type Section = Exclude<PanelId, 'none'>;
+/** What Enter and Escape mean while the panel is open; the bar asks here. */
+export interface PanelKeys {
+  enter?: () => void;
+  /** One step up. False at the top. */
+  back?: () => boolean;
+}
 
-const SECTIONS: Array<[Section, string]> = [
-  ['activity', 'Activity'],
-  ['behaviour', 'Behaviour'],
-  ['appearance', 'Appearance'],
-  ['voice', 'Voice'],
-  ['models', 'Models'],
-  ['knowledge', 'Knowledge'],
-  ['system', 'System'],
-  ['details', 'Details'],
-];
+interface PanelProps {
+  /** What is typed in the bar: it filters here, too. */
+  filter: string;
+  setFilter: (text: string) => void;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  onEdit: (prompt: string) => void;
+  keys: React.RefObject<PanelKeys>;
+  onEnterLabel: (label: string | null) => void;
+}
 
-/** Everything that can be changed, so it can be found by typing instead of by remembering where it lives. */
-const INDEX: Array<[string, Section, string?]> = [
-  ['Shortcuts', 'activity'], ['History, run again, edit, delete', 'activity'],
-  ['Preview only, dry run, live control', 'behaviour'], ['Ask before sending, paying or deleting', 'behaviour'],
-  ['Block dangerous commands, guardrails', 'behaviour'], ['Execution mode: hybrid, live stream, fast path', 'behaviour'],
-  ['Check the result, verifier model', 'behaviour'], ['Most steps per task', 'behaviour'], ['Detail while working, verbosity', 'behaviour'],
-  ['Orb style', 'appearance'], ['Shrink to the orb while working', 'appearance'], ['Captions on screen', 'appearance'],
-  ['Voice engine and voice, text to speech', 'voice'], ['Speed, volume and pitch', 'voice'], ['Voice API key', 'voice'],
-  ['Speech recognition engine, language', 'voice'], ['Interrupt by talking, barge-in', 'voice'], ['Hands-free conversation', 'voice'],
-  ['Microphone sensitivity, silence', 'voice'], ['Sounds, chimes', 'voice'], ['Live transcript', 'voice'], ['Speak answers, voice feedback', 'voice'],
-  ['Order of models, failover', 'models', 'order'], ['API keys', 'models', 'keys'], ['Choose or test a model', 'models', 'keys'],
-  ['Models on this computer, Ollama', 'models', 'local'],
-  ['Skills, learn an app, skill hub', 'knowledge', 'skills'], ['Memory', 'knowledge', 'memory'], ['Tools, MCP servers', 'knowledge', 'tools'],
-  ['Control Chute from other programs, MCP server', 'knowledge', 'tools'],
-  ['Updates', 'system'], ['Start at login', 'system'], ['Desktop and Start menu shortcuts', 'system'], ['Anonymous usage statistics', 'system'],
-  ['Speed, tokens and traces', 'details', 'stats'], ['Controls Chute can see, clear marks', 'details', 'screen'],
-];
-
-export const Panel: React.FC<{ onEdit: (prompt: string) => void }> = ({ onEdit }) => {
+/** Below the bar: the settings as sentences, or one subject to go down into. The bar stays the only input. */
+export const Panel: React.FC<PanelProps> = ({ filter, setFilter, inputRef, onEdit, keys, onEnterLabel }) => {
   const s = useChuteStore();
-  const section = s.expandedPanel as Section;
-  const [query, setQuery] = useState('');
-  const [tab, setTab] = useState<Partial<Record<Section, string>>>({});
-  const [keyFor, setKeyFor] = useState<ProviderId | undefined>();
-  const modelsTab = (tab.models ?? 'order') as 'order' | 'keys' | 'local';
-  const knowledgeTab = (tab.knowledge ?? 'skills') as 'skills' | 'memory' | 'tools';
-  const detailsTab = (tab.details ?? 'stats') as 'stats' | 'screen';
+  const { expandedPanel: panel, setHeight, openAt } = s;
+  const { title, stops, empty } = useSubject(panel, onEdit);
+  const [phrase, setPhrase] = useState<string>();
+  const root = useRef<HTMLDivElement | null>(null);
+  const isHome = panel === 'home';
+  // While a task runs, the bar takes notes for it.
+  const text = s.status === 'thinking' || s.status === 'acting' ? '' : filter.trim();
 
-  const { refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp } = s;
-  useEffect(() => {
-    if (section === 'models' && modelsTab === 'local') void refreshLocalModels();
-    if (section === 'system') void refreshSystemStatus();
-    if (section === 'details' && detailsTab === 'stats') void refreshNerdStats();
-    if (section === 'knowledge' && knowledgeTab === 'tools') void refreshMcp();
-  }, [section, modelsTab, knowledgeTab, detailsTab, refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp]);
+  const hits = isHome && text && readLine(text, s).kind === 'task' ? findSetting(text) : null;
+  const view = follow(stops, s.heights[panel] ?? [], isHome ? '' : text);
 
-  const hits = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return words.length ? INDEX.filter(([name]) => words.every((w) => name.toLowerCase().includes(w))) : [];
-  }, [query]);
-
-  const go = (to: Section, sub?: string) => {
-    if (sub) setTab((t) => ({ ...t, [to]: sub }));
-    if (to !== section) s.setExpandedPanel(to);
-    setQuery('');
+  const go = (path: string[]) => {
+    setHeight(panel, path);
+    setFilter('');
+  };
+  const openHit = (hit: Hit) => {
+    setFilter('');
+    if (typeof hit.to === 'string') setPhrase(hit.to);
+    else openAt(hit.to[0], hit.to.slice(1));
   };
 
+  const here = view.path.map((p) => p.id);
+  const match = !text || isHome ? undefined : view.jumped ? view.path.at(-1) : view.items[0];
+  const enter: { label: string; run: () => void } | undefined = hits?.length
+    ? { label: `go to ${hits[0].title}`, run: () => openHit(hits[0]) }
+    : match && { label: `open ${match.title}`, run: () => (view.jumped ? go(here) : match.onOpen ? match.onOpen() : go([...here, match.id])) };
+  const back = () => {
+    if (isHome || here.length === 0) return false;
+    go(here.slice(0, -1));
+    return true;
+  };
+  const label = enter?.label ?? null;
+  useLayoutEffect(() => onEnterLabel(label), [label, onEnterLabel]);
+  // Refreshed on every render, so they never act on an old view.
+  useLayoutEffect(() => {
+    keys.current = { enter: enter?.run, back };
+  });
+  useEffect(
+    () => () => {
+      keys.current = {};
+      onEnterLabel(null);
+    },
+    [keys, onEnterLabel],
+  );
+
+  // Opened with a button: the arrows and typing should work at once.
+  useEffect(() => {
+    const at = document.activeElement;
+    if (!root.current?.contains(at) && !at?.matches('input, textarea')) inputRef.current?.focus();
+  }, [panel, inputRef]);
+
+  const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
+  useLayoutEffect(() => {
+    onKey.current = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      const target = e.target as HTMLElement;
+      const bar = target === inputRef.current;
+      const item = target.closest?.<HTMLElement>('[data-stop], .phrase') ?? null;
+      const ground = target === document.body || target.classList?.contains('descent-body');
+      if (!bar && !item && !ground) return;
+      const all = [...(root.current?.querySelectorAll<HTMLElement>('[data-stop], .phrase') ?? [])];
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (all.length === 0) return;
+        const at = item ? all.indexOf(item) : -1;
+        const next = e.key === 'ArrowDown' ? Math.min(at + 1, all.length - 1) : at - 1;
+        if (next >= 0) all[next].focus();
+        else inputRef.current?.focus();
+        e.preventDefault();
+      } else if (e.key === 'ArrowRight' && item?.dataset.stop !== undefined) {
+        e.preventDefault();
+        item.click();
+      } else if (e.key === 'ArrowLeft' && !(bar && filter) && !isHome) {
+        e.preventDefault();
+        if (!back()) openAt('home');
+      } else if (!bar && e.key.length === 1 && e.key !== ' ') {
+        // Typing always goes to the bar.
+        inputRef.current?.focus();
+      }
+    };
+  });
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => onKey.current?.(e);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
-    <div className="chute-panel no-drag flex h-[440px]">
-      <nav aria-label="Sections" className="flex w-40 shrink-0 flex-col gap-0.5 border-r border-slate-800 p-3">
-        <input type="search" aria-label="Find a setting" placeholder="Find a setting" className="field mb-2 w-full" value={query} onChange={(e) => setQuery(e.target.value)} />
-        {SECTIONS.map(([id, name]) => (
-          <button
-            key={id}
-            type="button"
-            aria-current={section === id ? 'page' : undefined}
-            onClick={() => go(id)}
-            className={`rounded-lg px-3 py-1.5 text-left text-sm ${section === id && !query ? 'bg-slate-800 text-slate-50' : 'text-slate-400 hover:text-slate-100'}`}
-          >
-            {name}
-          </button>
-        ))}
-        {s.updateState?.currentVersion && <span className="mt-auto px-3 text-xs text-slate-400">Version {s.updateState.currentVersion}</span>}
-      </nav>
-      <div className="my-4 mr-2 min-w-0 flex-1 overflow-y-auto px-6 py-1">
-        {query.trim() ? (
-          <ul>
-            {hits.map(([name, to, sub]) => (
-              <li key={name}>
-                <button type="button" onClick={() => go(to, sub)} className="flex w-full justify-between gap-4 rounded-lg px-2 py-2 text-left text-sm hover:bg-slate-800">
-                  {name}
-                  <span className="text-slate-400">{SECTIONS.find(([id]) => id === to)?.[1]}</span>
-                </button>
-              </li>
-            ))}
-            {hits.length === 0 && <li className="py-2 text-sm text-slate-400">No setting matches “{query.trim()}”.</li>}
-          </ul>
-        ) : (
-          <>
-            {section === 'activity' && <ActivityPanel onEdit={onEdit} />}
-            {section === 'behaviour' && <BehaviourPanel />}
-            {section === 'appearance' && <AppearancePanel />}
-            {section === 'voice' && (
-              <VoiceTtsPanel
-                settings={s.settings}
-                voices={s.ttsVoices}
-                providers={s.ttsProviders}
-                isSpeaking={s.isSpeaking}
-                lastNotice={s.lastTtsNotice}
-                onUpdateSettings={s.updateSettings}
-                onTestVoice={s.testVoice}
-                onSaveTtsKey={s.setTtsApiKey}
-                onOpenKeyPage={openPage}
-                onStopSpeaking={s.stopSpeaking}
-              />
-            )}
-            {section === 'models' && (
-              <>
-                <Tabs
-                  label="Models"
-                  value={modelsTab}
-                  options={[['order', 'Order'], ['keys', 'Keys'], ['local', 'On this computer']]}
-                  onChange={(v) => setTab((t) => ({ ...t, models: v }))}
-                />
-                {modelsTab === 'order' && (
-                  <FailoverChainPanel
-                    chain={s.failoverChain}
-                    providers={s.providers}
-                    autoFailover={s.settings.autoFailover}
-                    onToggleAutoFailover={(autoFailover) => s.updateSettings({ autoFailover })}
-                    onUpdateChain={s.setFailoverChain}
-                    onResetChain={s.resetFailoverChain}
-                    onGetKey={(providerId, url) => {
-                      setKeyFor(providerId);
-                      setTab((t) => ({ ...t, models: 'keys' }));
-                      openPage(url || s.providers.find((p) => p.id === providerId)?.apiKeyUrl);
-                    }}
-                    providerModels={s.providerModels}
-                    loadingModelsFor={s.loadingModelsFor}
-                    onLoadModels={(pid, force) => void s.loadProviderModels(pid, force)}
-                  />
-                )}
-                {modelsTab === 'keys' && <KeysPanel key={keyFor} initial={keyFor} />}
-                {modelsTab === 'local' && (
-                  <LocalModelsPanel
-                    status={s.localModelStatus}
-                    catalog={s.localModelCatalog}
-                    downloadProgress={s.downloadProgress}
-                    onRefresh={s.refreshLocalModels}
-                    onDownload={s.downloadLocalModel}
-                    onCancelDownload={s.cancelLocalModelDownload}
-                    onDelete={s.deleteLocalModel}
-                    onUse={s.useLocalModel}
-                  />
-                )}
-              </>
-            )}
-            {section === 'knowledge' && (
-              <>
-                <Tabs
-                  label="Knowledge"
-                  value={knowledgeTab}
-                  options={[['skills', 'Skills'], ['memory', 'Memory'], ['tools', 'Tools']]}
-                  onChange={(v) => setTab((t) => ({ ...t, knowledge: v }))}
-                />
-                {knowledgeTab === 'skills' && (
-                  <SkillsLibraryPanel
-                    skills={s.skills}
-                    hubSkills={s.hubSkills}
-                    hubLoading={s.hubLoading}
-                    learningApp={s.learningApp}
-                    onToggleSkill={s.toggleSkill}
-                    onDeleteSkill={s.deleteSkill}
-                    onLearnApp={s.learnAppSkill}
-                    onExportSkill={s.exportSkillJson}
-                    onImportSkill={s.importSkillJson}
-                    onSearchHub={s.searchSkillHub}
-                    onPublishToHub={s.publishSkillToHub}
-                    onInstallHubSkill={s.installHubSkill}
-                  />
-                )}
-                {knowledgeTab === 'memory' && <MemoryPanel memories={s.memories} onAdd={s.addMemory} onDelete={s.deleteMemory} />}
-                {knowledgeTab === 'tools' && (
-                  <McpPanel
-                    serverStatus={s.mcpServerStatus}
-                    servers={s.mcpServers}
-                    onConfigureServer={s.configureMcpServer}
-                    onAddServer={s.addMcpServer}
-                    onDeleteServer={s.deleteMcpServer}
-                    onConnectServer={s.connectMcpServer}
-                    onDisconnectServer={s.disconnectMcpServer}
-                  />
-                )}
-              </>
-            )}
-            {section === 'system' && (
-              <>
-                <SystemUpdatesPanel
-                  settings={s.settings}
-                  updateState={s.updateState}
-                  systemStatus={s.systemStatus}
-                  onUpdateSettings={s.updateSettings}
-                  onCheckUpdates={s.checkForUpdates}
-                  onDownloadUpdate={s.downloadUpdate}
-                  onInstallUpdate={s.installUpdateNow}
-                  onSetLaunchAtStartup={s.setLaunchAtStartup}
-                  onInstallShortcuts={s.installSystemShortcuts}
-                />
-                <button
-                  type="button"
-                  className="btn mt-4"
-                  onClick={() => {
-                    void s.updateSettings({ setupDone: false });
-                    s.setExpandedPanel('none');
-                  }}
-                >
-                  Check permissions, microphone and model
-                </button>
-              </>
-            )}
-            {section === 'details' && (
-              <>
-                <Tabs
-                  label="Details"
-                  value={detailsTab}
-                  options={[['stats', 'Speed and tokens'], ['screen', 'What Chute sees']]}
-                  onChange={(v) => setTab((t) => ({ ...t, details: v }))}
-                />
-                {detailsTab === 'stats' && (
-                  <NerdStatsPanel nerdStats={s.nerdStats} metrics={s.metrics} capabilities={s.capabilities} onRefresh={s.refreshNerdStats} />
-                )}
-                {detailsTab === 'screen' && <ScreenPanel />}
-              </>
-            )}
-          </>
-        )}
-      </div>
+    <div
+      ref={root}
+      className="chute-panel no-drag h-[440px] overflow-hidden"
+      // Using what the text led to means staying there.
+      onPointerDownCapture={() => view.jumped && go(here)}
+    >
+      {isHome ? (
+        <div className="h-full overflow-y-auto">
+          <HomePanel key={hits ? 'found' : (phrase ?? 'all')} hits={hits} onHit={openHit} openPhrase={phrase} />
+        </div>
+      ) : (
+        <Descent key={panel} title={title} stops={stops} view={view} empty={empty} onGo={go} onHome={() => openAt('home')} />
+      )}
     </div>
   );
 };

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { ArrowUp, GripVertical, Menu, Mic, Square, VolumeX, X } from 'lucide-react';
 import { VoiceTranscript } from '../components/VoiceTranscript';
-import { useChuteStore } from '../store/useChuteStore';
+import { PanelKeys } from '../panels/Panel';
+import { readLine, useChuteStore } from '../store/useChuteStore';
 
 interface CommandRowProps {
   input: string;
@@ -10,13 +11,16 @@ interface CommandRowProps {
   toggleVoice: () => void;
   showSteps: boolean;
   onToggleSteps: () => void;
+  panelKeys: React.RefObject<PanelKeys>;
+  /** What Enter does in the open panel; null when it leaves that to the bar. */
+  enterLabel: string | null;
 }
 
 /** The one line that is always there: say or type something, see what is happening, stop it. */
-export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps }) => {
+export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps, panelKeys, enterLabel }) => {
   const {
-    settings, status, statusMessage, run, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel,
-    updateState, sendCommand, steerSession, interrupt, stopSpeaking, setExpandedPanel, updateSettings, installUpdateNow,
+    settings, status, statusMessage, run, shortcuts, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel,
+    updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, updateSettings, installUpdateNow,
   } = useChuteStore();
   const [noting, setNoting] = useState(false);
   const busy = status === 'thinking' || status === 'acting';
@@ -27,14 +31,24 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
     e.preventDefault();
     const text = input.trim();
     if (!text) return;
-    setInput('');
     setNoting(false);
-    if (busy) void steerSession(text, false);
-    else {
-      if (expandedPanel !== 'none') setExpandedPanel('none');
-      void sendCommand(text);
+    if (!busy && enterLabel) {
+      panelKeys.current.enter?.();
+      setInput('');
+      return;
     }
+    setInput('');
+    if (busy) void steerSession(text, false);
+    else void submitLine(text);
   };
+  const startTask = () => {
+    const text = input.trim();
+    if (!text) return;
+    setInput('');
+    setExpandedPanel('none');
+    void sendCommand(text);
+  };
+  const hint = !busy && input.trim() ? (enterLabel ?? readLine(input, { settings, shortcuts }).label) : '';
 
   const step = run?.steps.at(-1);
   const count = run?.steps.length ?? 0;
@@ -44,21 +58,34 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
       {isListeningVoice || (voice && !busy) ? (
         <VoiceTranscript />
       ) : typing ? (
-        <input
-          ref={inputRef}
-          type="text"
-          autoFocus={noting}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          aria-label={busy ? 'Note for Chute' : 'What should Chute do?'}
-          placeholder={busy ? 'What should Chute do differently?' : 'What should I do?'}
-          className="no-drag h-10 min-w-0 flex-1 bg-transparent text-[17px] text-slate-50 placeholder:text-slate-400 focus:outline-none"
-        />
-      ) : (
-        <button type="button" onClick={onToggleSteps} aria-expanded={showSteps} title={showSteps ? 'Hide the steps' : 'Show the steps'} className="no-drag min-w-0 flex-1 text-left">
-          <span role="status" className="block truncate text-[17px] text-slate-50">
-            {settings.verbosity === 'minimal' ? 'Working on it' : settings.verbosity === 'detailed' ? statusMessage : (step?.headline ?? 'Looking at the screen')}
+        <span className="no-drag min-w-0 flex-1">
+          <input
+            ref={inputRef}
+            type="text"
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || !e.shiftKey || busy) return;
+              e.preventDefault();
+              startTask();
+            }}
+            autoFocus={noting}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            aria-label={busy ? 'Note for Chute' : 'What should Chute do?'}
+            placeholder={busy ? 'What should Chute do differently?' : expandedPanel !== 'none' ? 'Find something, or say what to do' : 'What should I do?'}
+            className={`block w-full bg-transparent ${hint ? 'h-7' : 'h-10'} text-[17px] text-slate-50 placeholder:text-slate-400 focus:outline-none`}
+          />
+          {hint && (
+            <span aria-live="polite" title="Shift+Enter always starts a task" className="block truncate text-[13px] text-slate-400">
+              {`Enter: ${hint}`}
+            </span>
+          )}
           </span>
+        ) : (
+          <button type="button" onClick={onToggleSteps} aria-expanded={showSteps} title={showSteps ? 'Hide the steps' : 'Show the steps'} className="no-drag min-w-0 flex-1 text-left">
+            <span role="status" className="block truncate text-[17px] text-slate-50">
+              {settings.verbosity === 'minimal' ? 'Working on it' : settings.verbosity === 'detailed' ? statusMessage : (step?.headline ?? 'Looking at the screen')}
+    
+        </span>
           <span className="block truncate text-[13px] text-slate-400">
             {[count > 0 && `Step ${count}`, run?.app && `in ${run.app}`, settings.dryRun && 'preview only'].filter(Boolean).join(', ') || run?.prompt}
           </span>
@@ -138,10 +165,10 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
           <button
             type="button"
             className="btn-icon"
-            aria-label={expandedPanel === 'none' ? 'Open activity and settings' : 'Close panel'}
+            aria-label={expandedPanel === 'none' ? 'Open what Chute can do and may do' : 'Close panel'}
             aria-expanded={expandedPanel !== 'none'}
-            title={expandedPanel === 'none' ? 'Activity and settings' : 'Close'}
-            onClick={() => setExpandedPanel(expandedPanel === 'none' ? 'activity' : 'none')}
+            title={expandedPanel === 'none' ? 'What Chute can do and may do' : 'Close'}
+            onClick={() => setExpandedPanel(expandedPanel === 'none' ? 'home' : 'none')}
           >
             {expandedPanel === 'none' ? <Menu className="h-5 w-5" /> : <X className="h-5 w-5" />}
           </button>

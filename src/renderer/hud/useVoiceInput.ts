@@ -23,7 +23,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     } else if (isBusy(s.status)) {
       await s.steerSession(text, false);
     } else {
-      await s.sendCommand(text);
+      await s.submit(text, { spoken: true });
     }
   }, []);
 
