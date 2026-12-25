@@ -38,6 +38,7 @@ import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { createOSDriver, OSDriver } from './os/driver';
+import { createStaleGrantCleaner } from './system/macPermissions';
 import { RuleBook } from './rules/ruleBook';
 import { RuleInput } from '../shared/rules';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
@@ -193,6 +194,9 @@ async function readPermissions(): Promise<PermissionState> {
   const screenAccess = systemPreferences.getMediaAccessStatus('screen') === 'granted';
   return { required: true, accessibility, screen: screenAccess };
 }
+
+// A development run is Electron's own app, whose permissions are not ours to clear.
+const clearStaleGrant = app.isPackaged ? createStaleGrantCleaner('dev.chute.app') : async () => undefined;
 
 let runActive = false;
 
@@ -568,6 +572,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.OS_OPEN_PERMISSION, async (_ev, kind: 'accessibility' | 'screen') => {
     if (process.platform !== 'darwin') return { ok: false };
+    await clearStaleGrant(kind, (await readPermissions())[kind]);
     // Both calls also put Chute in the list, so the user only has to flip the switch.
     if (kind === 'accessibility') systemPreferences.isTrustedAccessibilityClient(true);
     else await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => []);
