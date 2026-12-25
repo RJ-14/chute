@@ -71,6 +71,25 @@ func onScreenWindows() -> [WindowInfo] {
     }
 }
 
+/// Everything on screen but Chute, front first, on every layer: menus and pop-ups too. Used to black out hidden apps.
+func allWindowsJSON() throws -> [JSON] {
+    guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [JSON] else {
+        throw HelperError(message: "The window list is not available")
+    }
+    return raw.compactMap { w in
+        guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, !ownPids.contains(pid),
+            let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b)
+        else { return nil }
+        let alpha = (w[kCGWindowAlpha as String] as? Double) ?? 1
+        guard alpha > 0 else { return nil }
+        let solid = alpha >= 1 && (w[kCGWindowLayer as String] as? Int) == 0
+        return [
+            "app": (w[kCGWindowOwnerName as String] as? String) ?? "", "title": (w[kCGWindowName as String] as? String) ?? "",
+            "bounds": rectJSON(r), "solid": solid,
+        ]
+    }
+}
+
 func frontPid() -> pid_t? {
     guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
     return app.processIdentifier
@@ -562,6 +581,7 @@ func handle(_ c: JSON) async throws -> Any? {
     case "permissions": return ["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()]
     case "inspect": return try inspect(c)
     case "fingerprint": return fingerprint()
+    case "windows": return try allWindowsJSON()
     case "move": try requireAccessibility(); try postMouse(.mouseMoved, try point(c)); return nil
     case "click": try click(c); return nil
     case "type": try typeText(c); return nil

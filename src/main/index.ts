@@ -38,6 +38,8 @@ import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { createOSDriver, OSDriver } from './os/driver';
+import { RuleBook } from './rules/ruleBook';
+import { blackOut, Shield, toImageAreas } from './rules/shield';
 import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
 import { computeCaptureGeometry } from './os/screenGeometry';
@@ -60,6 +62,8 @@ let isQuitting = false;
 let store: LocalStore;
 let vault: SecretVault;
 let osDriver: OSDriver;
+let ruleBook: RuleBook;
+let shield: Shield;
 let providers: AIProviderRegistry;
 let localModels: LocalModelManager;
 let ttsService: TTSService;
@@ -135,7 +139,26 @@ function moveOverlayTo(display: Electron.Display): void {
   if (b.x !== d.x || b.y !== d.y || b.width !== d.width || b.height !== d.height) overlayWindow.setBounds(d);
 }
 
-async function captureScreen(windowBounds?: BoundingBox): Promise<{ base64: string; geometry: ScreenGeometry } | undefined> {
+type Shot = { base64: string; geometry: ScreenGeometry };
+
+/** The only way to a screenshot: what the user's rules hide is painted black before anything else sees it. */
+async function captureScreen(windowBounds?: BoundingBox): Promise<Shot | undefined> {
+  const before = await shield.areas();
+  if (!before) return undefined;
+  const shot = await takeShot(windowBounds);
+  // A window can move or open while the picture is taken.
+  const after = shot && (await shield.areas());
+  if (!after) return undefined;
+  const areas = toImageAreas([...before, ...after], shot.geometry);
+  if (areas.length === 0) return shot;
+  const { imageWidth: width, imageHeight: height } = shot.geometry;
+  const bitmap = nativeImage.createFromBuffer(Buffer.from(shot.base64, 'base64')).toBitmap();
+  if (bitmap.length !== width * height * 4) return undefined;
+  blackOut(bitmap, width, height, areas);
+  return { ...shot, base64: nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(70).toString('base64') };
+}
+
+async function takeShot(windowBounds?: BoundingBox): Promise<Shot | undefined> {
   const display = displayFor(windowBounds);
   const geometry = geometryOf(display);
   const size = { width: geometry.imageWidth, height: geometry.imageHeight };
@@ -823,7 +846,9 @@ async function bootstrap(): Promise<void> {
   await store.init();
 
   vault = new SecretVault(path.join(userData, 'vault.json'), safeStorage);
-  osDriver = createOSDriver();
+  ruleBook = new RuleBook(store);
+  shield = new Shield(createOSDriver(), ruleBook);
+  osDriver = shield.driver;
   providers = new AIProviderRegistry(vault, store);
   localModels = new LocalModelManager(store, providers);
   ttsService = new TTSService(store, vault);

@@ -12,6 +12,16 @@ export interface ScreenFingerprint {
   windowBounds?: BoundingBox;
 }
 
+/** Any window on screen except Chute's own, front first, menus and pop-ups included. */
+export interface ScreenWindow {
+  app: string;
+  title: string;
+  /** Missing where the system does not tell. */
+  bounds?: BoundingBox;
+  /** Nothing shows through it. */
+  solid: boolean;
+}
+
 export interface NativeCaptureRequest {
   displayId: number;
   width: number;
@@ -47,6 +57,7 @@ export interface OSDriver {
   /** Screenshot without Chute's own windows. Absent where Electron's capturer is used instead. */
   capture?(req: NativeCaptureRequest): Promise<NativeCapture>;
   permissions?(): Promise<OSPermissions>;
+  listWindows?(): Promise<ScreenWindow[]>;
 }
 
 export function createOSDriver(options?: { forceDryRun?: boolean; platform?: NodeJS.Platform }): OSDriver {
