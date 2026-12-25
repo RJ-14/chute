@@ -389,6 +389,8 @@
   text-align: left;
 }
 .stop:hover { background: #1f2228; }
+/* The list scrolls, which would cut off a ring around the outside. */
+.chute-stage .stop:focus-visible { outline-offset: -2px; }
 .crumb {
   border-radius: 8px;
   padding: 4px 6px;

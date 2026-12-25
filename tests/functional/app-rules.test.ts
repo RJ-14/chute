@@ -117,6 +117,34 @@ describe('rules for doing', () => {
     expect(s.asked).toHaveLength(4);
   });
 
+  it('looks again who gets it when the step itself changed that', async () => {
+    const chat = (): SimWindow => ({
+      app: 'WhatsApp', title: 'Noor',
+      controls: [
+        { id: 'ax-0', role: 'ListItem', name: 'Tom', x: 20, y: 20, onClick: (d) => void (d.front.title = 'Tom') },
+        { id: 'ax-1', role: 'Edit', name: 'Message', x: 300, y: 100 },
+      ],
+    });
+    const say = (...first: object[]) => ({ summary: 'Say hi', done: true, actions: [...first, { type: 'click', elementId: 'ax-1' }, { type: 'type', text: 'Hi', pressEnter: true }] });
+    const rule = { target: 'WhatsApp', ability: 'send' as const, answer: 'yes' as const, recipient: 'Noor' };
+    const same = await start([chat()], [say()], [rule], [CANCEL]);
+    await same.orchestrator.runCommand(run('Say hi'));
+    expect(same.asked).toHaveLength(0);
+    const other = await start([chat()], [say({ type: 'click', elementId: 'ax-0' })], [rule], [CANCEL]);
+    await other.orchestrator.runCommand(run('Say hi to Tom'));
+    expect(other.asked).toHaveLength(1);
+  });
+
+  it('also holds in a hidden store app opened halfway a step, which only its title gives away', async () => {
+    const s = await start(
+      [notes(), { ...bank(), app: 'ApplicationFrameHost', title: 'Bank' }],
+      [{ summary: 'Go', done: true, actions: [{ type: 'focus_window', appName: 'ApplicationFrameHost' }, { type: 'type', text: 'x' }] }],
+      [{}],
+    );
+    const { sessionId } = await s.orchestrator.runCommand(run('Type in my bank'));
+    expect(s.store.listActionsForSession(sessionId).find((a) => a.type === 'type')?.status).toBe('blocked');
+  });
+
   it('never sends where the rule says never, without asking', async () => {
     const sent: string[] = [];
     const s = await start([mail(sent)], [send, done()], [{ target: 'Mail', ability: 'send' }]);
