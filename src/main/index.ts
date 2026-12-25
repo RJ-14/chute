@@ -456,7 +456,7 @@ function registerIpcHandlers(): void {
     return { ok: orchestrator.interrupt() };
   });
 
-  ipcMain.handle(IPC_CHANNELS.SESSION_UNDO, async () => orchestrator.undoLastRun());
+  ipcMain.handle(IPC_CHANNELS.SESSION_UNDO, async (_ev, changeId?: string) => orchestrator.undoLastRun(changeId));
 
   ipcMain.handle(IPC_CHANNELS.SHORTCUTS_LIST, async () => store.listShortcuts());
 

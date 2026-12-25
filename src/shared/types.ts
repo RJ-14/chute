@@ -277,7 +277,19 @@ export interface TaskShortcut {
   lastRunAt?: number;
 }
 
+/** One thing a task changed, as part of the sentence "Chute …". */
+export interface RunChange {
+  id: string;
+  text: string;
+  undoable: boolean;
+  /** Why it cannot be taken back. */
+  why?: string;
+  undone?: boolean;
+}
+
 export interface UndoResult {
+  /** How things stand after undoing. */
+  changes?: RunChange[];
   ok: boolean;
   /** What was put back, or what could not be. */
   message: string;

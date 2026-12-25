@@ -25,6 +25,7 @@ import {
   ProviderId,
   ProviderModelOption,
   ProviderTestResult,
+  RunChange,
   SessionRecord,
   SessionStreamEvent,
   SkillCategory,
@@ -153,6 +154,8 @@ export interface SendCommandResponse {
   savedFiles?: string[];
   /** What `undoLastRun` can put back. */
   undoable?: string[];
+  /** What the task changed; empty for an answer. */
+  changes?: RunChange[];
   /** Something the user's answers have taught. */
   suggestion?: RuleSuggestion;
   usedProviderId?: ProviderId;
@@ -178,7 +181,8 @@ export interface ChuteBridgeAPI {
   steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<{ ok: boolean; queued: boolean }>;
   answerQuestion: (questionId: string, answer: string) => Promise<{ ok: boolean }>;
   interrupt: () => Promise<{ ok: boolean }>;
-  undoLastRun: () => Promise<UndoResult>;
+  /** Without an id: everything that can be put back. */
+  undoLastRun: (changeId?: string) => Promise<UndoResult>;
   /** The user's own and learned rules; the built-in ones are in shared/rules.ts. */
   listRules: () => Promise<AppRule[]>;
   saveRule: (rule: RuleInput) => Promise<AppRule[]>;
