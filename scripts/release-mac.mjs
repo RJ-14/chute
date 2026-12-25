@@ -2,6 +2,7 @@
 // Tests, builds, tests the built app with real clicks (hands off the mouse), uploads, and makes the release public.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import signing from './mac-signing.cjs';
 
 const REPO = 'RJ-14/chute';
 const tag = process.argv[2];
@@ -14,6 +15,7 @@ const stop = (why) => {
 };
 
 if (process.platform !== 'darwin') stop('this needs a Mac.');
+if (!signing.hasCertificate()) stop('the "Chute Release Signing" certificate is not in the keychain, so everyone would lose their permissions.');
 if (tag !== `v${version}`) stop(`give the tag of this version: pnpm release:mac v${version}`);
 if (read('git', ['rev-parse', 'HEAD']) !== read('git', ['rev-parse', `${tag}^{commit}`])) stop(`the checked out code is not ${tag}.`);
 if (read('git', ['status', '--porcelain', '--untracked-files=no'])) stop('there are changes that are not in the tag.');
@@ -29,6 +31,7 @@ fs.rmSync('release', { recursive: true, force: true });
 run('pnpm', ['typecheck']);
 run('pnpm', ['test']);
 run('pnpm', ['package:mac']);
+for (const dir of ['mac-arm64', 'mac']) signing.verifyRelease(`release/${dir}/Chute.app`);
 run('node', ['tests/live/run.mjs'], { CHUTE_LIVE: '1', CHUTE_NEEDS_SCREEN: '1' });
 
 const files = fs.readdirSync('release').filter((f) => /\.(dmg|zip|blockmap)$/.test(f) || f === 'latest-mac.yml');

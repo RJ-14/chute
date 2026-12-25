@@ -43,7 +43,7 @@ nsis:
 portable:
   artifactName: "${productName}-${version}-win-${arch}-portable.${ext}"
 mac:
-  # Signed ad hoc by scripts/after-pack.cjs. With an Apple Developer ID: remove this line and set CSC_LINK.
+  # Signed by scripts/after-pack.cjs with our own certificate. With an Apple Developer ID: remove this line and set CSC_LINK.
   identity: null
   extraResources:
     - from: native/bin
