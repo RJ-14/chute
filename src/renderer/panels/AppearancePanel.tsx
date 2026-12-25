@@ -42,8 +42,8 @@ export const AppearancePanel: React.FC = () => {
         <Tabs label="Preview the orb while" value={preview} options={STATES} onChange={setPreview} />
         <Toggle
           label="Shrink to the orb while working"
-          hint="The bar comes back when Chute has a question or something goes wrong."
-          checked={settings.autoOrbMode !== false}
+          hint="The bar comes back when Chute is done or has a question."
+          checked={settings.autoOrbMode}
           onChange={(autoOrbMode) => void updateSettings({ autoOrbMode })}
         />
         <Toggle

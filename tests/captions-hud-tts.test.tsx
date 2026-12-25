@@ -129,7 +129,7 @@ describe('Textual Answers & Live Captions', () => {
     });
 
     expect(screen.getByText(/1,420 visits in the last 7 days/i)).toBeInTheDocument();
-    expect(screen.getByText(/Chute Live Caption/i)).toBeInTheDocument();
+    expect(screen.getByText('Chute')).toBeInTheDocument();
     delete (window as unknown as { chute?: unknown }).chute;
   });
 });

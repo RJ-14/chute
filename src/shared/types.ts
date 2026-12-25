@@ -353,6 +353,14 @@ export interface OverlayAnnotation {
 
 export type HudDisplayLevel = 'full' | 'compact' | 'edge-pill';
 
+/** Where the user put the bar: the top left of the row with the orb and the input, and the side it hangs from. */
+export interface BarPosition {
+  x: number;
+  y: number;
+  /** Panels unfold away from this edge of the screen. */
+  edge: 'top' | 'bottom';
+}
+
 export type OrbStyleId =
   | 'chute-pilot'
   | 'skydive-drop'
@@ -571,7 +579,10 @@ export interface AppSettings {
   liveCaptionsEnabled: boolean;
   hudLevel: HudDisplayLevel;
   orbStyle: OrbStyleId;
+  /** Roll up into the orb during a task. */
   autoOrbMode: boolean;
+  /** null: the top centre. */
+  barPosition: BarPosition | null;
   ttsProvider: TtsProviderId;
   ttsVoice: string;
   ttsRate: number;
