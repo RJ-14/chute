@@ -78,7 +78,7 @@ export const Panel: React.FC<{ onEdit: (prompt: string) => void }> = ({ onEdit }
   };
 
   return (
-    <div className="chute-panel no-drag flex h-[440px] border-b border-slate-800">
+    <div className="chute-panel no-drag flex h-[440px]">
       <nav aria-label="Sections" className="flex w-40 shrink-0 flex-col gap-0.5 border-r border-slate-800 p-3">
         <input type="search" aria-label="Find a setting" placeholder="Find a setting" className="field mb-2 w-full" value={query} onChange={(e) => setQuery(e.target.value)} />
         {SECTIONS.map(([id, name]) => (

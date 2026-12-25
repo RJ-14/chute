@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUp, Menu, Mic, Square, VolumeX, X } from 'lucide-react';
+import { ArrowUp, GripVertical, Menu, Mic, Square, VolumeX, X } from 'lucide-react';
 import { VoiceTranscript } from '../components/VoiceTranscript';
 import { useChuteStore } from '../store/useChuteStore';
 
@@ -40,7 +40,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
   const count = run?.steps.length ?? 0;
 
   return (
-    <form onSubmit={submit} className="drag-region flex min-h-16 items-center gap-2 py-2 pl-[72px] pr-3">
+    <form onSubmit={submit} className="drag-region flex min-h-16 items-center gap-2 py-2 pl-[72px] pr-2">
       {isListeningVoice || (voice && !busy) ? (
         <VoiceTranscript />
       ) : typing ? (
@@ -147,6 +147,10 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
           </button>
         )}
       </div>
+      {/* Part of the drag region: the window moves, so there is nothing to click. */}
+      <span title="Drag to move" className="grid h-9 w-5 shrink-0 place-content-center text-slate-600">
+        <GripVertical aria-hidden="true" className="h-5 w-5" />
+      </span>
     </form>
   );
 };

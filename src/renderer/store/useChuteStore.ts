@@ -195,7 +195,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   liveCaptionsEnabled: true,
   hudLevel: 'full',
   orbStyle: 'chute-pilot',
-  autoOrbMode: true,
+  autoOrbMode: false,
+  barPosition: null,
   ttsProvider: 'edge-neural',
   ttsVoice: 'en-US-EmmaMultilingualNeural',
   ttsRate: 1.05,
@@ -224,6 +225,8 @@ const FALLBACK_SETTINGS: AppSettings = {
 };
 
 let runCounter = 0;
+/** The bar rolled up by itself for a task, so it has to come back by itself too. */
+let rolledUpForRun = false;
 const isOrb = (level: HudDisplayLevel) => level === 'edge-pill';
 /** Transitions run one after the other; a new wish during one is honoured when it ends. */
 let morphing: Promise<void> = Promise.resolve();
@@ -765,6 +768,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
 
     // Auto-morph HUD to top-right Animated Orb as soon as Chute starts working
     if (settings.autoOrbMode && !isOrb(settings.hudLevel)) {
+      rolledUpForRun = true;
       void get().setHudLevel('edge-pill');
     }
 
@@ -812,8 +816,10 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       nerdStats,
     }));
 
-    // Something went wrong while only the orb was there: open the bar, so the user sees what
-    if (res.status === 'error' && get().settings.hudLevel === 'edge-pill') {
+    // Open the bar with the result; an orb the user chose only opens when something went wrong.
+    const comeBack = rolledUpForRun || res.status === 'error';
+    rolledUpForRun = false;
+    if (comeBack && isOrb(get().settings.hudLevel)) {
       void get().setHudLevel('full');
     }
 

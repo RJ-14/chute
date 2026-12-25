@@ -18,6 +18,7 @@ import {
 import { IPC_CHANNELS, ConfigureProviderRequest, SendCommandRequest } from '../shared/ipc';
 import {
   AppSettings,
+  BarPosition,
   BoundingBox,
   ChuteSkill,
   ComputerAction,
@@ -37,7 +38,7 @@ import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { createOSDriver, OSDriver } from './os/driver';
-import { HudPlacement, isOrb } from './hudWindow';
+import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
 import { computeCaptureGeometry } from './os/screenGeometry';
 import { AIProviderRegistry } from './ai/providers';
@@ -222,12 +223,21 @@ async function capturePrimaryScreenBase64(): Promise<string | undefined> {
   return res?.base64;
 }
 
+/**
+ * Windows puts a window with the default always-on-top level right behind the taskbar each time it is activated.
+ * The taskbar is not always on top itself, so that could bury the bar under every other window.
+ */
+const HUD_LEVEL = process.platform === 'win32' ? 'screen-saver' : 'floating';
+
+const barArea = (row: BarPosition): Electron.Rectangle => ({ x: row.x, y: row.y, width: BAR_WIDTH, height: ORB_WINDOW });
+
 function createHudWindow(): void {
-  const display = screen.getPrimaryDisplay();
+  const { hudLevel, barPosition } = store.getSettings();
+  const display = barPosition && !isOrb(hudLevel) ? screen.getDisplayMatching(barArea(barPosition)) : screen.getPrimaryDisplay();
   const appIcon = getAppIcon();
 
   hudWindow = new BrowserWindow({
-    ...HudPlacement.initialBounds(store.getSettings().hudLevel, display.workArea),
+    ...HudPlacement.initialBounds(hudLevel, display.workArea, barPosition),
     icon: appIcon,
     // A panel takes keystrokes without pulling the user's app to the background.
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
@@ -235,6 +245,9 @@ function createHudWindow(): void {
     transparent: true,
     alwaysOnTop: true,
     resizable: false,
+    maximizable: false,
+    // A click on the taskbar icon brings Chute forward; it should never put it away.
+    minimizable: process.platform !== 'win32',
     skipTaskbar: false,
     hasShadow: false,
     webPreferences: {
@@ -244,6 +257,8 @@ function createHudWindow(): void {
       sandbox: true,
     },
   });
+
+  hudWindow.setAlwaysOnTop(true, HUD_LEVEL);
 
   if (appIcon) {
     hudWindow.setIcon(appIcon);
@@ -259,7 +274,32 @@ function createHudWindow(): void {
     hudWindow,
     (bounds) => screen.getDisplayMatching(bounds).workArea,
     () => systemPreferences.getAnimationSettings().prefersReducedMotion,
+    barPosition,
+    (row) => {
+      hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, store.updateSettings({ barPosition: row }));
+    },
   );
+
+  // Dragging sends a stream of these; the place counts when it ends.
+  let moving: NodeJS.Timeout | undefined;
+  hudWindow.on('move', () => {
+    clearTimeout(moving);
+    moving = setTimeout(() => {
+      if (hudWindow && !hudWindow.isDestroyed()) hudPlacement?.userMoved();
+    }, 250);
+  });
+
+  // Chosen in the taskbar or with Alt+Tab, so not by a click on the orb itself: the user wants the bar.
+  let left = false;
+  hudWindow.on('blur', () => {
+    left = true;
+  });
+  hudWindow.on('focus', () => {
+    if (!left || runActive || !hudWindow || !isOrb(store.getSettings().hudLevel)) return;
+    const { x, y } = screen.getCursorScreenPoint();
+    const b = hudWindow.getBounds();
+    if (x < b.x || y < b.y || x >= b.x + b.width || y >= b.y + b.height) showHud('full');
+  });
   hardenWindow(hudWindow);
   hudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
@@ -607,6 +647,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.WINDOW_SET_HUD_LEVEL, async (_ev, level: HudDisplayLevel) => {
     const updated = store.updateSettings({ hudLevel: level });
     await hudPlacement?.setLevel(level);
+    // The bar shows the answer itself.
+    if (!isOrb(level)) orchestrator.setCaption(null);
     return updated;
   });
 
@@ -874,8 +916,13 @@ async function bootstrap(): Promise<void> {
 function showHud(level: HudDisplayLevel): void {
   if (!hudWindow) return;
   hudWindow.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, { ...store.getSettings(), hudLevel: level });
-  hudWindow.show();
-  if (!isOrb(level)) hudWindow.focus();
+  if (isOrb(level)) {
+    hudWindow.showInactive();
+  } else {
+    hudWindow.show();
+    hudWindow.focus();
+  }
+  hudWindow.moveTop();
 }
 
 function buildTrayMenu(): Menu {
@@ -885,6 +932,13 @@ function buildTrayMenu(): Menu {
     { type: 'separator' },
     { label: 'Open Chute', click: () => showHud('full') },
     { label: 'Shrink to the orb', click: () => showHud('edge-pill') },
+    {
+      label: 'Move the bar back to the top',
+      click: () => {
+        hudPlacement?.reset();
+        showHud('full');
+      },
+    },
     { type: 'separator' },
     {
       label: settings.dryRun ? 'Let Chute click and type' : 'Preview only, no clicks',
@@ -936,10 +990,7 @@ if (process.platform === 'win32') {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    hudWindow?.show();
-    hudWindow?.focus();
-  });
+  app.on('second-instance', () => showHud('full'));
   void app.whenReady().then(bootstrap);
 }
 

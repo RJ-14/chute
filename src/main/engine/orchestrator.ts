@@ -321,7 +321,7 @@ export class SessionOrchestrator {
         },
       };
 
-      pushOverlay({ active: true, status: 'question' });
+      pushOverlay({ active: true, status: 'question', cursor: { ...this.overlayState.cursor, visible: false, clicking: false } });
       emit({
         status: 'question',
         message: question.question,
@@ -1316,7 +1316,7 @@ export class SessionOrchestrator {
       pushOverlay({
         active: annotations.length > 0,
         status: 'idle',
-        cursor: { ...this.overlayState.cursor, clicking: false },
+        cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
         caption: nextCaption,
       });
 
