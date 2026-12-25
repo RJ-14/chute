@@ -647,6 +647,10 @@ export class SessionOrchestrator {
         let targetFocused = frontView?.isForeground !== false;
         /** Set once an action may have brought another app or page to the front. */
         let screenMoved = false;
+        /** Set once an action may have changed who a message goes to. */
+        let touched = false;
+        let movedTo: A11ySnapshot | undefined;
+        const lookAgain = () => withSoftTimeout(this.osDriver.inspectA11yTree(), 3000, undefined).catch(() => undefined);
         let visitedUrl: string | undefined;
         /** The user's app, remembered while a question had put Chute in front. */
         let refocus: A11ySnapshot | undefined;
@@ -671,7 +675,13 @@ export class SessionOrchestrator {
           const now = await this.osDriver.fingerprint?.().catch(() => undefined);
           const activeUrl = visitedUrl ?? frontView.activeUrl;
           if (!now?.processName || now.processName === frontView.processName) return { ...frontView, activeUrl };
-          return { ...frontView, hidden: undefined, processName: now.processName, activeUrl: visitedUrl, windowBounds: now.windowBounds };
+          if (movedTo?.processName !== now.processName) {
+            const seen = await lookAgain();
+            movedTo = seen?.processName === now.processName ? seen : undefined;
+          }
+          // The ids in the plan belong to the controls of the start of the step.
+          if (movedTo) return { ...movedTo, nodes: frontView.nodes, activeUrl: visitedUrl ?? movedTo.activeUrl };
+          return { ...frontView, hidden: undefined, processName: now.processName, windowTitle: '', activeUrl: visitedUrl, windowBounds: now.windowBounds };
         };
 
         /** Asks what the rules leave to the user. Returns the action to do, or undefined to leave it. */
@@ -786,7 +796,10 @@ export class SessionOrchestrator {
             return 'stop';
           }
           const front = await frontNow();
-          const verdict = this.rules.check(action, front);
+          let verdict = this.rules.check(action, front);
+          if (touched && front && verdict.recipient && verdict.risk?.kind === 'send') {
+            verdict = this.rules.check(action, front, (await lookAgain()) ?? { ...front, nodes: [], windowTitle: '' });
+          }
           const danger = evaluateGuardrail(action, settings.guardrailsEnabled);
           const guardrail = danger.allowed && verdict.answer === 'never' ? { allowed: false, reason: verdict.reason } : danger;
 
@@ -1080,6 +1093,7 @@ export class SessionOrchestrator {
                 this.undo.input(action, this.osDriver, front && { processName: front.processName, title: screenMoved ? '' : front.windowTitle });
               }
               if (verdict.risk) this.undo.did(...reportOf(verdict), front?.processName);
+              touched = true;
               if (action.type === 'focus_window' || action.type === 'open_url' || action.type === 'click') screenMoved = true;
               if (action.type === 'open_url') visitedUrl = action.url;
             } catch (err) {

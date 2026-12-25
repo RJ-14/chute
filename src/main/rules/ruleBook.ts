@@ -72,7 +72,8 @@ export class RuleBook {
     return this.decide('look', place) !== undefined;
   }
 
-  check(action: ComputerAction, screen?: A11ySnapshot): Verdict {
+  /** `latest`: the screen as it is now, when the step itself has changed it since `screen`. It says who a message goes to. */
+  check(action: ComputerAction, screen?: A11ySnapshot, latest = screen): Verdict {
     const { place, hidden } = placeOf(action, screen);
     const no = (ability: Ability, rule?: AppRule): Verdict => ({ answer: 'never', place, ability, reason: rule && ruleSentence(rule), learnable: false });
     const input = INPUT.has(action.type);
@@ -92,7 +93,7 @@ export class RuleBook {
     }
 
     const ability = ABILITY_OF[risk.kind];
-    const recipient = risk.kind === 'publish' ? EVERYONE : risk.kind === 'send' ? recipientOf(screen) : undefined;
+    const recipient = risk.kind === 'publish' ? EVERYONE : risk.kind === 'send' ? recipientOf(latest) : undefined;
     const rule = this.decide(ability, place, recipient);
     if (rule?.answer === 'never') return no(ability, rule);
     const careful = this.store.getSettings().confirmRisky !== false;
