@@ -254,6 +254,8 @@ export class AutomationService {
       prompt, dryRun: false, origin: { kind: 'automation', automationId: automation.id, name: sentence(automation, this.host.now()), trigger, sendTo: () => this.book.get(automation.id)?.sendTo ?? [] },
     });
     if (res.status === 'interrupted') return { state: 'stopped' };
+    if (res.needsVault) return { state: 'needs-vault' };
+    if (res.notSignedIn) return { state: 'failed', note: res.notSignedIn };
     if (res.declined) return { state: 'declined' };
     if (res.status === 'error' || res.incomplete) return { state: 'failed', note: res.error ?? res.summary };
     return { state: 'done' };
@@ -261,6 +263,10 @@ export class AutomationService {
 
   working(id?: string): boolean {
     return this.runner.working(id);
+  }
+  /** The vault was opened: what waited for it goes on. */
+  vaultOpened(): void {
+    this.runner.vaultOpened();
   }
   userStarts(): void {
     this.runner.userStarts();

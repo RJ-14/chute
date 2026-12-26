@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { readLine, useChuteStore, vaultWaits } from '../store/useChuteStore';
+import { useOnScreen } from './vault';
 import { Descent, follow } from './Descent';
 import { findSetting, Hit, HomePanel } from './HomePanel';
 import { useSubject } from './subjects';
@@ -74,11 +75,7 @@ export const Panel: React.FC<PanelProps> = ({ filter, setFilter, inputRef, onEdi
   );
 
   // Nothing of the accounts belongs in a picture of the screen, not even what is typed to open them.
-  useEffect(() => {
-    if (panel !== 'accounts') return undefined;
-    window.chute?.vaultOnScreen?.(true);
-    return () => window.chute?.vaultOnScreen?.(false);
-  }, [panel]);
+  useOnScreen(panel === 'accounts');
 
   // Opened with a button: the arrows and typing should work at once.
   useEffect(() => {

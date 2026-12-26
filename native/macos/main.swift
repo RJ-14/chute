@@ -8,6 +8,7 @@ import CoreGraphics
 import Foundation
 import IOKit.pwr_mgt
 import ScreenCaptureKit
+import Security
 
 struct HelperError: Error { let message: String }
 typealias JSON = [String: Any]
@@ -402,6 +403,9 @@ func pressKeys(_ mods: [String], _ key: String, holdMs: Double = 0) throws {
 
 func typeText(_ c: JSON) throws {
     try requireAccessibility()
+    if let pid = frontPid(), let now = element(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute), (attr(now, kAXSubroleAttribute) as? String) == "AXSecureTextField" {
+        throw HelperError(message: "This is a password field. Never type a password: use sign_in")
+    }
     let text = str(c, "text").replacingOccurrences(of: "\r\n", with: "\n")
     if text.count > 60 || text.contains("\n") {
         // Paste long text, then put the user's clipboard back (every representation, not only plain text).
@@ -469,6 +473,170 @@ func drag(_ c: JSON) throws {
     }
     usleep(40_000)
     try postMouse(.leftMouseUp, b)
+}
+
+// MARK: - Signing in
+
+/// The makers' team numbers, as in their Developer ID signatures.
+let browserTeams = [
+    "com.google.Chrome": "EQHXZ8M8AV", "com.microsoft.edgemac": "UBF8T346G9", "org.mozilla.firefox": "43AQ936H96",
+    "com.brave.Browser": "KL8N8XSYF4", "com.operasoftware.Opera": "A2P9LX4JPN", "com.vivaldi.Vivaldi": "4XF3XNRN6Y", "com.apple.Safari": "Apple",
+]
+
+/// The identifier and maker in a valid signature; both empty without one.
+func signature(of pid: pid_t) -> (id: String, maker: String) {
+    var code: SecCode?
+    guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess, let code,
+        SecCodeCheckValidity(code, [], nil) == errSecSuccess
+    else { return ("", "") }
+    var still: SecStaticCode?
+    var raw: CFDictionary?
+    guard SecCodeCopyStaticCode(code, [], &still) == errSecSuccess, let still,
+        SecCodeCopySigningInformation(still, SecCSFlags(rawValue: kSecCSSigningInformation), &raw) == errSecSuccess, let info = raw as? [String: Any],
+        let id = info[kSecCodeInfoIdentifier as String] as? String
+    else { return ("", "") }
+    var apple: SecRequirement?
+    if SecRequirementCreateWithString("anchor apple" as CFString, [], &apple) == errSecSuccess, let apple, SecCodeCheckValidity(code, [], apple) == errSecSuccess { return (id, "Apple") }
+    // Without this, a certificate somebody made at home could name any team.
+    var known: SecRequirement?
+    guard SecRequirementCreateWithString("anchor apple generic" as CFString, [], &known) == errSecSuccess, let known, SecCodeCheckValidity(code, [], known) == errSecSuccess,
+        let team = info[kSecCodeInfoTeamIdentifier as String] as? String
+    else { return (id, "") }
+    return (id, team)
+}
+
+struct SecretField {
+    let el: AXUIElement
+    let ref: String, name: String, top: String, frame: String
+    let unclear: Bool, password: Bool, empty: Bool, focused: Bool
+    let bounds: CGRect
+}
+struct Place {
+    var pid: pid_t = 0
+    var name = "", id = "", maker = "", top = "", frame = ""
+    var browser = false, disagree = false
+    var fields: [SecretField] = []
+}
+
+/// Which program and page is in front, from the system only. Nil when Chute itself or nothing is in front.
+func placeInFront() throws -> Place? {
+    try requireAccessibility()
+    guard let pid = frontPid(), !ownPids.contains(pid), let running = NSRunningApplication(processIdentifier: pid) else { return nil }
+    var place = Place()
+    place.pid = pid
+    place.name = running.localizedName ?? "App"
+    (place.id, place.maker) = signature(of: pid)
+    if place.id.isEmpty { place.id = running.bundleIdentifier ?? "" }
+    place.browser = !place.maker.isEmpty && browserTeams[place.id] == place.maker
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.5)
+    wakeAccessibility(app, pid)
+    guard let window = focusedWindow(app) else { return place }
+    var queue: [(el: AXUIElement, ref: String, top: String, frame: String, unclear: Bool, depth: Int)] = [(window, "", "", "", false, 0)]
+    var head = 0
+    var all: [SecretField] = []
+    var tops: [String] = []
+    let start = CFAbsoluteTimeGetCurrent()
+    while head < queue.count {
+        // Half a page is no answer: the part that was not read could say something else.
+        if head > 8000 || CFAbsoluteTimeGetCurrent() - start > 2.5 { throw HelperError(message: "The window is too large to look through") }
+        var at = queue[head]
+        head += 1
+        guard let info = read(at.el) else { continue }
+        if place.browser, info.role == "AXWebArea" {
+            if at.top.isEmpty {
+                at.top = info.url.isEmpty ? "unknown:" : info.url
+                at.frame = at.top
+                tops.append(at.top)
+            } else if place.id == "org.mozilla.firefox" || info.url.isEmpty {
+                at.unclear = true
+            } else {
+                at.frame = info.url
+            }
+        }
+        if ["AXTextField", "AXSearchField", "AXComboBox"].contains(info.role), info.enabled, !place.browser || !at.top.isEmpty, let box = info.frame, box.width > 0, box.height > 0 {
+            let password = info.subrole == "AXSecureTextField"
+            let length = (attr(at.el, kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue ?? info.value.count
+            all.append(SecretField(
+                el: at.el, ref: at.ref, name: String(([info.title, info.label, info.placeholder].first { !$0.isEmpty } ?? "").prefix(120)), top: at.top, frame: at.frame,
+                unclear: at.unclear, password: password, empty: length == 0, focused: info.focused, bounds: box))
+        }
+        if at.depth < 60 {
+            for (i, child) in info.children.prefix(400).enumerated() { queue.append((child, "\(at.ref).\(i)", at.top, at.frame, at.unclear, at.depth + 1)) }
+        }
+    }
+    // One page at a time: the one with the cursor, else the one that asks for a password.
+    let secret = all.first { $0.password }
+    var lead = all.first { $0.focused } ?? secret ?? all.first
+    if let l = lead, let secret, !all.contains(where: { $0.password && $0.top == l.top && $0.frame == l.frame && $0.unclear == l.unclear }) { lead = secret }
+    place.top = lead?.top ?? tops.first ?? ""
+    place.frame = lead?.frame ?? place.top
+    place.disagree = lead?.unclear ?? false
+    if let l = lead { place.fields = all.filter { $0.top == l.top && $0.frame == l.frame && $0.unclear == l.unclear } }
+    return place
+}
+
+func identify() throws -> JSON? {
+    guard let place = try placeInFront() else { return nil }
+    var app: JSON = ["name": place.name, "id": place.id, "browser": place.browser]
+    if !place.maker.isEmpty { app["publisher"] = place.maker }
+    let fields = place.fields.prefix(60).map { f -> JSON in
+        ["ref": f.ref, "kind": f.password ? "password" : "text", "name": f.name, "empty": f.empty, "focused": f.focused, "bounds": rectJSON(f.bounds)]
+    }
+    var out: JSON = ["app": app, "fields": Array(fields)]
+    if place.browser { out["page"] = ["top": place.top, "frame": place.frame] }
+    if place.disagree { out["disagree"] = true }
+    return out
+}
+
+/// Types without the pasteboard, and stops at the first character that would go somewhere else.
+func fillSecret(_ c: JSON) throws -> JSON {
+    let stopped: JSON = ["typed": "stopped"]
+    let text = str(c, "text"), ref = str(c, "ref"), want = (c["expect"] as? JSON) ?? [:]
+    let password = (c["password"] as? Bool) == true
+    guard !text.isEmpty, !text.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { return stopped }
+    func right(_ p: Place?) -> Place? {
+        guard let p, !p.disagree, p.id == str(want, "app"), p.maker == str(want, "publisher"), p.browser == !str(want, "top").isEmpty,
+            !p.browser || (p.top == str(want, "top") && p.frame == str(want, "frame"))
+        else { return nil }
+        return p
+    }
+    guard let place = right(try placeInFront()), let field = place.fields.first(where: { $0.ref == ref }), field.password == password else { return stopped }
+    let app = AXUIElementCreateApplication(place.pid)
+    AXUIElementSetMessagingTimeout(app, 0.5)
+    // Boxes for one digit each move the cursor themselves; then any field of this page will do.
+    let moves = (c["moves"] as? Bool) == true
+    let places = moves ? place.fields.map { $0.el } : [field.el]
+    func still(_ among: [AXUIElement]) -> Bool {
+        guard frontPid() == place.pid, let now = element(app, kAXFocusedUIElementAttribute), among.contains(where: { CFEqual(now, $0) }) else { return false }
+        return ((attr(now, kAXSubroleAttribute) as? String) == "AXSecureTextField") == password
+    }
+    if !still([field.el]) {
+        AXUIElementSetAttributeValue(field.el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        let end = CFAbsoluteTimeGetCurrent() + 0.8
+        while !still([field.el]) {
+            if CFAbsoluteTimeGetCurrent() > end { return stopped }
+            usleep(15_000)
+        }
+    }
+    if !field.empty { try pressKeys(["meta"], "a") }
+    for ch in text {
+        guard still(places) else { return stopped }
+        let units = Array(String(ch).utf16)
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { return stopped }
+            e.flags = []
+            e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            e.post(tap: .cghidEventTap)
+        }
+        usleep(moves ? 60_000 : 4_000)
+    }
+    if (c["enter"] as? Bool) == true {
+        usleep(30_000)
+        guard let after = right(try placeInFront()), after.pid == place.pid, still(places) else { return stopped }
+        try pressKeys([], "return")
+    }
+    return ["typed": "all"]
 }
 
 // MARK: - Apps
@@ -606,6 +774,9 @@ func handle(_ c: JSON) async throws -> Any? {
     case "permissions": return ["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()]
     case "inspect": return try inspect(c)
     case "fingerprint": return fingerprint()
+    case "identify": return try identify()
+    case "fill_secret":
+        do { return try fillSecret(c) } catch { throw HelperError(message: "The field could not be filled in") }
     case "windows": return try allWindowsJSON()
     case "apps": return appsJSON()
     case "awake": return keepsAwake()

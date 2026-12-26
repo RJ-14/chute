@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { A11ySnapshot, ComputerAction, OSCapabilities } from '../../shared/types';
-import { OSDriver, OSPermissions, ScreenFingerprint, ScreenWindow } from './driver';
+import { FocusIdentity, OSDriver, OSPermissions, ScreenFingerprint, ScreenWindow } from './driver';
 import { normalizeHotkey, toX11Combo, toYdotoolKeys } from './keys';
 import { resolveNativeAsset } from './nativeAssets';
 import { failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
@@ -49,6 +49,8 @@ const BROWSERS: Record<string, string[]> = {
 export class LinuxDriver implements OSDriver {
   readonly platform = 'linux' as const;
   private readonly wayland: boolean;
+  /** Under Wayland nobody can tell which window gets the keys, so there it is absent. */
+  readonly identify?: () => Promise<FocusIdentity | null>;
 
   constructor(
     private readonly worker = new NativeWorkerClient('Linux', () => ({
@@ -60,6 +62,7 @@ export class LinuxDriver implements OSDriver {
     env: NodeJS.ProcessEnv = process.env,
   ) {
     this.wayland = env.XDG_SESSION_TYPE === 'wayland' || (Boolean(env.WAYLAND_DISPLAY) && env.XDG_SESSION_TYPE !== 'x11');
+    if (!this.wayland) this.identify = async () => (await this.worker.send<FocusIdentity | null>({ op: 'identify' }, 6000)) ?? null;
   }
 
   getCapabilities(): OSCapabilities {
@@ -133,6 +136,8 @@ export class LinuxDriver implements OSDriver {
   }
 
   private async typeText(text: string, pressEnter?: boolean): Promise<void> {
+    const where = await this.identify?.().catch(() => null);
+    if (where?.fields?.some((f) => f.focused && f.kind === 'password')) throw new Error('This is a password field. Never type a password: use sign_in');
     if (text.length > 60 || /[^\x20-\x7e]/.test(text)) {
       const saved = await this.readClipboard();
       await this.setClipboard(text);

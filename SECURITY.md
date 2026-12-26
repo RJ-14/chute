@@ -19,6 +19,14 @@ It has not been reviewed by an independent security expert. Keep your logins in 
 
 It protects against someone who gets the file, another account on the computer, and a model or web page that asks for a password. It does **not** protect against a program that already runs under your own account while the vault is open: such a program can read the screen, the keyboard, the clipboard and the memory of other programs. JavaScript cannot guarantee that a password is wiped from memory after locking.
 
+### Signing In
+
+- Where a login may be used is decided by code, from the signature of the program and the address the browser itself reports: https only, the same registered domain, and the same frame. Text on a page or an answer of a model has no say. The vault process checks this again itself.
+- Passwords are typed by a helper of the vault process, without the clipboard, into a field that hides its text. The program, page and field are checked before the first character, the window and the field before every next one.
+- What was filled in is taken out of everything for models, voices, records and screenshots until the vault locks. A page that shows a password in another form, such as reversed or as a picture in part of the window Chute did not read, can still get past that.
+- The first sign-in on a site or in an app is always asked. A wrong password is tried once. Other programs (MCP) cannot sign in, and automations only where you chose *Always here*.
+- Passwords typed in a browser are then in that browser: an extension or the site itself can read them.
+
 ## Reporting a Vulnerability
 
 Please report security issues via GitHub Security Advisories on the `RJ-14/chute` repository rather than opening a public issue.

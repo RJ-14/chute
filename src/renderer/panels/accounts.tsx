@@ -256,6 +256,15 @@ const Detail: React.FC<{ item: ItemView }> = ({ item }) => {
         {item.via && <Line name="Signs in with">{VIA[item.via]}</Line>}
         {item.sites.length > 0 && <Line name={item.sites.length > 1 ? 'Websites' : 'Website'}>{item.sites.map((s) => s.host).join(', ')}</Line>}
         {item.apps.length > 0 && <Line name="Apps">{item.apps.map((a) => a.name).join(', ')}</Line>}
+        {[...item.sites.filter((s) => s.always).map((s) => ({ name: s.host, patch: { sites: item.sites.map((t) => (t.host === s.host ? { host: t.host } : t)) } })),
+          ...item.apps.filter((a) => a.always).map((a) => ({ name: a.name, patch: { apps: item.apps.map((b) => (b === a ? { publisher: b.publisher, id: b.id, name: b.name } : b)) } }))].map(({ name, patch }) => (
+          <Line key={name} name="Without asking">
+            Chute signs in on{' '}
+            <button type="button" className="phrase" aria-label={`Ask again on ${name}`} title="Ask again" disabled={busy} onClick={() => void run(async () => { await ask({ do: 'change', id: item.id, patch }); await refreshAccounts(); })}>
+              {name}
+            </button>
+          </Line>
+        ))}
         {item.hasNotes && <Line name="Note">{secrets?.notes ? <span className="whitespace-pre-wrap">{secrets.notes}</span> : <span aria-label="Hidden">••••••••••</span>}</Line>}
         {secrets?.history.map((h) => (
           <Line key={h.until} name={`Until ${date(h.until)}`}>

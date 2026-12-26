@@ -51,7 +51,7 @@ import type { AutomationAction } from '../../shared/ipc';
 import type { Attention, ItemView, VaultState } from '../../shared/identity';
 import { ask } from '../panels/vault';
 import { playVoiceChime } from '../audio/voicePipeline';
-import { Intent, PanelId, readIntent } from '../intent';
+import { holdsPassword, Intent, PanelId, readIntent } from '../intent';
 import { describeAction } from '../../shared/describe';
 import { CANCEL } from '../../shared/approval';
 import { pause, prefersReducedMotion, ROLL_MS } from '../hud/motion';
@@ -118,7 +118,7 @@ interface ChuteUIState {
   heights: Record<string, string[]>;
   rules: AppRule[];
   /** What a typed setting or rule has just changed. */
-  notice: { text: string; undo?: () => void } | null;
+  notice: { text: string; undo?: () => void; choices?: Array<{ label: string; go: () => void }> } | null;
   automations: AutomationView[];
   proposals: Proposal[];
   cards: Card[];
@@ -178,7 +178,7 @@ interface ChuteUIState {
   deleteLocalModel: (tag: string) => Promise<void>;
   useLocalModel: (tag: string) => Promise<void>;
   applyLocalModelProgress: (progress: LocalModelDownloadProgress) => void;
-  sendCommand: (prompt: string, opts?: { shortcutId?: string }) => Promise<void>;
+  sendCommand: (prompt: string, opts?: { shortcutId?: string; anyway?: boolean }) => Promise<void>;
   /** What was said or typed: a setting, a rule, something to open, or a task. */
   submit: (text: string, opts?: { spoken?: boolean }) => Promise<void>;
   applyIntent: (intent: Intent) => Promise<void>;
@@ -193,7 +193,7 @@ interface ChuteUIState {
   saveShortcut: (name: string, run: { sessionId: string; prompt: string }) => Promise<void>;
   deleteShortcut: (id: string) => Promise<void>;
   dismissRun: () => void;
-  steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<void>;
+  steerSession: (instruction: string, interruptCurrent?: boolean, anyway?: boolean) => Promise<void>;
   answerQuestion: (questionId: string, answer: string) => Promise<void>;
   refreshNerdStats: () => Promise<void>;
   interrupt: () => Promise<void>;
@@ -336,6 +336,15 @@ export function usableModels(s: Pick<ChuteUIState, 'providers' | 'failoverChain'
 }
 
 /** The master password or the recovery code is being asked for or shown: nothing typed now may end up in a task. */
+/** Kept back until the user has seen that a model would read it. */
+const passwordNotice = (send: () => void): NonNullable<ChuteUIState['notice']> => ({
+  text: 'That looks like a password. Put it in Accounts instead, so no model sees it.',
+  choices: [
+    { label: 'Open Accounts', go: () => useChuteStore.getState().openAt('accounts', []) },
+    { label: 'Send anyway', go: () => { useChuteStore.setState({ notice: null }); send(); } },
+  ],
+});
+
 export const vaultWaits = (s: Pick<ChuteUIState, 'expandedPanel' | 'vault' | 'vaultStep'>): boolean => s.expandedPanel === 'accounts' && (s.vault.status !== 'open' || s.vaultStep);
 
 export const useChuteStore = create<ChuteUIState>((set, get) => ({
@@ -788,10 +797,11 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     set({ sessions });
   },
 
-  steerSession: async (instruction, interruptCurrent = false) => {
+  steerSession: async (instruction, interruptCurrent = false, anyway = false) => {
     const api = window.chute;
     const clean = instruction.trim();
     if (!clean || !api) return;
+    if (!anyway && holdsPassword(clean)) return set({ notice: passwordNotice(() => void get().steerSession(instruction, interruptCurrent, true)) });
     await api.steerSession(clean, interruptCurrent);
   },
 
@@ -856,6 +866,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   sendCommand: async (prompt, opts) => {
     const trimmed = prompt.trim();
     if (!trimmed) return;
+    if (!opts?.anyway && !opts?.shortcutId && holdsPassword(trimmed)) return set({ notice: passwordNotice(() => void get().sendCommand(prompt, { ...opts, anyway: true })) });
     const { settings, shortcuts } = get();
     const shortcut = opts?.shortcutId
       ? shortcuts.find((s) => s.id === opts.shortcutId)

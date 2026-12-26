@@ -74,6 +74,19 @@ export class RuleBook {
     return this.decide('look', place) !== undefined;
   }
 
+  /** What the rules say about signing in at all of these: the page, and the frame the fields are in. */
+  signInAt(places: Place[]): { answer: RuleAnswer; reason?: string } {
+    let ask = false;
+    for (const place of places) {
+      for (const ability of ['look', 'act', 'signin'] as const) {
+        const rule = this.decide(ability, place);
+        if (rule?.answer === 'never') return { answer: 'never', reason: ruleSentence(rule) };
+        if (ability === 'signin' && rule?.answer === 'ask') ask = true;
+      }
+    }
+    return { answer: ask ? 'ask' : 'yes' };
+  }
+
   /** `latest`: the screen as it is now, when the step itself has changed it since `screen`. It says who a message goes to. */
   check(action: ComputerAction, screen?: A11ySnapshot, latest = screen): Verdict {
     const { place, hidden } = placeOf(action, screen);

@@ -26,6 +26,18 @@ export function useSecret<T>(): [T | undefined, (value: T | undefined) => void] 
   return [value, setValue];
 }
 
+let showing = 0;
+/** Keeps Chute's window out of every picture of the screen while something of the vault is in it. */
+export function useOnScreen(on = true): void {
+  useEffect(() => {
+    if (!on) return undefined;
+    if (++showing === 1) window.chute?.vaultOnScreen?.(true);
+    return () => {
+      if (--showing === 0) window.chute?.vaultOnScreen?.(false);
+    };
+  }, [on]);
+}
+
 /** One thing at a time, with what went wrong. */
 export function useWork(): { busy: boolean; problem?: string; run: (work: () => Promise<unknown>) => Promise<boolean>; setProblem: (text?: string) => void } {
   const [busy, setBusy] = useState(false);

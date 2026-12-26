@@ -349,3 +349,28 @@ describe('what comes in while an automation works', () => {
     await s.idle();
   });
 });
+
+describe('a sign-in while the vault is locked', () => {
+  it('waits, says so once, and goes on when the vault is opened', async () => {
+    const s = await startAutomations();
+    const ends = [{ needsVault: true, declined: true }, {}];
+    let asked = 0;
+    host(s).engine = { busy: false, interrupt: () => true, runCommand: async () => (asked++, { status: 'completed', summary: '', ...ends.shift() }) as SendCommandResponse };
+    await add(s, draft([task], { kind: 'daily', time: '14:43' }));
+    await s.pass(90);
+    expect([asked, s.state.cards.map((c) => c.kind)]).toEqual([1, ['needs-you']]);
+    await s.pass(60);
+    expect(asked).toBe(1);
+    s.service.vaultOpened();
+    await s.pass(5);
+    expect([asked, s.state.cards, runs(s)[0].state]).toEqual([2, [], 'done']);
+  });
+
+  it('says why when it may not sign in there', async () => {
+    const s = await startAutomations();
+    host(s).engine = { busy: false, interrupt: () => true, runCommand: async () => ({ status: 'completed', summary: '', declined: true, notSignedIn: 'Choose “Always here” once.' }) as SendCommandResponse };
+    await add(s, draft([task], { kind: 'daily', time: '14:43' }));
+    await s.pass(90);
+    expect(runs(s)[0]).toMatchObject({ state: 'failed', note: 'Choose “Always here” once.' });
+  });
+});

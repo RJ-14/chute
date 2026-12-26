@@ -31,6 +31,11 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
 
   /** What is typed while the vault waits for its password may be that password. */
   const mayBeSecret = (text: string) => {
+    if (pendingQuestion?.signIn) {
+      setInput('');
+      useChuteStore.setState({ notice: { text: 'Answer the question first. What you typed was not sent.' } });
+      return true;
+    }
     if (!vaultWaits({ expandedPanel, vault, vaultStep }) || (!busy && readLine(text, { settings, shortcuts, automations }).kind !== 'task')) return false;
     setInput('');
     useChuteStore.setState({ notice: { text: 'Close Accounts first to start a task. What you typed was not sent.' } });

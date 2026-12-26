@@ -1,3 +1,4 @@
+import { cleanOutgoing } from './wire';
 import crypto from 'node:crypto';
 import WebSocket from 'ws';
 import {
@@ -325,7 +326,7 @@ export class TTSService {
     rate?: number;
     pitch?: number;
   }): Promise<TtsSynthesizeResult> {
-    const cleanText = req.text.trim().slice(0, 1600);
+    const cleanText = (await cleanOutgoing(req.text)).trim().slice(0, 1600);
     if (!cleanText) {
       return { ok: false, providerUsed: 'system-natural', error: 'Empty text' };
     }
