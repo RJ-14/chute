@@ -101,7 +101,9 @@ Switch execution methods instantaneously in the sentence “It looks at …” (
 - **A vault for your logins, codes and notes**: type `passwords` in the bar. One master password, a recovery code for on paper, AES-256-GCM on your own computer. No model sees any of it, and nothing is sent to us.
 - **Bring your logins in, or take them along**: Chrome, Edge, Brave, Firefox, Apple Passwords, 1Password, Bitwarden, LastPass, Dashlane, Proton Pass, KeePass (XML) and the FIDO exchange format. Chute shows what is new or different before anything changes.
 - **Looks after them**: strong new passwords, one-time codes, old passwords kept, weak and reused ones listed, and a leak check that sends five characters of a fingerprint and only when you ask.
-- Chute does not sign in for you yet: copy and paste for now. The vault has not been checked by an outside expert, so keep your logins in another place too.
+- **Signs in for you**: on websites in Chrome, Edge, Firefox, Brave, Opera and Vivaldi, and in signed apps. It asks the first time; choose *Always here* to skip that. The model can only say "sign in here", never which password or where.
+- Chute never fills in a password on a page that is not secure or belongs to another site. Robot checks, passkeys and administrator prompts stay with you. On Linux it needs X11. It has not been tried on a Mac yet.
+- The vault has not been checked by an outside expert, so keep your logins in another place too.
 
 ### 💬 Stylish Live Captions, Realistic TTS, Verbosity & Full History
 - Direct textual answers (e.g., analytics visits, dashboard summaries, saved file paths) appear in a frosted-glass **Live Captions** pill at the bottom of your screen.

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
-import { signInChecks } from './signin/run.mjs';
+import { appSignsIn, signInChecks } from './signin/run.mjs';
 
 const require = createRequire(import.meta.url);
 const observeOnly = process.argv.includes('--observe-only');
@@ -339,6 +339,11 @@ if (exe) {
     const dir = path.join(temp, 'chute', 'identities');
     expect(!fs.readdirSync(dir).some((f) => /planted|Live|ada/.test(fs.readFileSync(path.join(dir, f), 'latin1').replace(/[A-Za-z0-9+/=]{40,}/g, ''))), 'readable text in the vault file');
   });
+  if (!observeOnly) {
+    const eyes = createOSDriver();
+    await appSignsIn({ check, expect, until, js, modelCalls, temp, driver: eyes, setScript: (fn) => (script = fn) });
+    eyes.dispose();
+  }
   await check('the model got a real screenshot', async () => {
     const access = await js('window.chute.getPermissions()');
     if (!process.env.CI && !process.env.CHUTE_NEEDS_SCREEN && !access.screen) return console.log('        skipped: no Screen Recording permission here');
