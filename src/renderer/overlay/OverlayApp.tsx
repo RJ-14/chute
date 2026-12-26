@@ -10,18 +10,6 @@ const INITIAL_OVERLAY: OverlayState = {
   caption: undefined,
 };
 
-const MODE_RING_COLOR = {
-  hybrid: 'rgba(56, 189, 248, 0.55)',
-  'live-stream': 'rgba(167, 139, 250, 0.55)',
-  'fast-path': 'rgba(52, 211, 153, 0.55)',
-};
-
-const MODE_DOT_CLASS = {
-  hybrid: 'bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.8)]',
-  'live-stream': 'bg-violet-400 shadow-[0_0_10px_rgba(167,139,250,0.8)]',
-  'fast-path': 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]',
-};
-
 export const OverlayApp: React.FC = () => {
   const [state, setState] = useState<OverlayState>(INITIAL_OVERLAY);
   const [captionFaded, setCaptionFaded] = useState(false);
@@ -42,20 +30,13 @@ export const OverlayApp: React.FC = () => {
     return () => clearTimeout(timer);
   }, [state.caption?.id, state.caption?.visible]);
 
-  const ringColor = MODE_RING_COLOR[state.mode] || MODE_RING_COLOR.hybrid;
-  const dotClass = MODE_DOT_CLASS[state.caption?.mode || state.mode] || MODE_DOT_CLASS.hybrid;
+  // Highlights may stay on screen as the answer; the glow only says that Chute is at work.
+  const working = state.active && (state.status === 'thinking' || state.status === 'acting');
+  const { cursor } = state;
 
   return (
     <div className="fixed inset-0 pointer-events-none overflow-hidden">
-      {/* Subtle Skydive-style live edge aura when Chute is actively watching/acting */}
-      {state.active && (
-        <div
-          className="fixed inset-0 transition-opacity duration-300"
-          style={{
-            boxShadow: `inset 0 0 28px 2px ${ringColor}`,
-          }}
-        />
-      )}
+      <div className="chute-aura" data-visible={working} />
 
       {/* SVG Annotations / Element Highlight Boxes */}
       <svg className="fixed inset-0 w-full h-full">
@@ -73,21 +54,18 @@ export const OverlayApp: React.FC = () => {
             />
             <rect
               x={ann.bounds.x}
-              y={Math.max(4, ann.bounds.y - 24)}
-              width={Math.min(320, Math.max(88, ann.label.length * 7.2 + 16))}
-              height={20}
-              rx={6}
-              fill="#090b10e6"
-              stroke={ann.color}
-              strokeWidth={1}
+              y={Math.max(4, ann.bounds.y - 32)}
+              width={Math.min(380, Math.max(88, ann.label.length * 8.4 + 24))}
+              height={28}
+              rx={10}
+              fill="#16181d"
             />
             <text
-              x={ann.bounds.x + 8}
-              y={Math.max(18, ann.bounds.y - 10)}
-              fill="#f8fafc"
-              fontSize="11"
-              fontFamily="Inter, Segoe UI, sans-serif"
-              fontWeight="600"
+              x={ann.bounds.x + 12}
+              y={Math.max(23, ann.bounds.y - 13)}
+              fill="#f4f5f7"
+              fontSize="15"
+              fontWeight="500"
             >
               {ann.label}
             </text>
@@ -95,7 +73,7 @@ export const OverlayApp: React.FC = () => {
         ))}
       </svg>
 
-      {/* Stylish Minimalist Live Captions Pill (Bottom-Center) */}
+      {/* What was said, for when only the orb is there */}
       {state.caption?.visible && (
         <div
           aria-live="polite"
@@ -103,53 +81,44 @@ export const OverlayApp: React.FC = () => {
             captionFaded ? 'opacity-0 translate-y-3' : 'opacity-100 translate-y-0'
           }`}
         >
-          <div className="rounded-2xl bg-slate-950/90 backdrop-blur-2xl border border-white/10 shadow-[0_14px_45px_rgba(0,0,0,0.65)] px-5 py-3.5">
-            <div className="flex items-center gap-2 mb-1">
-              <span className={`w-2 h-2 rounded-full ${dotClass}`} />
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                {state.caption.speaker === 'user' ? 'You' : 'Chute Live Caption'}
+          <div className="rounded-[28px] bg-slate-950 px-7 py-5 shadow-[0_6px_20px_rgb(10_15_25/0.42)]">
+            <div className="mb-1 flex items-center gap-6 text-sm text-slate-400">
+              <span>
+                {state.caption.speaker === 'user' ? 'You' : 'Chute'}
               </span>
               {state.caption.subtitle && (
-                <span className="text-[10px] font-mono text-slate-500 ml-auto">
+                <span className="ml-auto">
                   {state.caption.subtitle}
                 </span>
               )}
             </div>
-            <p className="text-[15px] leading-relaxed font-medium text-slate-50 tracking-[-0.01em]">
+            <p className="text-lg leading-relaxed text-slate-50">
               {state.caption.text}
             </p>
           </div>
         </div>
       )}
 
-      {/* Animated Chute AI Cursor */}
-      {state.cursor.visible && (
-        <div
-          className="fixed top-0 left-0 transition-transform duration-150 ease-out"
-          style={{
-            transform: `translate3d(${state.cursor.x}px, ${state.cursor.y}px, 0)`,
-          }}
-        >
-          {state.cursor.clicking && (
-            <div
-              className="absolute w-10 h-10 rounded-full border-2 animate-cursor-ripple"
-              style={{ borderColor: ringColor }}
-            />
-          )}
-          <svg width="26" height="26" viewBox="0 0 24 24" className="drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]">
-            <path
-              d="M4 3L19 12L12 13.8L9.2 20.5L4 3Z"
-              fill="#38bdf8"
-              stroke="#0f172a"
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <div className="ml-4 -mt-1 px-2 py-0.5 rounded-full bg-slate-950/90 border border-sky-400/60 text-[10px] font-semibold text-sky-200 whitespace-nowrap shadow">
-            Chute{state.cursor.label ? ` · ${state.cursor.label}` : ''}
-          </div>
-        </div>
-      )}
+      {/* The tip of the arrow is at the origin, so it points at exactly the pixel that gets clicked. */}
+      <div className="chute-cursor" data-visible={cursor.visible} style={{ transform: `translate3d(${cursor.x}px, ${cursor.y}px, 0)` }}>
+        {cursor.visible && cursor.clicking && <span key={`${cursor.x},${cursor.y}`} className="chute-cursor-ripple" />}
+        <svg width="34" height="36" viewBox="0 0 34 36" aria-hidden="true">
+          <defs>
+            <linearGradient id="chute-cursor-fill" x1="4" y1="2" x2="22" y2="30" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stopColor="#7ea2ff" />
+              <stop offset="1" stopColor="#1f5eff" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M2 4.2C1.4 2.6 2.9 1.2 4.4 1.9L27.6 12.6C29.4 13.4 29.2 16 27.3 16.5L17.6 19.1C17 19.3 16.5 19.7 16.2 20.3L11.8 29.2C10.9 31 8.3 30.8 7.7 28.9Z"
+            fill="url(#chute-cursor-fill)"
+            stroke="#f4f5f7"
+            strokeWidth="2.25"
+            strokeLinejoin="round"
+          />
+        </svg>
+        {cursor.label && <span className="chute-cursor-label">{cursor.label}</span>}
+      </div>
     </div>
   );
 };

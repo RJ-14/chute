@@ -54,10 +54,12 @@ jobs:
           XDG_SESSION_TYPE: x11
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -yqq xvfb openbox xdotool xclip x11-utils at-spi2-core python3-gi gir1.2-atspi-2.0 libgtk-3-bin dbus-x11
+          sudo apt-get install -yqq xvfb openbox picom xdotool xclip x11-utils at-spi2-core python3-gi gir1.2-atspi-2.0 libgtk-3-bin dbus-x11
           dbus-run-session -- xvfb-run -s "-screen 0 1280x800x24" bash -c '
             gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
-            openbox & sleep 1
+            openbox &
+            # Draws transparent windows, as every normal desktop does; without it Chute covers the screen in black.
+            picom --backend xrender --config /dev/null & sleep 2
             node tests/live/run.mjs'
       - uses: actions/upload-artifact@v7
         if: always()

@@ -37,11 +37,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   guardrailsEnabled: true,
   confirmRisky: true,
   setupDone: false,
+  tour: 'new',
+  askedLater: [],
   voiceFeedback: true,
   liveCaptionsEnabled: true,
   hudLevel: 'full',
   orbStyle: 'chute-pilot',
-  autoOrbMode: true,
+  autoOrbMode: false,
+  barPosition: null,
   ttsProvider: 'edge-neural',
   ttsVoice: 'en-US-EmmaMultilingualNeural',
   ttsRate: 1.05,
@@ -300,7 +303,11 @@ export class LocalStore {
       const row = stmt.getAsObject() as { value_json?: string };
       if (row.value_json) {
         try {
-          merged = { ...DEFAULT_SETTINGS, ...JSON.parse(row.value_json) };
+          const saved = JSON.parse(row.value_json) as Partial<AppSettings>;
+          merged = { ...DEFAULT_SETTINGS, ...saved };
+          if (saved.tour === undefined) merged.tour = saved.setupDone ? 'news' : 'new';
+          // Up to 0.6.0 hiding the bar during a task was the default, and saved as if it had been chosen.
+          if (saved.barPosition === undefined) merged.autoOrbMode = DEFAULT_SETTINGS.autoOrbMode;
         } catch {
           merged = { ...DEFAULT_SETTINGS };
         }

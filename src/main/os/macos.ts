@@ -1,5 +1,5 @@
 import { A11ySnapshot, ComputerAction, OSCapabilities } from '../../shared/types';
-import { NativeCapture, NativeCaptureRequest, OSDriver, OSPermissions, ScreenFingerprint } from './driver';
+import { NativeCapture, NativeCaptureRequest, OSDriver, OSPermissions, ScreenFingerprint, ScreenWindow } from './driver';
 import { resolveNativeAsset } from './nativeAssets';
 import { executeViaWorker, failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
 import { NativeWorkerClient } from './workerClient';
@@ -41,6 +41,10 @@ export class MacOSDriver implements OSDriver {
     } catch (err) {
       return failedSnapshot('darwin', err, start);
     }
+  }
+
+  async listWindows(): Promise<ScreenWindow[]> {
+    return this.worker.send<ScreenWindow[]>({ op: 'windows' }, 1000);
   }
 
   async fingerprint(): Promise<ScreenFingerprint> {

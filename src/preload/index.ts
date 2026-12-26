@@ -31,6 +31,10 @@ const CHANNELS = {
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   SESSION_UNDO: 'chute:session:undo',
+  RULES_LIST: 'chute:rules:list',
+  RULES_SAVE: 'chute:rules:save',
+  RULES_REMOVE: 'chute:rules:remove',
+  RULES_SUGGESTION: 'chute:rules:suggestion',
   SHORTCUTS_LIST: 'chute:shortcuts:list',
   SHORTCUTS_SAVE: 'chute:shortcuts:save',
   SHORTCUTS_DELETE: 'chute:shortcuts:delete',
@@ -114,7 +118,11 @@ const api: ChuteBridgeAPI = {
   answerQuestion: (questionId: string, answer: string) =>
     ipcRenderer.invoke(CHANNELS.SESSION_ANSWER_QUESTION, questionId, answer),
   interrupt: () => ipcRenderer.invoke(CHANNELS.SESSION_INTERRUPT),
-  undoLastRun: () => ipcRenderer.invoke(CHANNELS.SESSION_UNDO),
+  undoLastRun: (changeId?: string) => ipcRenderer.invoke(CHANNELS.SESSION_UNDO, changeId),
+  listRules: () => ipcRenderer.invoke(CHANNELS.RULES_LIST),
+  saveRule: (rule) => ipcRenderer.invoke(CHANNELS.RULES_SAVE, rule),
+  removeRule: (id: string) => ipcRenderer.invoke(CHANNELS.RULES_REMOVE, id),
+  answerRuleSuggestion: (id: string, yes: boolean) => ipcRenderer.invoke(CHANNELS.RULES_SUGGESTION, id, yes),
   listShortcuts: () => ipcRenderer.invoke(CHANNELS.SHORTCUTS_LIST),
   saveShortcut: (req: { name: string; sessionId: string; prompt: string }) =>
     ipcRenderer.invoke(CHANNELS.SHORTCUTS_SAVE, req),

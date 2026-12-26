@@ -1,10 +1,12 @@
 import type { BrowserWindow, Rectangle } from 'electron';
-import { HudDisplayLevel } from '../shared/types';
+import { BarPosition, HudDisplayLevel } from '../shared/types';
 
-/** The window hugs the orb: its centre is this far from the left and the bottom edge, as an orb and as a bar. */
-export const ORB_WINDOW = 104;
-export const BAR_WIDTH = 760;
-const BAR_HEIGHT = 104;
+/**
+ * The window hugs the orb: as an orb it is this large, and as a bar the orb and the input sit in a row this high.
+ * styles.css draws at 15/13 of its written sizes (--ui-scale), so 104 there is 120 here.
+ */
+export const ORB_WINDOW = 120;
+export const BAR_WIDTH = 880;
 const GLIDE_MS = 460;
 
 export const isOrb = (level: HudDisplayLevel): boolean => level === 'edge-pill';
@@ -12,18 +14,24 @@ export const isOrb = (level: HudDisplayLevel): boolean => level === 'edge-pill';
 /** Scaled displays can be a pixel off, so no exact comparison. */
 const isOrbSized = (b: Rectangle): boolean => b.width < ORB_WINDOW * 2;
 
-interface Corner {
-  left: number;
-  bottom: number;
-}
+const homeRow = (wa: Rectangle): BarPosition => ({ x: Math.round(wa.x + (wa.width - BAR_WIDTH) / 2), y: wa.y, edge: 'top' });
+
+const between = (min: number, value: number, max: number): number => Math.max(min, Math.min(value, max));
+
+/** A display can have become smaller or have been unplugged since the position was saved. */
+const fit = (row: BarPosition, wa: Rectangle): BarPosition => ({
+  ...row,
+  x: between(wa.x, row.x, wa.x + wa.width - BAR_WIDTH),
+  y: between(wa.y, row.y, wa.y + wa.height - ORB_WINDOW),
+});
 
 /**
- * Places Chute's window. Everything is anchored at the bottom left, where the orb sits: the bar can grow
- * upwards and shrink to the orb without the orb moving a pixel, and only then does it glide to its corner.
+ * Places Chute's window. What has a place is the row with the orb and the input: panels grow away from it,
+ * downwards in the upper half of the screen and upwards in the lower half. So the bar can grow and shrink to
+ * the orb without the orb moving a pixel, and only then does it glide to its corner.
  */
 export class HudPlacement {
-  private corner?: Corner;
-  private barHeight = BAR_HEIGHT;
+  private barHeight = ORB_WINDOW;
   private last?: Rectangle;
   private timer?: NodeJS.Timeout;
   private finishGlide?: () => void;
@@ -32,11 +40,17 @@ export class HudPlacement {
     private readonly win: BrowserWindow,
     private readonly workAreaFor: (bounds: Rectangle) => Rectangle,
     private readonly reducedMotion: () => boolean,
-  ) {}
+    /** Where the user put the row; null as long as it was never moved. */
+    private row: BarPosition | null,
+    private readonly onMoved: (row: BarPosition | null) => void,
+  ) {
+    this.last = win.getBounds();
+  }
 
-  static initialBounds(level: HudDisplayLevel, wa: Rectangle): Rectangle {
+  static initialBounds(level: HudDisplayLevel, wa: Rectangle, saved: BarPosition | null): Rectangle {
     if (isOrb(level)) return orbHome(wa);
-    return { x: Math.round(wa.x + (wa.width - BAR_WIDTH) / 2), y: wa.y + wa.height - BAR_HEIGHT, width: BAR_WIDTH, height: BAR_HEIGHT };
+    const { x, y } = fit(saved ?? homeRow(wa), wa);
+    return { x, y, width: BAR_WIDTH, height: ORB_WINDOW };
   }
 
   /** Resolves when the window has arrived, so the page knows when to unroll the bar. */
@@ -45,51 +59,76 @@ export class HudPlacement {
     const now = this.win.getBounds();
     const wa = this.workAreaFor(now);
     if (isOrb(level)) {
-      if (isOrbSized(now)) return this.glide(orbHome(wa));
-      this.corner = this.barCorner(now, wa);
-      this.place({ x: now.x, y: now.y + now.height - ORB_WINDOW, width: ORB_WINDOW, height: ORB_WINDOW });
+      if (!isOrbSized(now)) {
+        this.userMoved();
+        const { x, y } = this.rowIn(wa);
+        this.place({ x, y, width: ORB_WINDOW, height: ORB_WINDOW });
+      }
       return this.glide(orbHome(wa));
     }
     if (!isOrbSized(now)) return undefined;
-    const corner = this.fit(this.corner, wa);
-    await this.glide({ x: corner.left, y: corner.bottom - ORB_WINDOW, width: ORB_WINDOW, height: ORB_WINDOW });
-    this.place(this.barBounds(corner, wa));
+    // The bar may live on another display than the corner the orb is in.
+    const target = this.row ? this.workAreaFor({ ...this.row, width: BAR_WIDTH, height: ORB_WINDOW }) : wa;
+    const { x, y } = this.rowIn(target);
+    await this.glide({ x, y, width: ORB_WINDOW, height: ORB_WINDOW });
+    this.place(this.barBounds(target));
     return undefined;
   }
 
-  /** Follows the height of the bar's content; the bottom stays where the user put it. */
+  /** Follows the height of the bar's content; the row stays where the user put it. */
   setBarHeight(height: number): void {
-    this.barHeight = Math.max(BAR_HEIGHT, Math.ceil(height));
+    const now = this.win.getBounds();
+    if (!this.timer && !isOrbSized(now)) this.userMoved();
+    this.barHeight = Math.max(ORB_WINDOW, Math.ceil(height));
+    if (this.timer || isOrbSized(now)) return;
+    this.place(this.barBounds(this.workAreaFor(now)));
+    this.chooseEdge();
+  }
+
+  /** Call when the window has moved: remembers the place if it was the user who moved it. */
+  userMoved(): void {
     const now = this.win.getBounds();
     if (this.timer || isOrbSized(now)) return;
+    if (this.last && now.x === this.last.x && now.y === this.last.y) return;
     const wa = this.workAreaFor(now);
-    this.corner = this.barCorner(now, wa);
-    this.place(this.barBounds(this.corner, wa));
+    const edge = this.row?.edge ?? 'top';
+    this.last = now;
+    this.row = fit({ x: now.x, y: edge === 'top' ? now.y : now.y + now.height - ORB_WINDOW, edge }, wa);
+    if (!this.chooseEdge()) this.onMoved(this.row);
+  }
+
+  /** Back to the top centre of the display it is on. */
+  reset(): void {
+    this.row = null;
+    const now = this.win.getBounds();
+    if (!isOrbSized(now)) this.place(this.barBounds(this.workAreaFor(now)));
+    this.onMoved(null);
   }
 
   dispose(): void {
     this.stopGlide();
   }
 
-  private barCorner(now: Rectangle, wa: Rectangle): Corner {
-    const untouched = this.last && now.x === this.last.x && now.y === this.last.y && now.height === this.last.height;
-    // A tall panel may have pushed the bar down; only a drag by the user changes where it belongs.
-    if (untouched && this.corner) return this.corner;
-    return this.fit({ left: now.x, bottom: now.y + now.height }, wa);
+  /** Only while nothing is unfolded: then both ways look the same and nothing jumps. */
+  private chooseEdge(): boolean {
+    if (!this.row || this.barHeight > ORB_WINDOW) return false;
+    const wa = this.workAreaFor(this.win.getBounds());
+    const edge = this.row.y + ORB_WINDOW / 2 < wa.y + wa.height / 2 ? 'top' : 'bottom';
+    if (edge === this.row.edge) return false;
+    this.row = { ...this.row, edge };
+    this.onMoved(this.row);
+    return true;
   }
 
-  private fit(corner: Corner | undefined, wa: Rectangle): Corner {
-    const home = { left: Math.round(wa.x + (wa.width - BAR_WIDTH) / 2), bottom: wa.y + wa.height };
-    if (!corner) return home;
-    return {
-      left: Math.max(wa.x, Math.min(corner.left, wa.x + wa.width - BAR_WIDTH)),
-      bottom: Math.max(wa.y + BAR_HEIGHT, Math.min(corner.bottom, wa.y + wa.height)),
-    };
+  private rowIn(wa: Rectangle): BarPosition {
+    return fit(this.row ?? homeRow(wa), wa);
   }
 
-  private barBounds(corner: Corner, wa: Rectangle): Rectangle {
+  private barBounds(wa: Rectangle): Rectangle {
+    const { x, y, edge } = this.rowIn(wa);
     const height = Math.min(this.barHeight, wa.height);
-    return { x: corner.left, y: Math.max(wa.y, corner.bottom - height), width: BAR_WIDTH, height };
+    const top = edge === 'top' ? y : y + ORB_WINDOW - height;
+    return { x, y: between(wa.y, top, wa.y + wa.height - height), width: BAR_WIDTH, height };
   }
 
   private place(bounds: Rectangle): void {

@@ -1,3 +1,4 @@
+import type { RuleSuggestion } from './rules';
 export type ExecutionModeId = 'hybrid' | 'live-stream' | 'fast-path';
 
 export type ProviderId =
@@ -109,6 +110,8 @@ export interface A11yNode {
 }
 
 export interface OpenWindowInfo {
+  /** A rule of the user hides it; the title is left out. */
+  hidden?: boolean;
   title: string;
   processName: string;
   bounds?: BoundingBox;
@@ -134,6 +137,8 @@ export interface ScreenGeometry {
 }
 
 export interface A11ySnapshot {
+  /** A rule of the user hides this app: there is nothing here but its name. */
+  hidden?: boolean;
   platform: OSPlatform;
   windowTitle: string;
   processName: string;
@@ -253,7 +258,7 @@ export interface AgentQuestion {
   suggestions: string[];
   createdAt: number;
   approval?: {
-    risk: 'send' | 'publish' | 'pay' | 'delete';
+    risk: 'send' | 'publish' | 'pay' | 'delete' | 'signin' | 'act';
     /** The app it happens in. */
     app?: string;
     /** The text that is about to go out; the user can change it. */
@@ -272,7 +277,19 @@ export interface TaskShortcut {
   lastRunAt?: number;
 }
 
+/** One thing a task changed, as part of the sentence "Chute …". */
+export interface RunChange {
+  id: string;
+  text: string;
+  undoable: boolean;
+  /** Why it cannot be taken back. */
+  why?: string;
+  undone?: boolean;
+}
+
 export interface UndoResult {
+  /** How things stand after undoing. */
+  changes?: RunChange[];
   ok: boolean;
   /** What was put back, or what could not be. */
   message: string;
@@ -352,6 +369,14 @@ export interface OverlayAnnotation {
 }
 
 export type HudDisplayLevel = 'full' | 'compact' | 'edge-pill';
+
+/** Where the user put the bar: the top left of the row with the orb and the input, and the side it hangs from. */
+export interface BarPosition {
+  x: number;
+  y: number;
+  /** Panels unfold away from this edge of the screen. */
+  edge: 'top' | 'bottom';
+}
 
 export type OrbStyleId =
   | 'chute-pilot'
@@ -567,11 +592,18 @@ export interface AppSettings {
   confirmRisky: boolean;
   /** The first-run check of permissions, microphone and model has been completed or skipped. */
   setupDone: boolean;
+  /** new: show the tour; news: one line on what changed; done: neither. */
+  tour: 'new' | 'news' | 'done';
+  /** Questions answered with "Not now"; they are not asked again. */
+  askedLater: string[];
   voiceFeedback: boolean;
   liveCaptionsEnabled: boolean;
   hudLevel: HudDisplayLevel;
   orbStyle: OrbStyleId;
+  /** Roll up into the orb during a task. */
   autoOrbMode: boolean;
+  /** null: the top centre. */
+  barPosition: BarPosition | null;
   ttsProvider: TtsProviderId;
   ttsVoice: string;
   ttsRate: number;
@@ -714,6 +746,8 @@ export interface SessionStreamEvent {
   app?: string;
   /** What `undo` can put back once this run has finished. */
   undoable?: string[];
+  /** Something the user's answers have taught; shown once, with the result. */
+  suggestion?: RuleSuggestion;
   /** The run was simulated. */
   dryRun?: boolean;
   /** Something to say aloud right away, while the run continues. */

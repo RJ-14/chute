@@ -215,7 +215,7 @@ if (exe) {
     await js(`(async () => {
       await window.chute.configureProvider({ id: 'custom-openai', model: 'scripted-vision', baseUrl: 'http://127.0.0.1:${port}/v1' });
       await window.chute.setFailoverChain([{ providerId: 'custom-openai', model: 'scripted-vision', enabled: true }]);
-      await window.chute.updateSettings({ activeProvider: 'custom-openai', dryRun: ${observeOnly}, voiceFeedback: false, autoUpdateEnabled: false, analyticsEnabled: false, mcpServerEnabled: false, verifierEnabled: false, setupDone: true, confirmRisky: false, autoOrbMode: false });
+      await window.chute.updateSettings({ activeProvider: 'custom-openai', dryRun: ${observeOnly}, voiceFeedback: false, autoUpdateEnabled: false, analyticsEnabled: false, mcpServerEnabled: false, verifierEnabled: false, setupDone: true, tour: 'done', confirmRisky: false, autoOrbMode: false });
     })()`);
     // As after a restart: the page reads its settings afresh.
     await js('window.before = true; setTimeout(() => location.reload(), 30)');
@@ -286,9 +286,21 @@ if (exe) {
     const access = await js('window.chute.getPermissions()');
     if (!process.env.CI && !process.env.CHUTE_NEEDS_SCREEN && !access.screen) return console.log('        skipped: no Screen Recording permission here');
     const image = modelCalls[0]?.image;
-    expect(image?.startsWith('data:image/jpeg;base64,') && image.length > 10_000, `image=${String(image).slice(0, 40)} length=${image?.length}`);
+    expect(image?.startsWith('data:image/jpeg;base64,'), `image=${String(image).slice(0, 40)}`);
     fs.mkdirSync('test-results', { recursive: true });
     fs.writeFileSync(`test-results/model-view-${process.platform}.jpg`, Buffer.from(image.split(',')[1], 'base64'));
+    // The test window is white. A picture of only Chute's own overlay, or a black one, is not a view of the screen.
+    const white = await js(`(async () => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(image.split(',')[1])}), (c) => c.charCodeAt(0));
+      const picture = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+      const canvas = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+      canvas.drawImage(picture, 0, 0);
+      const { data } = canvas.getImageData(0, 0, picture.width, picture.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 240 && data[i + 1] > 240 && data[i + 2] > 240) count++;
+      return count / (data.length / 4);
+    })()`);
+    expect(white > 0.02, `the test window is not in the picture: ${(white * 100).toFixed(2)}% is white`);
   });
   socket?.close();
 } else if (process.env.CI) {

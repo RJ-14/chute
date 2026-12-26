@@ -1,85 +1,52 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  BookOpen,
-  Globe,
   Sparkles,
   Download,
-  Upload,
-  Copy,
-  Trash2,
   Search,
-  Check,
   FileDown,
 } from 'lucide-react';
 import { ChuteSkill, SkillCategory } from '../../shared/types';
 
 interface SkillsLibraryPanelProps {
-  skills: ChuteSkill[];
+  only: 'hub' | 'learn';
   hubSkills: ChuteSkill[];
   hubLoading: boolean;
   learningApp: boolean;
-  onToggleSkill: (id: string, enabled: boolean) => void;
-  onDeleteSkill: (id: string) => void;
   onLearnApp: (appName?: string, goalHint?: string) => Promise<void>;
-  onExportSkill: (id: string) => Promise<string>;
   onImportSkill: (jsonText: string) => Promise<void>;
   onSearchHub: (query?: string, category?: SkillCategory | 'all') => Promise<void>;
-  onPublishToHub: (id: string) => Promise<void>;
   onInstallHubSkill: (skill: ChuteSkill) => Promise<void>;
 }
 
 export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
-  skills,
+  only,
   hubSkills,
   hubLoading,
   learningApp,
-  onToggleSkill,
-  onDeleteSkill,
   onLearnApp,
-  onExportSkill,
   onImportSkill,
   onSearchHub,
-  onPublishToHub,
   onInstallHubSkill,
 }) => {
-  const [subTab, setSubTab] = useState<'local' | 'hub' | 'learn'>('local');
   const [hubQuery, setHubQuery] = useState('');
   const [hubCategory, setHubCategory] = useState<SkillCategory | 'all'>('all');
   const [appNameInput, setAppNameInput] = useState('');
   const [goalHintInput, setGoalHintInput] = useState('');
   const [importJson, setImportJson] = useState('');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [publishedId, setPublishedId] = useState<string | null>(null);
   const hubAutoFetchedRef = useRef(false);
 
   useEffect(() => {
-    if (subTab === 'hub' && !hubAutoFetchedRef.current && hubSkills.length === 0) {
+    if (only === 'hub' && !hubAutoFetchedRef.current && hubSkills.length === 0) {
       hubAutoFetchedRef.current = true;
       void onSearchHub('', 'all');
     }
-  }, [subTab, hubSkills.length, onSearchHub]);
-
-  const handleCopyExport = async (id: string) => {
-    const json = await onExportSkill(id);
-    if (json && navigator.clipboard) {
-      await navigator.clipboard.writeText(json).catch(() => {});
-    }
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1600);
-  };
-
-  const handlePublish = async (id: string) => {
-    await onPublishToHub(id);
-    setPublishedId(id);
-    setTimeout(() => setPublishedId(null), 1800);
-  };
+  }, [only, hubSkills.length, onSearchHub]);
 
   const handleLearnSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await onLearnApp(appNameInput.trim() || undefined, goalHintInput.trim() || undefined);
     setAppNameInput('');
     setGoalHintInput('');
-    setSubTab('local');
   };
 
   const handleImportSubmit = async (e: React.FormEvent) => {
@@ -87,128 +54,12 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
     if (!importJson.trim()) return;
     await onImportSkill(importJson.trim());
     setImportJson('');
-    setSubTab('local');
   };
 
   return (
     <div className="panel-stack">
-      {/* Sub-navigation */}
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setSubTab('local')}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium ${
-            subTab === 'local'
-              ? 'bg-slate-800 text-sky-300 border-transparent'
-              : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
-          }`}
-        >
-          <BookOpen className="w-3 h-3" />
-          Installed ({skills.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('hub')}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium ${
-            subTab === 'hub'
-              ? 'bg-slate-800 text-emerald-300 border-transparent'
-              : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
-          }`}
-        >
-          <Globe className="w-3 h-3" />
-          Find more
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('learn')}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium ${
-            subTab === 'learn'
-              ? 'bg-slate-800 text-sky-300 border-transparent'
-              : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
-          }`}
-        >
-          <Sparkles className="w-3 h-3" />
-          Learn or import
-        </button>
-      </div>
-
-      {/* Local Skills Library */}
-      {subTab === 'local' && (
-        <div className="space-y-1.5">
-          {skills.map((skill) => (
-            <div
-              key={skill.id}
-              className={`bg-slate-900/80 border rounded-xl px-3 py-2 space-y-1 transition-opacity ${
-                skill.enabled ? 'border-slate-800' : 'border-slate-900 opacity-55'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <input
-                    type="checkbox"
-                    aria-label={`Enable ${skill.name}`}
-                    checked={skill.enabled}
-                    onChange={(e) => onToggleSkill(skill.id, e.target.checked)}
-                    className="accent-sky-500 cursor-pointer"
-                  />
-                  <span className="font-semibold text-slate-100 truncate">{skill.name}</span>
-                  <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">
-                    {skill.appName}
-                  </span>
-                  <span className="text-xs font-mono px-1 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800">
-                    {skill.category}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    title="Copy portable Skill JSON"
-                    onClick={() => handleCopyExport(skill.id)}
-                    className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
-                  >
-                    {copiedId === skill.id ? <Check className="w-3 h-3 text-slate-400" /> : <Copy className="w-3 h-3" />}
-                  </button>
-                  <button
-                    type="button"
-                    title="Share this skill to the Community Skill Hub"
-                    onClick={() => handlePublish(skill.id)}
-                    className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs"
-                  >
-                    {publishedId === skill.id ? <Check className="w-3 h-3" /> : <Upload className="w-3 h-3" />}
-                    {publishedId === skill.id ? 'Shared' : 'Share'}
-                  </button>
-                  {skill.source !== 'builtin' && (
-                    <button
-                      type="button"
-                      title="Delete skill"
-                      onClick={() => onDeleteSkill(skill.id)}
-                      className="p-1 rounded bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="text-xs text-slate-400 leading-snug">{skill.description}</div>
-              {skill.shortcuts.length > 0 && (
-                <div className="flex flex-wrap gap-1 pt-0.5">
-                  {skill.shortcuts.slice(0, 5).map((sc, i) => (
-                    <span
-                      key={i}
-                      className="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-950/90 border border-slate-800 text-slate-300"
-                    >
-                      {sc.keys}: {sc.action}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
       {/* Community Skill Hub Discovery (Cloudflare D1) */}
-      {subTab === 'hub' && (
+      {only === 'hub' && (
         <div className="space-y-2">
           <form
             onSubmit={(e) => {
@@ -289,7 +140,7 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
       )}
 
       {/* Learn Active App & Import JSON */}
-      {subTab === 'learn' && (
+      {only === 'learn' && (
         <div className="grid grid-cols-2 gap-2.5">
           <form onSubmit={handleLearnSubmit} className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 space-y-2">
             <div className="font-semibold text-slate-100 flex items-center gap-1.5">
@@ -297,7 +148,7 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
               Learn an app
             </div>
             <p className="text-xs text-slate-400 leading-snug">
-              Inspects the active window's UI tree &amp; screen to synthesize a reusable skill with shortcuts &amp; landmarks.
+              Chute looks at the app in front and writes down how it works.
             </p>
             <input
               type="text"
@@ -318,7 +169,7 @@ export const SkillsLibraryPanel: React.FC<SkillsLibraryPanelProps> = ({
               disabled={learningApp}
               className="w-full py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-white font-semibold"
             >
-              {learningApp ? 'Learning App UI...' : 'Learn & Save Skill'}
+              {learningApp ? 'Learning' : 'Learn this app'}
             </button>
           </form>
 

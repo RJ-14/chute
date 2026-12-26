@@ -49,7 +49,7 @@ Inspired by real-time multimodal desktop agents like OpenAI's Skydive, **Chute**
 ## 🚀 Features
 
 ### ⚡ 3-Way Speed-of-Thought Mode Selector
-Switch execution methods instantaneously under **Behaviour** or with **`Ctrl/Cmd+Shift+M`**:
+Switch execution methods instantaneously in the sentence “It looks at …” (menu button) or with **`Ctrl/Cmd+Shift+M`**:
 | Mode | How It Works | Best For |
 |---|---|---|
 | **Hybrid Turbo** *(Default)* | Speculatively inspects the OS Accessibility Tree while streaming adaptive screen frames when visual context is needed. | Fastest accuracy across browsers, IDEs, and desktop apps. |
