@@ -50,7 +50,7 @@ describe('signing in', () => {
   it('a wrong password is tried once and ends the task', async () => {
     await start({ window: loginPage(), logins: [{ kind: 'login', title: 'Example', username: 'ada', password: 'old password', sites: [{ host: 'example.com' }] }], plans: [SIGN_IN, SIGN_IN, DONE] });
     const res = await sim.run();
-    expect(res).toMatchObject({ incomplete: true, notSignedIn: 'The password was not accepted.' });
+    expect(res).toMatchObject({ incomplete: true, notSignedIn: 'The password was not accepted.', answerText: 'The password was not accepted.' });
     expect(typed().filter((t) => t.text === 'old password')).toHaveLength(1);
     expect(sim.plans()).toHaveLength(1);
   });

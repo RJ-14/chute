@@ -1554,9 +1554,10 @@ export class SessionOrchestrator {
 
       const incomplete = !finished && !lastPlanAnswer?.startsWith('Cancelled');
       const baseAnswer =
-        incomplete && failedSteps < MAX_FAILED_STEPS
+        notSignedIn ??
+        (incomplete && failedSteps < MAX_FAILED_STEPS
           ? `Stopped after ${stepsExecuted} steps without finishing. Last: ${lastPlanAnswer || lastPlanSummary}`
-          : laterAnswer || lastPlanAnswer || lastPlanSummary;
+          : laterAnswer || lastPlanAnswer || lastPlanSummary);
       const finalAnswer =
         savedFiles.length > 0
           ? `${baseAnswer} (Saved to: ${savedFiles[savedFiles.length - 1]})`
