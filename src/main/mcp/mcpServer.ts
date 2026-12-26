@@ -17,6 +17,9 @@ interface JsonRpcRequest {
   params?: Record<string, unknown>;
 }
 
+/** What the user agreed to on the card of an automation is not for another program to change. */
+const NOT_YOURS = 'Chute is running an automation of the user. Only the user can change or stop it.';
+
 const CHUTE_MCP_TOOLS = [
   {
     name: 'chute_run_command',
@@ -322,6 +325,7 @@ export class ChuteMcpServer {
         if (!prompt) throw new Error('prompt is required');
         const res = await this.orchestrator.runCommand({
           prompt,
+          origin: { kind: 'program' },
           mode: args.mode as ExecutionModeId | undefined,
           // Another program may ask for a preview, never for the opposite.
           dryRun: args.dryRun === true || undefined,
@@ -330,12 +334,14 @@ export class ChuteMcpServer {
       }
 
       case 'chute_steer': {
+        if (this.orchestrator.automating) throw new Error(NOT_YOURS);
         const instruction = String(args.instruction || '').trim();
         const queued = this.orchestrator.queueSteering(instruction, Boolean(args.interruptCurrent));
         return ok({ ok: queued, queued });
       }
 
       case 'chute_interrupt':
+        if (this.orchestrator.automating) throw new Error(NOT_YOURS);
         return ok({ ok: this.orchestrator.interrupt() });
 
       case 'chute_inspect_ui': {
@@ -348,6 +354,7 @@ export class ChuteMcpServer {
         if (!action || typeof action !== 'object' || !('type' in action)) {
           throw new Error('Valid ComputerAction object is required in "action"');
         }
+        if (action.type === 'automate' || action.type === 'power') throw new Error('Only the user can ask for this.');
         const settings = this.store.getSettings();
         const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
         if (!guardrail.allowed) throw new Error(guardrail.reason);

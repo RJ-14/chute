@@ -12,6 +12,8 @@ export interface Verdict {
   reason?: string;
   risk?: Risk;
   recipient?: string;
+  /** A rule of the user decided this, not the general setting. */
+  ruled?: boolean;
   /** Repeated approval of this may become a rule. */
   learnable: boolean;
 }
@@ -101,7 +103,7 @@ export class RuleBook {
     const stranger = ability === 'send' && recipient !== undefined && !this.cases()[keyOf(risk.kind, place, recipient)];
     let answer: RuleAnswer = rule?.answer ?? (careful ? 'ask' : 'yes');
     if (rule?.answer === 'yes' && careful && (always || (stranger && !rule.recipient))) answer = 'ask';
-    return { answer, place, ability, risk, recipient, learnable: !always };
+    return { answer, place, ability, risk, recipient, learnable: !always, ruled: rule !== undefined };
   }
 
   /** Remembers how an approval went: what kind of action, where and to whom. Never what it said. */

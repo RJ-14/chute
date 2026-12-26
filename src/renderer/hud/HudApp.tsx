@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CHECK_FIRST } from '../../shared/automation';
 import { ChuteOrb } from '../components/ChuteOrb';
 import { QuestionCard } from '../components/QuestionCard';
 import { Panel, PanelKeys } from '../panels/Panel';
@@ -6,6 +7,8 @@ import { useChuteStore } from '../store/useChuteStore';
 import { CommandRow } from './CommandRow';
 import { RunCard } from './RunCard';
 import { AskLater, useAskLater } from './AskLater';
+import { AutomationCard } from './AutomationCard';
+import { EventCard, firstCard } from './EventCard';
 import { NoticeCard } from './NoticeCard';
 import { Tour } from './Tour';
 import { useVoiceInput } from './useVoiceInput';
@@ -19,9 +22,9 @@ const MARGIN = 20 * (15 / 13);
  */
 export const HudApp: React.FC = () => {
   const {
-    settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice,
+    settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice, cards: said, proposals,
     hydrate, setHudLevel, setExpandedPanel, answerQuestion, interrupt,
-    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings,
+    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations,
   } = useChuteStore();
   const [input, setInput] = useState('');
   const [showSteps, setShowSteps] = useState(false);
@@ -35,6 +38,9 @@ export const HudApp: React.FC = () => {
   const isOrb = morph === 'orb' || morph === 'opening';
   const busy = status === 'thinking' || status === 'acting';
   const edge = settings.barPosition?.edge ?? 'top';
+  const event = firstCard(said);
+  const proposal = proposals[0];
+  const needsRoom = Boolean(pendingQuestion || event || proposal);
   const later = useAskLater(Boolean(input.trim()) || isListeningVoice);
 
   useEffect(() => {
@@ -43,6 +49,7 @@ export const HudApp: React.FC = () => {
       window.chute?.onSessionEvent(applyStreamEvent),
       window.chute?.onLocalModelProgress(applyLocalModelProgress),
       window.chute?.onUpdateStatus?.(applyUpdateStatus),
+      window.chute?.onAutomationsChanged?.(applyAutomations),
       window.chute?.onSettingsUpdated?.((s) => {
         applySettings(s);
         // Opened with the shortcut or from the menu: ready to type.
@@ -50,7 +57,7 @@ export const HudApp: React.FC = () => {
       }),
     ];
     return () => off.forEach((fn) => fn?.());
-  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings]);
+  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations]);
 
   // The window follows the height of the bar: at once when it grows, a moment later when it shrinks.
   useEffect(() => {
@@ -78,16 +85,36 @@ export const HudApp: React.FC = () => {
     };
   }, [isOrb]);
 
+  // Only a page can see the battery, and only some computers have one.
+  useEffect(() => {
+    const ask = (navigator as { getBattery?: () => Promise<EventTarget & { level: number }> }).getBattery;
+    if (!ask || !window.chute?.reportBattery) return undefined;
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void ask.call(navigator).then((battery) => {
+      if (gone) return;
+      const tell = () => window.chute?.reportBattery(Math.round(battery.level * 100));
+      tell();
+      battery.addEventListener('levelchange', tell);
+      stop = () => battery.removeEventListener('levelchange', tell);
+    }, () => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+
   // A question needs room and an answer, so the orb unrolls for it and rolls up again afterwards.
   useEffect(() => {
-    if (pendingQuestion && settings.hudLevel === 'edge-pill') {
+    if (needsRoom && settings.hudLevel === 'edge-pill') {
       cameFromOrb.current = true;
       void setHudLevel('full');
-    } else if (!pendingQuestion && cameFromOrb.current) {
+    } else if (!needsRoom && cameFromOrb.current) {
       cameFromOrb.current = false;
-      if (busy) void setHudLevel('edge-pill');
+      // After a task the bar stays for its result.
+      if (busy || !run?.outcome) void setHudLevel('edge-pill');
     }
-  }, [pendingQuestion, settings.hudLevel, busy, setHudLevel]);
+  }, [needsRoom, settings.hudLevel, busy, run, setHudLevel]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -127,11 +154,13 @@ export const HudApp: React.FC = () => {
   );
   const cards = (
     <div key="cards" className="chute-cards">
-      {notice && !busy && <NoticeCard {...notice} />}
-      {settings.tour !== 'done' && !busy && !pendingQuestion && !later && <Tour edge={edge} />}
+      {event && <EventCard key={event.id} card={event} more={said.length - 1} />}
+      {proposal && !event && <AutomationCard key={proposal.id} proposal={proposal} />}
+      {notice && !busy && !proposal && <NoticeCard {...notice} />}
+      {settings.tour !== 'done' && !busy && !needsRoom && !later && <Tour edge={edge} />}
       {expandedPanel !== 'none' && <Panel filter={input} setFilter={setInput} inputRef={inputRef} onEdit={edit} keys={panelKeys} onEnterLabel={setEnterLabel} />}
       {pendingQuestion && <QuestionCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} />}
-      {expandedPanel === 'none' && !pendingQuestion && run && <RunCard showSteps={showSteps} asking={later === 'act'} />}
+      {expandedPanel === 'none' && !pendingQuestion && run && !(proposal && run.outcome?.text === CHECK_FIRST) && <RunCard showSteps={showSteps} asking={later === 'act'} />}
       {later && <AskLater what={later} />}
     </div>
   );

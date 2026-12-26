@@ -135,6 +135,26 @@ def all_windows():
     return result
 
 
+def running_apps():
+    """Names of the applications with a window, also a minimized one."""
+    if WAYLAND:
+        return sorted({app.get_name() or "" for app, _win, _states in frames()} - {""})
+    return sorted({w["app"] for w in x_windows()} - {""})
+
+
+def keeps_awake():
+    """Whether some program keeps the screen on, as a video does; None when the desktop does not tell."""
+    for service, path, method, flag in (
+        ("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager.IsInhibited", "uint32 8"),
+        ("org.kde.Solid.PowerManagement.PolicyAgent", "/org/kde/Solid/PowerManagement/PolicyAgent",
+         "org.kde.Solid.PowerManagement.PolicyAgent.HasInhibition", "uint32 4"),
+    ):
+        said = run("gdbus", "call", "--session", "--dest", service, "--object-path", path, "--method", method, flag)
+        if said:
+            return "true" in said
+    return None
+
+
 def rect(node):
     e = node.get_extents(Atspi.CoordType.SCREEN)
     return {"x": e.x, "y": e.y, "width": e.width, "height": e.height}
@@ -279,7 +299,8 @@ def find_app(cmd):
 
 
 OPS = {
-    "ping": lambda c: "pong", "inspect": inspect, "fingerprint": lambda c: fingerprint(), "windows": lambda c: all_windows(), "find_window": find_window, "find_app": find_app,
+    "ping": lambda c: "pong", "inspect": inspect, "fingerprint": lambda c: fingerprint(), "windows": lambda c: all_windows(),
+    "apps": lambda c: running_apps(), "awake": lambda c: keeps_awake(), "find_window": find_window, "find_app": find_app,
     "permissions": lambda c: {"accessibility": Atspi is not None, "screen": True, "detail": ATSPI_ERROR},
 }
 
