@@ -298,9 +298,183 @@ def find_app(cmd):
     return {"desktopId": min(hits)[1]} if hits else None
 
 
+BROWSER_PROGRAMS = {"chrome", "chromium", "chromium-browser", "msedge", "firefox", "firefox-esr", "brave", "opera", "vivaldi-bin"}
+# These run anybody's program, so what they are themselves says nothing.
+HOST_PROGRAMS = ("python", "perl", "ruby", "java", "node", "electron", "bash", "dash", "sh", "wine", "gjs", "mono", "dotnet", "xterm")
+
+
+class Large(Exception):
+    pass
+
+
+def program_of(pid):
+    """(program name, "system" when only root can change its file). Anything else has no maker we can trust."""
+    try:
+        path = os.readlink("/proc/%d/exe" % pid)
+        part, safe = path, True
+        while True:
+            info = os.stat(part)
+            if info.st_uid != 0 or info.st_mode & 0o022 and not info.st_mode & 0o1000:
+                safe = False
+            if part == "/":
+                break
+            part = os.path.dirname(part)
+        name = os.path.basename(path)
+        return name, "system" if safe and not name.startswith(HOST_PROGRAMS) else ""
+    except (OSError, ValueError):
+        return "", ""
+
+
+def address_of(node):
+    try:
+        return (node.get_document_attributes() or {}).get("DocURL") or node.get_document_attribute_value("URI") or ""
+    except Exception:  # noqa: BLE001 - not a document
+        return ""
+
+
+def look_at_fields():
+    """The window in front, its program, and its fields with the page and frame they are in. None without such a window."""
+    if WAYLAND or Atspi is None:
+        raise RuntimeError("Not available here")
+    front = next((w for w in x_windows() if w["active"]), None)
+    if front is None or front["pid"] in OWN_PIDS or not front["pid"]:
+        return None
+    window = None
+    for app, win, _states in frames():
+        if app.get_process_id() == front["pid"] and win.get_name() == front["title"]:
+            window = win
+    program, maker = program_of(front["pid"])
+    browser = maker == "system" and program in BROWSER_PROGRAMS
+    here = {"window": front["id"], "app": program, "name": front["app"], "publisher": maker, "browser": browser, "fields": [], "tops": []}
+    if window is None:
+        return here
+    start, visited = time.monotonic(), 0
+    # (node, place in the tree, address of the page, address of the frame, whether that is not certain)
+    queue = [(window, "", "", "", False)]
+    while queue:
+        node, place, top, frame, unclear = queue.pop(0)
+        visited += 1
+        if visited > 8000 or time.monotonic() - start > 2.5:
+            raise Large("The window is too large to look through")
+        try:
+            states = node.get_state_set()
+            if place and not states.contains(Atspi.StateType.SHOWING):
+                continue
+            raw = node.get_role_name()
+            if browser and raw == "document web":
+                address = address_of(node)
+                if not top:
+                    top = frame = address or "unknown:"
+                    here["tops"].append(top)
+                elif "firefox" in program:
+                    unclear = True  # not known for certain what Firefox tells here
+                elif address:
+                    frame = address
+                else:
+                    unclear = True
+            if raw in ("password text", "entry") and (top or not browser) and states.contains(Atspi.StateType.SENSITIVE):
+                here["fields"].append({
+                    "node": node, "ref": place, "name": (node.get_name() or node.get_description() or "")[:120], "kind": "password" if raw == "password text" else "text",
+                    "empty": not text_value(node, 1), "focused": states.contains(Atspi.StateType.FOCUSED), "bounds": rect(node),
+                    "where": (top, frame, unclear),
+                })
+            for i in range(min(node.get_child_count(), 400)):
+                child = node.get_child_at_index(i)
+                if child is not None:
+                    queue.append((child, "%s.%d" % (place, i), top, frame, unclear))
+        except Large:
+            raise
+        except Exception:  # noqa: BLE001 - widgets disappear while we look
+            continue
+    return here
+
+
+def identify_here():
+    here = look_at_fields()
+    if here is None:
+        return None
+    fields = here["fields"]
+    # One page at a time: the one with the cursor, else the one that asks for a password.
+    secret = next((f for f in fields if f["kind"] == "password"), None)
+    lead = next((f for f in fields if f["focused"]), None) or secret or (fields[0] if fields else None)
+    if lead and secret and not any(f["kind"] == "password" and f["where"] == lead["where"] for f in fields):
+        lead = secret
+    top, frame, unclear = lead["where"] if lead else ((here["tops"] or [""])[0], (here["tops"] or [""])[0], False)
+    here.update(top=top, frame=frame, disagree=unclear, fields=[f for f in fields if lead and f["where"] == lead["where"]])
+    return here
+
+
+def identify(cmd):
+    here = identify_here()
+    if here is None:
+        return None
+    app = {"name": here["name"], "id": here["app"], "browser": here["browser"]}
+    if here["publisher"]:
+        app["publisher"] = here["publisher"]
+    result = {"app": app, "fields": [{k: f[k] for k in ("ref", "kind", "name", "empty", "focused", "bounds")} for f in here["fields"][:60]]}
+    if here["browser"]:
+        result["page"] = {"top": here["top"], "frame": here["frame"]}
+    if here["disagree"]:
+        result["disagree"] = True
+    return result
+
+
+def type_key(*args, text=None):
+    # Text goes in through the input of the program: its arguments can be read by every other program.
+    return subprocess.run(["xdotool", *args], input=text, text=True, capture_output=True, timeout=3).returncode == 0
+
+
+def fill_secret(cmd):
+    """Types without the clipboard, and stops at the first character that would go somewhere else."""
+    stopped = {"typed": "stopped"}
+    try:
+        text, want, kind = cmd.get("text") or "", cmd.get("expect") or {}, "password" if cmd.get("password") else "text"
+        if not text or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            return stopped
+
+        def right(here):
+            return (here is not None and not here["disagree"] and here["app"] == want.get("app") and here["publisher"] == (want.get("publisher") or "")
+                    and here["browser"] == bool(want.get("top")) and (not here["browser"] or (here["top"], here["frame"]) == (want.get("top"), want.get("frame"))))
+
+        here = identify_here()
+        field = next((f for f in here["fields"] if f["ref"] == cmd.get("ref")), None) if right(here) else None
+        if field is None or field["kind"] != kind:
+            return stopped
+        node, window = field["node"], str(int(here["window"], 16))
+
+        def still():
+            if run("xdotool", "getactivewindow") != window:
+                return False
+            node.clear_cache_single()
+            return node.get_state_set().contains(Atspi.StateType.FOCUSED) and (node.get_role_name() == "password text") == (kind == "password")
+
+        if not still():
+            node.grab_focus()
+            end = time.monotonic() + 0.8
+            while not still():
+                if time.monotonic() > end:
+                    return stopped
+                time.sleep(0.02)
+        if not field["empty"]:
+            type_key("key", "--clearmodifiers", "ctrl+a")
+        for ch in text:
+            if not still() or not type_key("type", "--clearmodifiers", "--delay", "0", "--file", "-", text=ch):
+                return stopped
+        if cmd.get("enter"):
+            time.sleep(0.03)
+            after = identify_here()
+            if not right(after) or after["window"] != here["window"] or not still():
+                return stopped
+            type_key("key", "--clearmodifiers", "Return")
+        return {"typed": "all"}
+    except Exception:  # noqa: BLE001 - an error may repeat what was typed
+        raise RuntimeError("The field could not be filled in") from None
+
+
 OPS = {
     "ping": lambda c: "pong", "inspect": inspect, "fingerprint": lambda c: fingerprint(), "windows": lambda c: all_windows(),
     "apps": lambda c: running_apps(), "awake": lambda c: keeps_awake(), "find_window": find_window, "find_app": find_app,
+    "identify": identify, "fill_secret": fill_secret,
     "permissions": lambda c: {"accessibility": Atspi is not None, "screen": True, "detail": ATSPI_ERROR},
 }
 
@@ -310,7 +484,10 @@ def main():
     for line in sys.stdin:
         reply = {"id": ""}
         try:
-            cmd = json.loads(line)
+            try:
+                cmd = json.loads(line)
+            except ValueError:
+                raise ValueError("Unreadable command") from None
             reply["id"] = cmd.get("id", "")
             handler = OPS.get(cmd.get("op"))
             if handler is None:

@@ -21,6 +21,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -64,6 +65,16 @@ public static class ChuteWorker {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT v, int size);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr p, uint flags, StringBuilder s, ref uint n);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetPackageFamilyName(IntPtr p, ref uint n, StringBuilder s);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, EnumProc p, IntPtr l);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct TRUSTFILE { public int cb; public string path; public IntPtr file, subject; }
+  [StructLayout(LayoutKind.Sequential)] struct TRUSTDATA {
+    public int cb; public IntPtr policy, sip; public uint ui, revocation, union; public IntPtr file; public uint action; public IntPtr state, url; public uint flags, context; public IntPtr settings;
+  }
+  [DllImport("wintrust.dll")] static extern int WinVerifyTrust(IntPtr h, ref Guid action, ref TRUSTDATA data);
   #endregion
 
   class Win { public IntPtr H; public uint Pid; public string Title; public string Proc; public RECT R; }
@@ -168,6 +179,10 @@ public static class ChuteWorker {
     "Button", "SplitButton", "Hyperlink", "MenuItem", "TabItem", "Edit", "ComboBox", "CheckBox", "RadioButton", "TreeItem",
     "ListItem", "HeaderItem", "DataItem", "Slider", "Spinner", "Document"
   };
+  class Step {
+    public AutomationElement Node; public int Depth; public bool InPage;
+    public Step(AutomationElement node, int depth, bool inPage) { Node = node; Depth = depth; InPage = inPage; }
+  }
   class Found { public Obj Node; public int Rank; public int Order; }
 
   static CacheRequest Cache() {
@@ -204,27 +219,27 @@ public static class ChuteWorker {
 
     var clock = Stopwatch.StartNew();
     var found = new List<Found>();
-    var queue = new Queue<KeyValuePair<AutomationElement, int>>();
+    var queue = new Queue<Step>();
     int visited = 0;
     bool truncated = false;
-    string url = "";
+    string url = "", page = "";
     using (Cache().Activate()) {
       // Menus and drop-downs are separate top-level windows of the same process: read them first.
       EnumWindows(delegate(IntPtr h, IntPtr l) {
         uint pid; GetWindowThreadProcessId(h, out pid);
         if (pid == target.Pid && h != target.H && IsWindowVisible(h) && (Class(h) == "#32768" || GetWindow(h, 4) == target.H)) {
-          try { queue.Enqueue(new KeyValuePair<AutomationElement, int>(AutomationElement.FromHandle(h), 0)); } catch { }
+          try { queue.Enqueue(new Step(AutomationElement.FromHandle(h), 0, false)); } catch { }
         }
         return true;
       }, IntPtr.Zero);
-      try { queue.Enqueue(new KeyValuePair<AutomationElement, int>(AutomationElement.FromHandle(target.H), 0)); } catch { }
+      try { queue.Enqueue(new Step(AutomationElement.FromHandle(target.H), 0, false)); } catch { }
 
       while (queue.Count > 0) {
         if (clock.ElapsedMilliseconds > budget || visited > 4000 || found.Count >= limit * 3) { truncated = true; break; }
         var item = queue.Dequeue();
-        if (item.Value >= 30) continue;
+        if (item.Depth >= 30) continue;
         AutomationElementCollection kids;
-        try { kids = item.Key.FindAll(TreeScope.Children, Automation.ControlViewCondition); } catch { continue; }
+        try { kids = item.Node.FindAll(TreeScope.Children, Automation.ControlViewCondition); } catch { continue; }
         int taken = 0;
         foreach (AutomationElement e in kids) {
           if (++taken > 200) { truncated = true; break; }
@@ -236,8 +251,9 @@ public static class ChuteWorker {
             System.Windows.Rect r = info.BoundingRectangle;
             bool acts = Interactive.Contains(role);
             string value = role == "Edit" || role == "ComboBox" || role == "Document" ? ValueOf(e) : "";
-            if (url.Length == 0 && role == "Edit" && LooksLikeUrl(name, value)) url = value;
-            if (role == "Document" && url.Length == 0 && value.StartsWith("http", StringComparison.OrdinalIgnoreCase)) url = value;
+            // Text inside a page can hold any address. Only the outermost document and the bar outside it count, the document first.
+            if (!item.InPage && role == "Document" && page.Length == 0 && value.StartsWith("http", StringComparison.OrdinalIgnoreCase)) page = value;
+            if (!item.InPage && url.Length == 0 && (role == "Edit" || role == "ComboBox") && LooksLikeUrl(name, value)) url = value;
             if (role == "Edit" && name.Length == 0) name = "Text field";
             bool label = (role == "Text" || role == "Header") && name.Length > 1;
             if ((acts || label) && role != "Document" && name.Length > 0 && !r.IsEmpty && r.Width > 4 && r.Height > 4) {
@@ -248,7 +264,7 @@ public static class ChuteWorker {
               if (value.Length > 0) node["value"] = Cut(value, 80);
               found.Add(new Found { Node = node, Order = found.Count, Rank = info.HasKeyboardFocus ? 0 : acts && info.IsEnabled ? 1 : 2 });
             }
-            queue.Enqueue(new KeyValuePair<AutomationElement, int>(e, item.Value + 1));
+            queue.Enqueue(new Step(e, item.Depth + 1, item.InPage || role == "Document"));
           } catch { }
         }
       }
@@ -256,7 +272,7 @@ public static class ChuteWorker {
     var top = found.OrderBy(f => f.Rank).ThenBy(f => f.Order).Take(limit).ToArray();
     for (int i = 0; i < top.Length; i++) top[i].Node["id"] = "uia-" + i;
     res["nodes"] = top.Select(f => f.Node).ToArray();
-    res["activeUrl"] = url;
+    res["activeUrl"] = page.Length > 0 ? page : url;
     res["truncated"] = truncated;
     return res;
   }
@@ -414,6 +430,214 @@ public static class ChuteWorker {
   }
   #endregion
 
+  #region Signing in
+  static readonly Dictionary<string, string> Signers = new Dictionary<string, string>();
+  static readonly Dictionary<string, string> Browsers = new Dictionary<string, string> {
+    { "chrome", "Google LLC" }, { "msedge", "Microsoft Corporation" }, { "firefox", "Mozilla Corporation" }, { "brave", "Brave Software, Inc." },
+    { "opera", "Opera" }, { "vivaldi", "Vivaldi" }
+  };
+  /// These run anybody's program under their own maker's signature, so the signature says nothing.
+  static readonly HashSet<string> Hosts = new HashSet<string> {
+    "java", "javaw", "python", "pythonw", "py", "pyw", "node", "electron", "powershell", "pwsh", "powershell_ise", "cmd", "conhost", "wscript", "cscript", "mshta",
+    "rundll32", "dllhost", "regsvr32", "msedgewebview2", "dotnet", "autohotkey", "autohotkey64", "windowsterminal", "openconsole", "applicationframehost"
+  };
+
+  static string PathOf(uint pid, out string package) {
+    package = "";
+    IntPtr p = OpenProcess(0x1000, false, pid);
+    if (p == IntPtr.Zero) return "";
+    try {
+      var family = new StringBuilder(256); uint f = 256;
+      if (GetPackageFamilyName(p, ref f, family) == 0) package = family.ToString();
+      var path = new StringBuilder(2048); uint n = 2048;
+      return QueryFullProcessImageName(p, 0, path, ref n) ? path.ToString() : "";
+    } finally { CloseHandle(p); }
+  }
+
+  /// The organization that signed this file, or "" without a valid signature. Remembered until the file changes.
+  static string SignerOf(string path) {
+    if (path.Length == 0) return "";
+    string key;
+    try { var info = new FileInfo(path); key = path + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks; } catch { return ""; }
+    string known;
+    if (Signers.TryGetValue(key, out known)) return known;
+    string signer = "";
+    try { if (Trusted(path)) signer = Organization(X509Certificate.CreateFromSignedFile(path)); } catch { }
+    Signers[key] = signer;
+    return signer;
+  }
+  static string Organization(X509Certificate c) {
+    string all = new X509Certificate2(c).SubjectName.Decode(X500DistinguishedNameFlags.UseNewLines | X500DistinguishedNameFlags.DoNotUseQuotes);
+    var line = all.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("O="));
+    return line == null ? "" : line.Substring(2).Trim();
+  }
+  static bool Trusted(string path) {
+    var file = new TRUSTFILE { path = path }; file.cb = Marshal.SizeOf(typeof(TRUSTFILE));
+    IntPtr mem = Marshal.AllocHGlobal(file.cb);
+    try {
+      Marshal.StructureToPtr(file, mem, false);
+      // No window, no download: revocation is only checked with what the computer already has.
+      var data = new TRUSTDATA { ui = 2, union = 1, file = mem, action = 1, flags = 0x1000 }; data.cb = Marshal.SizeOf(typeof(TRUSTDATA));
+      var generic = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+      int result = WinVerifyTrust(new IntPtr(-1), ref generic, ref data);
+      data.action = 2;
+      WinVerifyTrust(new IntPtr(-1), ref generic, ref data);
+      return result == 0;
+    } finally { Marshal.DestroyStructure(mem, typeof(TRUSTFILE)); Marshal.FreeHGlobal(mem); }
+  }
+
+  class Field { public AutomationElement Node; public string Ref, Name, Top, Frame; public bool Password, Empty, Focused, Unclear; public System.Windows.Rect R; }
+  class Where { public IntPtr H; public string Name, Id, Publisher, Top, Frame; public bool Browser, Disagree; public List<Field> Fields = new List<Field>(); }
+  class Spot { public AutomationElement Node; public int Depth; public string Top, Frame; public bool Unclear; }
+
+  static string RefOf(AutomationElement e) { return string.Join(".", e.GetRuntimeId()); }
+
+  /// Which program and page is in front, from the system only. Null when Chute itself or nothing is in front.
+  static Where Here() {
+    IntPtr h = GetForegroundWindow();
+    uint pid; GetWindowThreadProcessId(h, out pid);
+    if (h == IntPtr.Zero || Own.Contains(pid)) return null;
+    if (ProcName(pid).Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)) {
+      // The frame belongs to Windows, the app inside it to its maker.
+      uint frame = pid, inside = 0;
+      EnumChildWindows(h, delegate(IntPtr child, IntPtr l) {
+        uint p; GetWindowThreadProcessId(child, out p);
+        if (p != frame && Class(child) == "Windows.UI.Core.CoreWindow") inside = p;
+        return true;
+      }, IntPtr.Zero);
+      if (inside != 0) pid = inside;
+    }
+    string package, path = PathOf(pid, out package), exe = path.Length > 0 ? Path.GetFileNameWithoutExtension(path).ToLowerInvariant() : "";
+    var w = new Where { H = h, Name = Title(h), Id = package.Length > 0 ? package : exe, Publisher = "", Top = "", Frame = "" };
+    string signer = SignerOf(path), maker;
+    w.Browser = Browsers.TryGetValue(exe, out maker) && (signer == maker || ((maker == "Opera" || maker == "Vivaldi") && signer.StartsWith(maker + " ")));
+    // Windows checks a package's signature when it is installed; its family name ends in a mark of the maker.
+    if (package.Length > 0) w.Publisher = package.Substring(package.LastIndexOf('_') + 1);
+    if (signer.Length > 0) w.Publisher = signer;
+    if (Hosts.Contains(exe)) w.Publisher = "";
+    if (exe.Length > 0) w.Name = exe;
+    try { w.Name = FileVersionInfo.GetVersionInfo(path).FileDescription ?? w.Name; } catch { }
+
+    string bar = "";
+    var clock = Stopwatch.StartNew();
+    var all = new List<Field>();
+    var tops = new List<string>();
+    var queue = new Queue<Spot>();
+    var cache = Cache(); cache.Add(AutomationElement.AutomationIdProperty); cache.Add(AutomationElement.ClassNameProperty);
+    using (cache.Activate()) {
+      queue.Enqueue(new Spot { Node = AutomationElement.FromHandle(h), Top = "", Frame = "" });
+      int visited = 0;
+      while (queue.Count > 0) {
+        // Half a page is no answer: the part that was not read could say something else.
+        if (clock.ElapsedMilliseconds > 2500 || visited > 12000) throw new Exception("The window is too large to look through");
+        var at = queue.Dequeue();
+        if (at.Depth >= 60) continue;
+        AutomationElementCollection kids;
+        try { kids = at.Node.FindAll(TreeScope.Children, Automation.ControlViewCondition); } catch { continue; }
+        foreach (AutomationElement e in kids) {
+          visited++;
+          var info = e.Cached;
+          if (info.IsOffscreen) continue;
+          string role = RoleOf(e), id = info.AutomationId ?? "";
+          var next = new Spot { Node = e, Depth = at.Depth + 1, Top = at.Top, Frame = at.Frame, Unclear = at.Unclear };
+          if (w.Browser && role == "Document") {
+            string address = ValueOf(e);
+            if (at.Top.Length == 0) {
+              next.Top = next.Frame = address.Length > 0 ? address : "unknown:";
+              tops.Add(next.Top);
+            }
+            // A page can call any part of itself a document, but cannot give that part an address. A frame has one.
+            else if (exe == "firefox") next.Unclear = true;  // not known for certain what Firefox tells here
+            else if (address.Length > 0) next.Frame = address;
+            else if (id == "RootWebArea") next.Unclear = true;
+          }
+          bool edit = role == "Edit" || (role == "ComboBox" && info.IsEnabled);
+          if (edit && w.Browser && at.Top.Length == 0) {
+            if (id == "urlbar-input" || (info.ClassName ?? "").StartsWith("Omnibox")) bar = ValueOf(e);
+          } else if (edit && info.IsEnabled && !info.BoundingRectangle.IsEmpty) {
+            object v = e.GetCachedPropertyValue(ValuePattern.ValueProperty, true);
+            all.Add(new Field { Node = e, Ref = RefOf(e), Name = Cut(info.Name ?? "", 120), Top = next.Top, Frame = next.Frame, Unclear = next.Unclear, Password = info.IsPassword,
+              Empty = !(v is string) || ((string)v).Length == 0, Focused = info.HasKeyboardFocus, R = info.BoundingRectangle });
+          }
+          queue.Enqueue(next);
+        }
+      }
+    }
+    // One page at a time: the one with the cursor, else the one that asks for a password.
+    var lead = all.FirstOrDefault(f => f.Focused) ?? all.FirstOrDefault(f => f.Password) ?? all.FirstOrDefault();
+    if (lead != null && !lead.Password && !all.Any(f => f.Password && f.Top == lead.Top && f.Frame == lead.Frame)) lead = all.FirstOrDefault(f => f.Password) ?? lead;
+    w.Top = lead != null ? lead.Top : tops.FirstOrDefault() ?? "";
+    w.Frame = lead != null ? lead.Frame : w.Top;
+    w.Fields = lead == null ? all : all.Where(f => f.Top == w.Top && f.Frame == w.Frame && f.Unclear == lead.Unclear).ToList();
+    w.Disagree = (lead != null && lead.Unclear) || (bar.Length > 0 && w.Top.Length > 0 && HostOf(bar) != HostOf(w.Top));
+    return w;
+  }
+
+  /// "https://www.Example.com:80/x" and "example.com:80/x" are the same place in an address bar.
+  static string HostOf(string address) {
+    string s = Regex.Replace(address.Trim(), "^[a-zA-Z][a-zA-Z0-9+.-]*://", "");
+    s = Regex.Replace(Regex.Split(s, @"[/?#\\]")[0], @"^.*@", "").ToLowerInvariant();
+    if (s.StartsWith("www.")) s = s.Substring(4);
+    try { if (s.Any(ch => ch > '~')) s = new System.Globalization.IdnMapping().GetAscii(s); } catch { }
+    return Regex.Replace(s, @":(80|443)$", "");
+  }
+
+  static object Identify() {
+    var w = Here();
+    if (w == null) return null;
+    var app = new Obj { { "name", w.Name }, { "id", w.Id }, { "browser", w.Browser } };
+    if (w.Publisher.Length > 0) app["publisher"] = w.Publisher;
+    var res = new Obj { { "app", app }, { "fields", w.Fields.Take(60).Select(f => new Obj {
+      { "ref", f.Ref }, { "kind", f.Password ? "password" : "text" }, { "name", f.Name }, { "empty", f.Empty }, { "focused", f.Focused }, { "bounds", Rect(f.R.X, f.R.Y, f.R.Width, f.R.Height) }
+    }).ToArray() } };
+    if (w.Browser) res["page"] = new Obj { { "top", w.Top }, { "frame", w.Frame } };
+    if (w.Disagree) res["disagree"] = true;
+    return res;
+  }
+
+  static bool Still(Where w, string reference, bool password) {
+    if (GetForegroundWindow() != w.H) return false;
+    try {
+      var f = AutomationElement.FocusedElement;
+      return f != null && RefOf(f) == reference && f.Current.IsPassword == password && GetForegroundWindow() == w.H;
+    } catch { return false; }
+  }
+
+  /// Types without the clipboard, and stops at the first character that would go somewhere else.
+  static Obj FillSecret(Obj c) {
+    var stopped = new Obj { { "typed", "stopped" } };
+    string text = Str(c, "text"), reference = Str(c, "ref");
+    object e, p, n;
+    var expect = c.TryGetValue("expect", out e) ? e as Obj : null;
+    bool password = c.TryGetValue("password", out p) && p is bool && (bool)p, enter = c.TryGetValue("enter", out n) && n is bool && (bool)n;
+    if (expect == null || text.Length == 0 || text.Any(char.IsControl)) return stopped;
+    Func<Where, bool> right = x => x != null && !x.Disagree && x.Id == Str(expect, "app") && x.Publisher == Str(expect, "publisher")
+      && (!x.Browser || (x.Top == Str(expect, "top") && x.Frame == Str(expect, "frame"))) && x.Browser == (Str(expect, "top").Length > 0);
+    var w = Here();
+    if (!right(w)) return stopped;
+    var field = w.Fields.FirstOrDefault(f => f.Ref == reference);
+    if (field == null || field.Password != password) return stopped;
+    if (!Still(w, reference, password)) {
+      try { field.Node.SetFocus(); } catch { return stopped; }
+      var clock = Stopwatch.StartNew();
+      while (!Still(w, reference, password)) { if (clock.ElapsedMilliseconds > 800) return stopped; Thread.Sleep(15); }
+    }
+    if (!field.Empty) Press(new[] { "ctrl" }, "a", 10);
+    for (int i = 0; i < text.Length; i++) {
+      if (!Still(w, reference, password)) return stopped;
+      if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length) { Send(Char(text[i], false), Char(text[i], true), Char(text[i + 1], false), Char(text[i + 1], true)); i++; }
+      else Send(Char(text[i], false), Char(text[i], true));
+    }
+    if (enter) {
+      Thread.Sleep(30);
+      var after = Here();
+      if (!right(after) || after.H != w.H || !Still(w, reference, password)) return stopped;
+      Press(new string[0], "return", 10);
+    }
+    return new Obj { { "typed", "all" } };
+  }
+  #endregion
+
   #region Apps
   static bool Activate(IntPtr h) {
     if (IsIconic(h)) ShowWindow(h, 9);
@@ -492,6 +716,8 @@ public static class ChuteWorker {
       case "ping": return "pong";
       case "permissions": return new Obj { { "accessibility", true }, { "screen", true } };
       case "inspect": return Inspect(c);
+      case "identify": return Identify();
+      case "fill_secret": try { return FillSecret(c); } catch { throw new Exception("The field could not be filled in"); }
       case "fingerprint": return Fingerprint();
       case "windows": return OnScreen();
       case "apps": return Apps();
@@ -542,7 +768,9 @@ public static class ChuteWorker {
       if (line.Trim().Length == 0) continue;
       var reply = new Obj();
       try {
-        var cmd = json.Deserialize<Obj>(line);
+        Obj cmd;
+        // The serializer repeats its input in an error, and that may be a password.
+        try { cmd = json.Deserialize<Obj>(line); } catch { throw new Exception("Unreadable command"); }
         reply["id"] = Str(cmd, "id");
         object data = Handle(cmd);
         reply["ok"] = true;

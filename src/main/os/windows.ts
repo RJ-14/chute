@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { A11ySnapshot, ComputerAction, OSCapabilities } from '../../shared/types';
-import { OSDriver, OSPermissions, ScreenFingerprint, ScreenWindow } from './driver';
+import { FocusIdentity, OSDriver, OSPermissions, ScreenFingerprint, ScreenWindow } from './driver';
 import { resolveNativeAsset } from './nativeAssets';
 import { executeViaWorker, failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
 import { NativeWorkerClient, WorkerCommand } from './workerClient';
@@ -85,6 +85,10 @@ export class WindowsDriver implements OSDriver {
 
   async fingerprint(): Promise<ScreenFingerprint> {
     return this.worker.send<ScreenFingerprint>({ op: 'fingerprint' }, 1000);
+  }
+
+  async identify(): Promise<FocusIdentity | null> {
+    return (await this.worker.send<FocusIdentity | null>({ op: 'identify' }, 6000)) ?? null;
   }
 
   async execute(action: ComputerAction): Promise<void> {

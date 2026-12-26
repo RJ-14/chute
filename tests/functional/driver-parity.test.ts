@@ -1,6 +1,7 @@
 import os from 'node:os';
 // @vitest-environment node
 /** The three drivers must do the same thing for the same action. */
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -58,14 +59,47 @@ describe('Driver parity', () => {
     const { worker, sent } = fakeWorker();
     const mac = new MacOSDriver(worker);
     for (const a of ACTIONS) await mac.execute(a);
-    const ops = [...new Set(sent.map((s) => String(s.op))), 'inspect', 'fingerprint', 'permissions', 'windows', 'apps', 'awake', 'clipboard_secret', 'clipboard_clear'];
+    const ops = [...new Set(sent.map((s) => String(s.op))), 'inspect', 'fingerprint', 'permissions', 'windows', 'apps', 'awake', 'clipboard_secret', 'clipboard_clear', 'identify', 'fill_secret'];
     for (const op of ops) {
       expect(read('macos/main.swift'), `macOS ${op}`).toContain(`case "${op}"`);
       expect(read('windows/worker.ps1'), `Windows ${op}`).toContain(`case "${op}"`);
     }
-    for (const op of ['inspect', 'fingerprint', 'permissions', 'windows', 'apps', 'awake', 'find_window', 'find_app']) {
+    for (const op of ['inspect', 'fingerprint', 'permissions', 'windows', 'apps', 'awake', 'find_window', 'find_app', 'identify', 'fill_secret']) {
       expect(read('linux/helper.py'), `Linux ${op}`).toContain(`"${op}":`);
     }
+  });
+
+  it('all three tell which program and page is in front in the same words; Wayland cannot, and says nothing', async () => {
+    const here = { app: { name: 'Chrome', id: 'chrome', publisher: 'Google LLC', browser: true }, page: { top: 'https://a.example/', frame: 'https://a.example/' }, fields: [] };
+    const drivers = [new MacOSDriver(fakeWorker(() => here).worker), new WindowsDriver(fakeWorker(() => here).worker), new LinuxDriver(fakeWorker(() => here).worker, async () => '', { XDG_SESSION_TYPE: 'x11' })];
+    for (const d of drivers) expect(await d.identify?.()).toEqual(here);
+    expect(linux('wayland').driver.identify).toBeUndefined();
+  });
+
+  it('the Linux helper knows a frame and a fake browser, and stops typing when another window opens', (t) => {
+    const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'print(1)'], { encoding: 'utf8' }).stdout?.trim() === '1');
+    if (!python) return t.skip();
+    const out = JSON.parse(spawnSync(python, ['tests/functional/linux_identify.py'], { encoding: 'utf8' }).stdout) as Record<string, never>;
+    expect(out).toMatchObject({
+      plain: { app: { id: 'chrome', publisher: 'system', browser: true }, page: { top: 'https://a.example/login', frame: 'https://a.example/login' } },
+      all: [{ typed: 'all' }, 'pä$s w', 'Return'],
+      'window opened': [{ typed: 'stopped' }, 'pä$'],
+      'other page': [{ typed: 'stopped' }, null],
+      frame: { top: 'https://a.example/login', frame: 'https://f.example/' },
+      'nameless frame': true, 'firefox frame': true, 'fake chrome': { browser: false },
+    });
+  });
+
+  it('no helper takes the clipboard or a program argument for a secret, or repeats one in an error', () => {
+    const part = (file: string, from: string, to: string) => {
+      const text = read(file);
+      const at = text.indexOf(from);
+      expect(at, `${file}: ${from}`).toBeGreaterThan(0);
+      return text.slice(at, text.indexOf(to, at));
+    };
+    const fills = [part('windows/worker.ps1', 'static Obj FillSecret', '#endregion'), part('macos/main.swift', 'func fillSecret', '// MARK'), part('linux/helper.py', 'def fill_secret', '\nOPS')];
+    for (const fill of fills) expect(fill).not.toMatch(/Clipboard\.|NSPasteboard|xclip|wl-copy/);
+    expect(fills[2]).toMatch(/"--file", "-"/);
   });
 
   it.each(['x11', 'wayland'] as const)('Linux on %s carries out every action', async (session) => {

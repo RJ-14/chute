@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { signInChecks } from './signin/run.mjs';
 
 const require = createRequire(import.meta.url);
 const observeOnly = process.argv.includes('--observe-only');
@@ -208,6 +209,7 @@ if (!observeOnly) {
   });
 }
 driver.dispose();
+if (!observeOnly) await signInChecks({ check, expect, until, require, temp });
 
 // ---------------------------------------------------------------- part 2: the packaged app
 const candidates = {

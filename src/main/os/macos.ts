@@ -1,5 +1,5 @@
 import { A11ySnapshot, ComputerAction, OSCapabilities } from '../../shared/types';
-import { NativeCapture, NativeCaptureRequest, OSDriver, OSPermissions, ScreenFingerprint, ScreenWindow } from './driver';
+import { NativeCapture, NativeCaptureRequest, FocusIdentity, OSDriver, OSPermissions, ScreenFingerprint, ScreenWindow } from './driver';
 import { resolveNativeAsset } from './nativeAssets';
 import { executeViaWorker, failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
 import { NativeWorkerClient } from './workerClient';
@@ -61,6 +61,10 @@ export class MacOSDriver implements OSDriver {
 
   async capture(req: NativeCaptureRequest): Promise<NativeCapture> {
     return this.worker.send<NativeCapture>({ op: 'capture', ...req }, 3000);
+  }
+
+  async identify(): Promise<FocusIdentity | null> {
+    return (await this.worker.send<FocusIdentity | null>({ op: 'identify' }, 6000)) ?? null;
   }
 
   async execute(action: ComputerAction): Promise<void> {
