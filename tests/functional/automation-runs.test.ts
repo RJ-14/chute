@@ -1,7 +1,7 @@
 // @vitest-environment node
 process.env.TZ = 'Europe/Amsterdam';
 /** Running automations next to somebody who is using the computer. */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetWireMemory } from '../../src/main/ai/wire';
 import { ALWAYS_HERE, APPROVE, CANCEL } from '../../src/shared/approval';
 import { Draft, Step, Trigger } from '../../src/shared/automation';
@@ -46,6 +46,14 @@ describe('reminders and questions', () => {
     expect(cards(s)).toEqual(['reminder']);
     s.service.answer(s.state.cards[0].id, 'done');
     expect(s.store.getSettingValue('automationCards', [])).toEqual([]);
+  });
+
+  it('do not pile up: the same one is there once', async () => {
+    const s = await startAutomations();
+    await add(s, draft([{ do: 'remind', text: 'Drink' }]));
+    await s.pass(1000);
+    expect(cards(s)).toEqual(['reminder']);
+    expect(s.state.cards[0]).toMatchObject({ late: false, dueAt: s.state.automations[0].runs[0].dueAt });
   });
 
   it('a late one says so', async () => {
@@ -332,6 +340,48 @@ describe('switching the computer off', () => {
     expect(s.world.system).toEqual(['shutdown.exe /s /t 0']);
     expect(last(s)).toMatchObject({ state: 'done' });
     expect(s.state.automations[0].state).toBe('done');
+  });
+
+  it('a computer that fell asleep while counting does not go off when it wakes', async () => {
+    const s = await startAutomations();
+    await add(s, off());
+    await s.pass(70);
+    s.world.now += 8 * 3_600_000;
+    await s.pass(3);
+    expect(s.world.system).toEqual([]);
+    expect(last(s).state).toBe('skipped');
+  });
+
+  it('a task the user starts by voice stops it', async () => {
+    const s = await startAutomations();
+    await add(s, off());
+    await s.pass(70);
+    s.service.userStarts();
+    await s.say('What is the weather?');
+    await s.pass(120);
+    expect(s.world.system).toEqual([]);
+  });
+
+  it('removing it stops the countdown and nothing else', async () => {
+    const s = await startAutomations();
+    const id = await add(s, off());
+    await s.pass(70);
+    const interrupt = vi.spyOn(s.orchestrator, 'interrupt');
+    s.service.remove(id);
+    await s.pass(70);
+    expect(s.world.system).toEqual([]);
+    expect(interrupt).not.toHaveBeenCalled();
+  });
+
+  it('is not held up by a task that waits for the lock screen', async () => {
+    const s = await startAutomations();
+    s.world.locked = true;
+    const at = s.world.now + 60_000;
+    await add(s, draft([task], { trigger: { kind: 'once', at }, oneTime: true }));
+    await add(s, draft([{ do: 'power', what: 'shutdown' }], { trigger: { kind: 'once', at: at + 1000 }, oneTime: true }));
+    await s.pass(130);
+    expect(s.world.system).toEqual(['shutdown.exe /s /t 0']);
+    expect(s.calls).toHaveLength(0);
   });
 
   it('any movement stops it', async () => {

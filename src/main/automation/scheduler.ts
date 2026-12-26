@@ -33,7 +33,6 @@ export class Scheduler {
   private waiting: AutomationRun[] = [];
   private stopClock?: () => void;
   private ticking = false;
-  private offset: number;
 
   constructor(
     private book: AutomationBook,
@@ -41,9 +40,7 @@ export class Scheduler {
     private facts: () => Promise<Facts>,
     private start: (automation: Automation, run: AutomationRun) => void,
     private tell: (missed: Missed) => void,
-  ) {
-    this.offset = clock.now().getTimezoneOffset();
-  }
+  ) {}
 
   async begin(): Promise<void> {
     for (const run of this.book.unfinished()) {
@@ -76,8 +73,9 @@ export class Scheduler {
         if (this.tooLate(automation, at - due, run.step)) this.skip(automation, run, due, at);
         else this.hand(automation, run);
       }
-      const moved = now.getTimezoneOffset() !== this.offset;
-      this.offset = now.getTimezoneOffset();
+      // The clocks have changed, or the computer has travelled; possibly while Chute was off.
+      const moved = now.getTimezoneOffset() !== (this.book.offset ?? now.getTimezoneOffset());
+      if (moved || this.book.offset === undefined) this.book.offset = now.getTimezoneOffset();
       for (const a of this.book.list()) {
         if (a.state !== 'on' || a.nextAt === undefined) continue;
         if (a.nextAt <= at) await this.due(a, now);
@@ -120,7 +118,9 @@ export class Scheduler {
   private async meets(a: Automation, now: Date): Promise<boolean> {
     if (a.conditions.length === 0) return true;
     const needs = a.conditions.some((c) => c.kind === 'running' || c.kind === 'plugged');
-    return holds(a.conditions, { now, ...(needs ? await this.facts() : { apps: [] }) });
+    const facts = needs ? await this.facts().catch(() => undefined) : { apps: [] };
+    // Not known is not the same as met.
+    return facts !== undefined && holds(a.conditions, { now, ...facts });
   }
 
   private newRun(a: Automation, trigger: string, dueAt: number): AutomationRun {

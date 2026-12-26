@@ -81,6 +81,14 @@ export class AutomationBook {
     this.store.flush();
   }
 
+  /** Minutes from UTC when the times were last worked out. */
+  get offset(): number | undefined {
+    return this.store.getSettingValue<number | undefined>('automationOffset', undefined);
+  }
+  set offset(minutes: number) {
+    this.store.setSettingValue('automationOffset', minutes);
+  }
+
   journal(): JournalEntry[] {
     return this.store.listRecords<JournalEntry>('journal');
   }

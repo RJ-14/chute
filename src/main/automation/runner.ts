@@ -74,13 +74,16 @@ export class Runner {
   }
 
   private show(card: Card): void {
-    this.setCards([...this.shown, card]);
+    // The same reminder or question again takes the place of the one nobody has answered.
+    const says = (c: Card) => (c.kind === 'reminder' ? c.text : c.kind === 'question' ? c.question : undefined);
+    this.setCards([...this.shown.filter((c) => c.kind !== card.kind || says(c) === undefined || says(c) !== says(card)), card]);
     this.deps.attention(card);
   }
 
   private setCards(cards: Card[]): void {
     const lasting = (list: Card[]) => list.filter((c) => !fleeting(c));
-    const save = lasting(cards).length !== lasting(this.shown).length;
+    const ids = (list: Card[]) => lasting(list).map((c) => c.id).join();
+    const save = ids(cards) !== ids(this.shown);
     this.shown = cards;
     if (save) this.deps.saved.write(lasting(cards));
     this.deps.changed();
@@ -163,10 +166,16 @@ export class Runner {
       return;
     }
     if (this.count) return;
-    const job = this.lane.find((j) => (j.notBefore ?? 0) <= now);
+    const ready = this.lane.filter((j) => (j.notBefore ?? 0) <= now);
+    const leaves = (j: Job) => {
+      const s = j.a.steps[j.run.step];
+      return s.do === 'power' && (s.what === 'shutdown' || s.what === 'restart');
+    };
+    // Behind a locked screen only that can go on, whatever is waiting before it.
+    const job = (this.deps.locked() ? ready.find(leaves) : undefined) ?? ready[0];
     if (!job) return;
     const step = job.a.steps[job.run.step];
-    const leaving = step.do === 'power' && (step.what === 'shutdown' || step.what === 'restart');
+    const leaving = leaves(job);
     if (this.deps.busy() || (this.deps.locked() && !leaving)) {
       this.drop(job.card);
       Object.assign(job, { since: undefined, card: undefined });
@@ -275,13 +284,16 @@ export class Runner {
     if (!this.count) return;
     // Whole seconds, so the last touch can be up to a second earlier than this says.
     const touched = now - this.deps.idleSeconds() * 1000 - 1000;
-    if (touched > this.count.began + GRACE_MS) this.count.end('stopped');
+    // Well past the end: the computer slept through it, and has just been woken.
+    const slept = now > this.count.began + COUNTDOWN_MS + GRACE_MS;
+    if (slept || touched > this.count.began + GRACE_MS) this.count.end('stopped');
     else if (now >= this.count.began + COUNTDOWN_MS) this.count.end('done');
   }
 
   /** The user starts something: what an automation was doing stops. */
   userStarts(): void {
     if (this.active) this.active.superseded = true;
+    this.count?.end('stopped');
   }
 
   /** A question of the running task is on the screen, or no longer. */
@@ -332,7 +344,10 @@ export class Runner {
       this.finish(job, 'skipped', 'You stopped it.');
     }
     this.lane = this.lane.filter((j) => j.a.id !== automationId);
-    if (this.active?.a.id === automationId) this.deps.stopTask();
+    if (this.active?.a.id === automationId) {
+      if (this.count) this.count.end('stopped');
+      else if (this.active.a.steps[this.active.run.step]?.do === 'task') this.deps.stopTask();
+    }
     this.setCards(this.shown.filter((c) => !('automationId' in c && c.automationId === automationId)));
   }
 }

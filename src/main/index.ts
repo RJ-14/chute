@@ -1035,7 +1035,8 @@ function createAutomations(): AutomationService {
         return () => (batteryHeard = undefined);
       },
     },
-    locked: () => screenLocked,
+    // It may have been locked before Chute started, which gives no event.
+    locked: () => screenLocked || powerMonitor.getSystemIdleState(3600) === 'locked',
     engine: orchestrator,
     driver: osDriver,
     runSystem: async (command, args) => {

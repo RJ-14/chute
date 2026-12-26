@@ -114,6 +114,26 @@ describe('changing one', () => {
   });
 });
 
+it('someone who was allowed later does not stand in the way of a change', async () => {
+  const s = await startAutomations();
+  const draft = { trigger: { kind: 'daily' as const, time: '09:00' }, conditions: [], steps: [{ do: 'task' as const, prompt: 'Mail Noor' }], oneTime: false, sendTo: [] as string[] };
+  const { proposal } = await s.service.propose(draft, 'user');
+  await s.service.accept(proposal!.id, draft);
+  const { id } = s.state.automations[0];
+  s.service.allow(id, 'noor@x.nl');
+  await s.service.change(id, { ...draft, sendTo: ['noor@x.nl'], trigger: { kind: 'daily', time: '10:00' } });
+  const [p] = s.state.proposals;
+  await s.service.accept(p.id, p.draft);
+  expect(s.state.automations[0]).toMatchObject({ sendTo: ['noor@x.nl'], trigger: { time: '10:00' } });
+});
+
+it('nobody can bury the user in proposals', async () => {
+  const s = await startAutomations();
+  const draft = { trigger: { kind: 'daily' as const, time: '09:00' }, conditions: [], steps: [{ do: 'open' as const, target: 'Mail' }], oneTime: false, sendTo: [] };
+  for (let i = 0; i < 5; i++) await s.service.propose(draft, 'program');
+  await expect(s.service.propose(draft, 'program')).rejects.toThrow('The user still has 5 proposals to look at.');
+});
+
 describe('other programs', () => {
   const call = (s: Awaited<ReturnType<typeof startAutomations>>, name: string, args: unknown) =>
     (new ChuteMcpServer(s.store, s.orchestrator.driver, s.orchestrator) as unknown as { executeTool(n: string, a: unknown): Promise<unknown> }).executeTool(name, args);

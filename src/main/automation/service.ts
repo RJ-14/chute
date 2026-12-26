@@ -29,6 +29,8 @@ export interface AutomationHost {
 }
 
 const SHOWN_RUNS = 20;
+const MOST_PROPOSALS = 5;
+const MOST_AUTOMATIONS = 100;
 const DAY = 24 * 60 * MINUTE;
 const SHOWN_MS = 7 * DAY;
 const KEPT_MS = 90 * DAY;
@@ -99,6 +101,9 @@ export class AutomationService {
       await this.scheduler.tick();
       await this.signals.look();
       await this.runner.tick();
+    } catch (err) {
+      // The next second is another try.
+      console.error('[chute] Automations:', err);
     } finally {
       this.ticking = false;
     }
@@ -138,12 +143,14 @@ export class AutomationService {
 
   async propose(draft: Draft, from: AskedBy, replaces?: string): Promise<{ started?: Automation; proposal?: Proposal; sentence: string }> {
     const said = sentence(draft, this.host.now());
+    if (!replaces && this.book.list().filter((a) => a.state !== 'done').length >= MOST_AUTOMATIONS) throw new Error(`There are already ${MOST_AUTOMATIONS} automations.`);
     const notes = await this.check(draft);
     if (!acts(draft) && from !== 'program' && !replaces) {
       const started = this.book.add(draft);
       this.settled();
       return { started, sentence: said };
     }
+    if (!replaces && this.proposals.length >= MOST_PROPOSALS) throw new Error(`The user still has ${MOST_PROPOSALS} proposals to look at.`);
     const proposal: Proposal = { id: crypto.randomUUID(), draft, notes, needsControl: acts(draft) && this.host.store.getSettings().dryRun, ...(from === 'program' ? { fromProgram: true } : {}), ...(replaces ? { replaces } : {}) };
     this.proposals = [...this.proposals.filter((p) => !replaces || p.replaces !== replaces), proposal];
     this.changed();
@@ -153,8 +160,9 @@ export class AutomationService {
 
   /** What cannot work on this computer is refused; what the user should know is returned. */
   private async check(draft: Draft): Promise<string[]> {
-    const { trigger, steps, sendTo } = draft;
-    readDraft({ when: { in: 1 }, steps, sendTo }, this.host.now());
+    const { trigger, steps } = draft;
+    // Names are not checked again: someone may have been added with "Always in this automation".
+    readDraft({ when: { in: 1 }, steps }, this.host.now());
     const notes: string[] = [];
     if (trigger.kind === 'system' && (trigger.event === 'locked' || trigger.event === 'unlocked') && this.host.platform === 'linux') {
       throw new Error('Linux does not tell Chute when the screen is locked or unlocked.');

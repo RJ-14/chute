@@ -3,7 +3,7 @@ process.env.TZ = 'Europe/Amsterdam';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalStore } from '../src/main/db/store';
 import { AutomationBook } from '../src/main/automation/book';
 import { Missed, Scheduler } from '../src/main/automation/scheduler';
@@ -190,6 +190,32 @@ describe('when the clock moves', () => {
     await tick(at(4, 11));
     await tick(at(4, 11, 15));
     expect(started).toHaveLength(1);
+  });
+});
+
+describe('elsewhere, or in trouble', () => {
+  it('after a journey, also with Chute off, 20:00 is 20:00 there', async () => {
+    const a = book.add(draft({}));
+    await tick(at(4, 12, 1));
+    const here = book.get(a.id)!.nextAt!;
+    const spy = vi.spyOn(Date.prototype, 'getTimezoneOffset');
+    store.flush();
+    // Only the offset can be changed in a test; the plan has to be made again when it differs.
+    book.update(a.id, { nextAt: here + 5 * HOUR });
+    spy.mockReturnValue(300);
+    await reopen();
+    await tick();
+    spy.mockRestore();
+    expect(book.get(a.id)!.nextAt).toBe(here);
+  });
+
+  it('when the apps cannot be listed, a condition about them does not hold, and it goes on', async () => {
+    const a = book.add(draft({ conditions: [{ kind: 'running', app: 'Mail', is: false }] }));
+    const broken = new Scheduler(book, { now: () => now, every: () => () => {} }, async () => Promise.reject(new Error('helper')), (x, run) => void started.push({ a: x, run }), () => {});
+    now = at(4, 20);
+    await broken.tick();
+    expect(started).toEqual([]);
+    expect(book.get(a.id)!.nextAt).toBe(at(5, 20).getTime());
   });
 });
 
