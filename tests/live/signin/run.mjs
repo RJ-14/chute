@@ -95,7 +95,7 @@ export async function appSignsIn({ check, expect, until, js, setScript, modelCal
       const kept = (await vault({ do: 'list' })).find((i) => i.sites[0]?.host === host);
       expect(kept && !kept.unconfirmed && kept.username === 'ada@example.com', JSON.stringify(kept));
       const said = JSON.stringify([modelCalls.slice(from).map((c) => c.user), res]);
-      for (const secret of [pass, JSON.stringify(pass).slice(1, -1), 'Lovelac', 'ada@example.com', '482913']) expect(!said.includes(secret), 'a detail was sent to the model');
+      for (const secret of [pass, JSON.stringify(pass).slice(1, -1), 'Lovelac', 'ada@example.com', '482913']) expect(!said.includes(secret), `a detail was sent to the model: ${said.slice(Math.max(0, said.indexOf(secret) - 260), said.indexOf(secret) + 60).replaceAll(pass, 'PASSWORD')}`);
     } finally {
       browser.kill();
     }

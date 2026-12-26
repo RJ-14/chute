@@ -30,6 +30,13 @@ describe('signing in', () => {
     expect([typed().map((t) => t.text), sim.asked.length]).toEqual([['ada@example.com', SECRET], 1]);
   });
 
+  it('waits through an empty moment between two pages', async () => {
+    const second = { blank: false, url: 'https://example.com/password', controls: [password((d) => { d.navigate({ blank: true }, 1); d.navigate({ blank: false, ...home() }, 60); })] };
+    await start({ window: web('https://example.com/login', [edit('Email', { onEnter: (d) => { d.navigate({ blank: true }, 1); d.navigate(second, 60); } })]) });
+    expect((await sim.run()).notSignedIn).toBeUndefined();
+    expect(typed().map((t) => t.text)).toEqual(['ada@example.com', SECRET]);
+  });
+
   it('a stored code, also in six boxes that move the cursor themselves', async () => {
     const boxes: SimControl[] = Array.from({ length: 6 }, (_, i) => edit(`Digit ${i + 1}`, { width: 40, x: 100 + 50 * i, y: 100, onInput: (d) => { if (boxes[i + 1]) d.focused = boxes[i + 1]; else d.navigate(home(), 5); } }));
     const login = web('https://example.com/login', [edit('Email'), password((d) => d.navigate({ url: 'https://example.com/2fa', controls: boxes }, 5))]);

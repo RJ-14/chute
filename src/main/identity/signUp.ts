@@ -3,7 +3,7 @@ import { NEEDS, PersonKey, Slot } from '../../shared/person';
 import { FocusIdentity, IdentityField } from '../os/driver';
 import { BY_PHONE, Form, isForSigningIn, MAIL_SENT, NEWS, readForm, submitOf, TERMS } from './form';
 import { matching } from './match';
-import { Control, LOOK_EVERY, placeName, ROBOTS, SETTLE_MS, shapeOf, SignInDeps, SignInRequest, SignInResult, Stop, stop, Walk } from './pages';
+import { between, Control, LOOK_EVERY, placeName, ROBOTS, SETTLE_MS, shapeOf, SignInDeps, SignInRequest, SignInResult, Stop, stop, Walk } from './pages';
 import { masked } from './signIn';
 import type { Confirmation, FillRequest } from './serve';
 
@@ -198,7 +198,7 @@ class Attempt extends Walk {
       await this.sleep(LOOK_EVERY);
       this.alive();
       const now = await this.deps.identify!().catch(() => null);
-      if (!now) continue;
+      if (!now || between(now)) continue;
       seen = now;
       const shape = shapeOf(now);
       if (shape !== old && shape === last) return now;
@@ -238,7 +238,7 @@ class Attempt extends Walk {
     for (let i = 0; i < 6; i++) {
       await this.sleep(LOOK_EVERY);
       const now = await this.deps.identify!().catch(() => null);
-      if (now && shapeOf(now) !== shapeOf(before)) return this.look();
+      if (now && !between(now) && shapeOf(now) !== shapeOf(before)) return this.look();
     }
     return before;
   }

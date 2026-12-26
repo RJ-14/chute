@@ -37,6 +37,7 @@ export interface SimWindow {
   frame?: string;
   publisher?: string;
   disagree?: boolean;
+  blank?: boolean;
   controls: SimControl[];
 }
 
@@ -126,10 +127,13 @@ export class SimDesktop implements OSDriver {
 
   async identify(): Promise<FocusIdentity | null> {
     if (this.chuteInFront) return null;
-    const { app, url, frame, publisher, disagree, controls } = this.front;
+    const { app, frame, publisher, disagree, blank } = this.front;
+    // Between two pages a browser has none for a moment.
+    const url = blank ? '' : this.front.url;
+    const controls = blank ? [] : this.front.controls;
     return {
-      app: { name: app, id: app.toLowerCase(), publisher: publisher ?? (url ? 'Google LLC' : undefined), browser: url !== undefined },
-      ...(url && { page: { top: url, frame: frame ?? url } }),
+      app: { name: app, id: app.toLowerCase(), publisher: publisher ?? (url !== undefined ? 'Google LLC' : undefined), browser: url !== undefined },
+      ...(url !== undefined && { page: { top: url, frame: frame ?? url } }),
       ...(disagree && { disagree }),
       fields: controls.filter((c) => c.role === 'Edit' || c.role === 'ComboBox').map((c): IdentityField => ({
         ref: c.id, kind: c.password ? 'password' : 'text', name: c.name, empty: !c.value, focused: this.focused === c, bounds: { x: c.x, y: c.y, width: c.width ?? 100, height: c.height ?? 30 },

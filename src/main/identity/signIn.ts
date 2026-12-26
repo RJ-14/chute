@@ -2,7 +2,7 @@ import { SIGN_IN_ANSWER } from '../../shared/approval';
 import { hostFrom, ItemView } from '../../shared/identity';
 import { FocusIdentity, IdentityField } from '../os/driver';
 import { Match, matching } from './match';
-import { Control, LOOK_EVERY, placeName, ROBOTS, SETTLE_MS, shapeOf, SignInDeps, SignInRequest, SignInResult, Stop, stop, Walk } from './pages';
+import { between, Control, LOOK_EVERY, placeName, ROBOTS, SETTLE_MS, shapeOf, SignInDeps, SignInRequest, SignInResult, Stop, stop, Walk } from './pages';
 import type { FillRequest } from './serve';
 
 export type { SignInDeps, SignInRequest, SignInResult } from './pages';
@@ -195,7 +195,7 @@ class Attempt extends Walk {
       await this.sleep(LOOK_EVERY);
       this.alive();
       const now = await this.deps.identify!().catch(() => null);
-      if (!now) continue;
+      if (!now || between(now)) continue;
       seen = now;
       const shape = shapeOf(now);
       // The same page with its password field emptied has answered too.

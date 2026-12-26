@@ -66,6 +66,18 @@ describe('making an account', () => {
     expect(JSON.stringify([sim.calls, sim.events])).not.toContain('482913');
   });
 
+  it('an empty moment between two pages is not another site', async () => {
+    const slow = (next: object) => (d: SimDesktop) => {
+      d.navigate({ blank: true }, 1);
+      d.navigate({ blank: false, ...next }, 60);
+    };
+    const second = [edit('Phone number'), pass(), button('Next', slow(home()))];
+    await start({ window: web('https://example.com/1', [edit('Email'), button('Continue', slow({ url: 'https://example.com/2', controls: second }))]) });
+    const res = await sim.run('Make an account');
+    expect(res.notSignedIn).toBeUndefined();
+    expect(filled(second)['Phone number']).toBe(ADA.phone);
+  });
+
   it('a link in the mail: opens it when it is of this site', async () => {
     const link = 'https://example.com/verify?token=planted-token-1234';
     const window = web('https://example.com/join', [edit('Email'), pass(), button('Sign up', to({ url: 'https://example.com/sent', controls: [text('Check your inbox to go on')] }))]);

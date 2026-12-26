@@ -65,6 +65,9 @@ export class Stop extends Error {
 }
 export const stop = (why: string, next: 'look' | 'user' | 'stop' = 'user', locked?: boolean) => new Stop({ ok: false, why, next, ...(locked && { locked }) });
 
+/** Between two pages a browser has no address for a moment. That says nothing about where it is going. */
+export const between = (w: FocusIdentity): boolean => w.app.browser && (!w.page || /^$|^unknown:|^about:blank$/.test(w.page.top));
+
 /** Going through the pages of a site for the user: looking, asking, and leaving to the user what is theirs. */
 export abstract class Walk {
   protected handedOver = 0;
@@ -84,13 +87,17 @@ export abstract class Walk {
   }
 
   protected async look(): Promise<FocusIdentity> {
-    for (let i = 0; i < 4; i++) {
+    let last: FocusIdentity | undefined;
+    for (let i = 0; i < 12; i++) {
+      if (i >= 4 && !last) break;
       this.alive();
       const seen = await this.deps.identify!().catch(() => undefined);
-      if (seen) return seen;
+      if (seen && !between(seen)) return seen;
+      last = seen ?? last;
       if (seen === null) await this.req.bringBack();
       await this.sleep(LOOK_EVERY);
     }
+    if (last) return last;
     throw stop('Chute cannot read this window, so it fills in nothing.');
   }
 
