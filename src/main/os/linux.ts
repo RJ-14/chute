@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { A11ySnapshot, ComputerAction, OSCapabilities } from '../../shared/types';
-import { OSDriver, OSPermissions, ScreenFingerprint } from './driver';
+import { OSDriver, OSPermissions, ScreenFingerprint, ScreenWindow } from './driver';
 import { normalizeHotkey, toX11Combo, toYdotoolKeys } from './keys';
 import { resolveNativeAsset } from './nativeAssets';
 import { failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
@@ -90,6 +90,10 @@ export class LinuxDriver implements OSDriver {
     } catch (err) {
       return failedSnapshot('linux', err, start);
     }
+  }
+
+  async listWindows(): Promise<ScreenWindow[]> {
+    return this.worker.send<ScreenWindow[]>({ op: 'windows' }, 1000);
   }
 
   async fingerprint(): Promise<ScreenFingerprint> {

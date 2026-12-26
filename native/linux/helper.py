@@ -63,7 +63,8 @@ def x_windows():
             active = values[0]
     windows = []
     for wid in reversed(ids[-20:]):
-        props = run("xprop", "-id", wid, "_NET_WM_PID", "WM_CLASS", "_NET_WM_NAME", "WM_NAME")
+        props = run("xprop", "-id", wid, "_NET_WM_PID", "WM_CLASS", "_NET_WM_NAME", "WM_NAME", "_NET_WM_STATE",
+                    "_NET_FRAME_EXTENTS", "_GTK_FRAME_EXTENTS")
         info = {"id": wid, "active": active is not None and int(wid, 16) == int(active, 16), "pid": 0, "title": "", "app": ""}
         for line in props.splitlines():
             if " = " not in line:
@@ -73,6 +74,10 @@ def x_windows():
                 info["pid"] = int(value)
             elif key.startswith("WM_CLASS"):
                 info["app"] = value.split(", ")[-1].strip('"')
+            elif key.startswith("_NET_WM_STATE"):
+                info["minimized"] = "_NET_WM_STATE_HIDDEN" in value
+            elif "FRAME_EXTENTS" in key:
+                info["shadow" if key.startswith("_GTK") else "frame"] = [int(v) for v in value.split(",") if v.strip().isdigit()]
             elif "NAME" in key and not info["title"]:
                 info["title"] = value.strip('"').replace('\\"', '"')
         if info["pid"] not in OWN_PIDS:
@@ -106,6 +111,28 @@ def frames():
                     yield app, win, win.get_state_set()
         except Exception:  # noqa: BLE001 - applications disappear while we look
             continue
+
+
+def all_windows():
+    """Everything on screen but Chute, front first. Used to black out hidden apps; without bounds there is no screenshot."""
+    if WAYLAND:
+        if Atspi is None:
+            raise RuntimeError("The window list is not available")
+        return [{"app": app.get_name() or "", "title": win.get_name() or "", "solid": False}
+                for app, win, states in frames() if states.contains(Atspi.StateType.SHOWING)]
+    result = []
+    for w in x_windows():
+        if w.get("minimized"):
+            continue
+        box = geometry(w["id"])
+        item = {"app": w["app"], "title": w["title"], "solid": True}
+        if box:
+            # The size is that of the contents; the frame around it shows the title. A shadow is not solid.
+            left, right, top, bottom = (w.get("frame") or [0, 0, 0, 0])[:4]
+            item["bounds"] = {"x": box["x"] - left, "y": box["y"] - top, "width": box["width"] + left + right, "height": box["height"] + top + bottom}
+            item["solid"] = not w.get("shadow")
+        result.append(item)
+    return result
 
 
 def rect(node):
@@ -252,7 +279,7 @@ def find_app(cmd):
 
 
 OPS = {
-    "ping": lambda c: "pong", "inspect": inspect, "fingerprint": lambda c: fingerprint(), "find_window": find_window, "find_app": find_app,
+    "ping": lambda c: "pong", "inspect": inspect, "fingerprint": lambda c: fingerprint(), "windows": lambda c: all_windows(), "find_window": find_window, "find_app": find_app,
     "permissions": lambda c: {"accessibility": Atspi is not None, "screen": True, "detail": ATSPI_ERROR},
 }
 

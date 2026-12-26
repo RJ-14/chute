@@ -18,6 +18,7 @@ import {
 import { IPC_CHANNELS, ConfigureProviderRequest, SendCommandRequest } from '../shared/ipc';
 import {
   AppSettings,
+  BarPosition,
   BoundingBox,
   ChuteSkill,
   ComputerAction,
@@ -38,7 +39,10 @@ import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { createOSDriver, OSDriver } from './os/driver';
 import { createStaleGrantCleaner } from './system/macPermissions';
-import { HudPlacement, isOrb } from './hudWindow';
+import { RuleBook } from './rules/ruleBook';
+import { RuleInput } from '../shared/rules';
+import { blackOut, Shield, toImageAreas } from './rules/shield';
+import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
 import { computeCaptureGeometry } from './os/screenGeometry';
 import { AIProviderRegistry } from './ai/providers';
@@ -60,6 +64,8 @@ let isQuitting = false;
 let store: LocalStore;
 let vault: SecretVault;
 let osDriver: OSDriver;
+let ruleBook: RuleBook;
+let shield: Shield;
 let providers: AIProviderRegistry;
 let localModels: LocalModelManager;
 let ttsService: TTSService;
@@ -135,7 +141,26 @@ function moveOverlayTo(display: Electron.Display): void {
   if (b.x !== d.x || b.y !== d.y || b.width !== d.width || b.height !== d.height) overlayWindow.setBounds(d);
 }
 
-async function captureScreen(windowBounds?: BoundingBox): Promise<{ base64: string; geometry: ScreenGeometry } | undefined> {
+type Shot = { base64: string; geometry: ScreenGeometry };
+
+/** The only way to a screenshot: what the user's rules hide is painted black before anything else sees it. */
+async function captureScreen(windowBounds?: BoundingBox): Promise<Shot | undefined> {
+  const before = await shield.areas();
+  if (!before) return undefined;
+  const shot = await takeShot(windowBounds);
+  // A window can move or open while the picture is taken.
+  const after = shot && (await shield.areas());
+  if (!after) return undefined;
+  const areas = toImageAreas([...before, ...after], shot.geometry);
+  if (areas.length === 0) return shot;
+  const { imageWidth: width, imageHeight: height } = shot.geometry;
+  const bitmap = nativeImage.createFromBuffer(Buffer.from(shot.base64, 'base64')).toBitmap();
+  if (bitmap.length !== width * height * 4) return undefined;
+  blackOut(bitmap, width, height, areas);
+  return { ...shot, base64: nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(70).toString('base64') };
+}
+
+async function takeShot(windowBounds?: BoundingBox): Promise<Shot | undefined> {
   const display = displayFor(windowBounds);
   const geometry = geometryOf(display);
   const size = { width: geometry.imageWidth, height: geometry.imageHeight };
@@ -226,12 +251,21 @@ async function capturePrimaryScreenBase64(): Promise<string | undefined> {
   return res?.base64;
 }
 
+/**
+ * Windows puts a window with the default always-on-top level right behind the taskbar each time it is activated.
+ * The taskbar is not always on top itself, so that could bury the bar under every other window.
+ */
+const HUD_LEVEL = process.platform === 'win32' ? 'screen-saver' : 'floating';
+
+const barArea = (row: BarPosition): Electron.Rectangle => ({ x: row.x, y: row.y, width: BAR_WIDTH, height: ORB_WINDOW });
+
 function createHudWindow(): void {
-  const display = screen.getPrimaryDisplay();
+  const { hudLevel, barPosition } = store.getSettings();
+  const display = barPosition && !isOrb(hudLevel) ? screen.getDisplayMatching(barArea(barPosition)) : screen.getPrimaryDisplay();
   const appIcon = getAppIcon();
 
   hudWindow = new BrowserWindow({
-    ...HudPlacement.initialBounds(store.getSettings().hudLevel, display.workArea),
+    ...HudPlacement.initialBounds(hudLevel, display.workArea, barPosition),
     icon: appIcon,
     // A panel takes keystrokes without pulling the user's app to the background.
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
@@ -239,6 +273,9 @@ function createHudWindow(): void {
     transparent: true,
     alwaysOnTop: true,
     resizable: false,
+    maximizable: false,
+    // A click on the taskbar icon brings Chute forward; it should never put it away.
+    minimizable: process.platform !== 'win32',
     skipTaskbar: false,
     hasShadow: false,
     webPreferences: {
@@ -248,6 +285,8 @@ function createHudWindow(): void {
       sandbox: true,
     },
   });
+
+  hudWindow.setAlwaysOnTop(true, HUD_LEVEL);
 
   if (appIcon) {
     hudWindow.setIcon(appIcon);
@@ -263,7 +302,32 @@ function createHudWindow(): void {
     hudWindow,
     (bounds) => screen.getDisplayMatching(bounds).workArea,
     () => systemPreferences.getAnimationSettings().prefersReducedMotion,
+    barPosition,
+    (row) => {
+      hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, store.updateSettings({ barPosition: row }));
+    },
   );
+
+  // Dragging sends a stream of these; the place counts when it ends.
+  let moving: NodeJS.Timeout | undefined;
+  hudWindow.on('move', () => {
+    clearTimeout(moving);
+    moving = setTimeout(() => {
+      if (hudWindow && !hudWindow.isDestroyed()) hudPlacement?.userMoved();
+    }, 250);
+  });
+
+  // Chosen in the taskbar or with Alt+Tab, so not by a click on the orb itself: the user wants the bar.
+  let left = false;
+  hudWindow.on('blur', () => {
+    left = true;
+  });
+  hudWindow.on('focus', () => {
+    if (!left || runActive || !hudWindow || !isOrb(store.getSettings().hudLevel)) return;
+    const { x, y } = screen.getCursorScreenPoint();
+    const b = hudWindow.getBounds();
+    if (x < b.x || y < b.y || x >= b.x + b.width || y >= b.y + b.height) showHud('full');
+  });
   hardenWindow(hudWindow);
   hudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
@@ -396,7 +460,7 @@ function registerIpcHandlers(): void {
     return { ok: orchestrator.interrupt() };
   });
 
-  ipcMain.handle(IPC_CHANNELS.SESSION_UNDO, async () => orchestrator.undoLastRun());
+  ipcMain.handle(IPC_CHANNELS.SESSION_UNDO, async (_ev, changeId?: string) => orchestrator.undoLastRun(changeId));
 
   ipcMain.handle(IPC_CHANNELS.SHORTCUTS_LIST, async () => store.listShortcuts());
 
@@ -405,6 +469,11 @@ function registerIpcHandlers(): void {
     async (_ev, req: { name: string; sessionId: string; prompt: string }) =>
       store.saveShortcut({ name: req.name, prompt: req.prompt, steps: store.stepsOfRun(req.sessionId, req.prompt) }),
   );
+
+  ipcMain.handle(IPC_CHANNELS.RULES_LIST, async () => ruleBook.list());
+  ipcMain.handle(IPC_CHANNELS.RULES_SAVE, async (_ev, rule: RuleInput) => ruleBook.save(rule));
+  ipcMain.handle(IPC_CHANNELS.RULES_REMOVE, async (_ev, id: string) => ruleBook.remove(id));
+  ipcMain.handle(IPC_CHANNELS.RULES_SUGGESTION, async (_ev, id: string, yes: boolean) => ruleBook.answerSuggestion(id, yes));
 
   ipcMain.handle(IPC_CHANNELS.SHORTCUTS_DELETE, async (_ev, id: string) => store.deleteShortcut(id));
 
@@ -612,6 +681,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.WINDOW_SET_HUD_LEVEL, async (_ev, level: HudDisplayLevel) => {
     const updated = store.updateSettings({ hudLevel: level });
     await hudPlacement?.setLevel(level);
+    // The bar shows the answer itself.
+    if (!isOrb(level)) orchestrator.setCaption(null);
     return updated;
   });
 
@@ -786,7 +857,9 @@ async function bootstrap(): Promise<void> {
   await store.init();
 
   vault = new SecretVault(path.join(userData, 'vault.json'), safeStorage);
-  osDriver = createOSDriver();
+  ruleBook = new RuleBook(store);
+  shield = new Shield(createOSDriver(), ruleBook);
+  osDriver = shield.driver;
   providers = new AIProviderRegistry(vault, store);
   localModels = new LocalModelManager(store, providers);
   ttsService = new TTSService(store, vault);
@@ -856,6 +929,7 @@ async function bootstrap(): Promise<void> {
     },
     skillManager,
     mcpClient,
+    shield,
   );
   mcpServer = new ChuteMcpServer(store, osDriver, orchestrator, app.getVersion());
 
@@ -879,8 +953,13 @@ async function bootstrap(): Promise<void> {
 function showHud(level: HudDisplayLevel): void {
   if (!hudWindow) return;
   hudWindow.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, { ...store.getSettings(), hudLevel: level });
-  hudWindow.show();
-  if (!isOrb(level)) hudWindow.focus();
+  if (isOrb(level)) {
+    hudWindow.showInactive();
+  } else {
+    hudWindow.show();
+    hudWindow.focus();
+  }
+  hudWindow.moveTop();
 }
 
 function buildTrayMenu(): Menu {
@@ -890,6 +969,13 @@ function buildTrayMenu(): Menu {
     { type: 'separator' },
     { label: 'Open Chute', click: () => showHud('full') },
     { label: 'Shrink to the orb', click: () => showHud('edge-pill') },
+    {
+      label: 'Move the bar back to the top',
+      click: () => {
+        hudPlacement?.reset();
+        showHud('full');
+      },
+    },
     { type: 'separator' },
     {
       label: settings.dryRun ? 'Let Chute click and type' : 'Preview only, no clicks',
@@ -941,10 +1027,7 @@ if (process.platform === 'win32') {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    hudWindow?.show();
-    hudWindow?.focus();
-  });
+  app.on('second-instance', () => showHud('full'));
   void app.whenReady().then(bootstrap);
 }
 

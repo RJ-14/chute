@@ -106,6 +106,25 @@ public static class ChuteWorker {
     return list;
   }
 
+  /// Everything on screen but Chute, front first; menus and pop-ups have no title. Used to black out hidden apps.
+  static Obj[] OnScreen() {
+    var list = new List<Obj>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (!IsWindowVisible(h) || IsIconic(h)) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (Own.Contains(pid)) return true;
+      int cloaked;
+      if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      RECT r = Bounds(h);
+      if (r.R <= r.L || r.B <= r.T) return true;
+      // Layered, click-through and tool windows may be invisible or see-through.
+      bool solid = (GetWindowLong(h, -20) & (0x80000 | 0x20 | 0x80)) == 0;
+      list.Add(new Obj { { "app", ProcName(pid) }, { "title", Title(h) }, { "bounds", Rect(r) }, { "solid", solid } });
+      return true;
+    }, IntPtr.Zero);
+    return list.ToArray();
+  }
+
   /// The window the user works in: the foreground one, or the one right behind Chute.
   static Win Target(List<Win> wins, out bool foreground) {
     IntPtr h = GetForegroundWindow();
@@ -431,6 +450,7 @@ public static class ChuteWorker {
       case "permissions": return new Obj { { "accessibility", true }, { "screen", true } };
       case "inspect": return Inspect(c);
       case "fingerprint": return Fingerprint();
+      case "windows": return OnScreen();
       case "move": MoveTo(Req(c, "x"), Req(c, "y")); return null;
       case "click": Click(c); return null;
       case "scroll": Scroll(c); return null;

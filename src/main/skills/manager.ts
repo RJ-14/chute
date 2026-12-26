@@ -111,10 +111,9 @@ export class SkillManager {
    * to synthesize a reusable ChuteSkill with UI landmarks, shortcuts, and workflow instructions.
    */
   async learnActiveApp(req?: { appName?: string; goalHint?: string }): Promise<ChuteSkill> {
-    const [a11y, screenshotBase64] = await Promise.all([
-      this.osDriver.inspectA11yTree(),
-      this.captureScreenshotBase64 ? this.captureScreenshotBase64() : Promise.resolve(undefined),
-    ]);
+    const a11y = await this.osDriver.inspectA11yTree();
+    if (a11y.hidden) throw new Error(`Your rules say that Chute never looks at ${a11y.processName}.`);
+    const screenshotBase64 = await this.captureScreenshotBase64?.();
 
     const detectedApp = req?.appName?.trim() || a11y.processName || a11y.windowTitle || 'Desktop App';
     const settings = this.store.getSettings();

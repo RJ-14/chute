@@ -1,0 +1,213 @@
+import React, { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { ExecutionModeId, OrbStyleId, ProviderId, VerbosityLevel } from '../../shared/types';
+import { ChuteOrb, ORB_STYLES } from '../components/ChuteOrb';
+import { PanelId, useChuteStore } from '../store/useChuteStore';
+import { RuleSentences } from './RuleSentences';
+import { Choice, Phrase, Sentence } from './Sentence';
+
+/** Everything that can be changed, so it can be found by typing. A phrase name, or a place in a subject. */
+const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...string[]]]> = [
+  ['Clicking and typing', 'preview only dry run live control', 'Clicking and typing'],
+  ['Ask before sending, paying or deleting', 'approval confirm risky', 'Before sending, paying or deleting'],
+  ['Dangerous commands', 'block guardrails', 'Dangerous commands'],
+  ['What Chute looks at', 'execution mode hybrid live stream fast path screenshot', 'What Chute looks at'],
+  ['Checking the result', 'verifier', 'Checking the result'],
+  ['Most steps per task', 'limit maximum', 'Most steps'],
+  ['Detail while working', 'verbosity', 'While working'],
+  ['Password managers and banks', 'app rules hidden never look privacy', 'Hidden from the start'],
+  ['Orb style', 'appearance mascot character', 'Orb style'],
+  ['Shrink to the orb while working', 'roll up hide bar', 'The bar while working'],
+  ['Captions on screen', 'subtitles', 'Captions'],
+  ['Speak answers', 'voice feedback silent', 'Speaking'],
+  ['Talking speed', 'faster slower rate', 'Speed'],
+  ['Voice, volume and pitch', 'engine text to speech tts', ['thinking', 'voice']],
+  ['Speech recognition and language', 'microphone sensitivity barge-in interrupt hands-free chimes sounds transcript', ['thinking', 'voice']],
+  ['Order of models', 'failover', ['thinking', 'order']],
+  ['API keys', 'choose test model provider', ['thinking', 'keys']],
+  ['Models on this computer', 'ollama local', ['thinking', 'local']],
+  ['Shortcuts and earlier tasks', 'history activity run again', ['did']],
+  ['Skills', 'instructions apps', ['skills']],
+  ['Find more skills', 'hub community', ['skills', 'find']],
+  ['Learn an app', 'import skill', ['skills', 'learn']],
+  ['Memory', 'remember knows facts', ['known']],
+  ['Connected tools', 'mcp servers', ['tools']],
+  ['Control Chute from other programs', 'mcp server port', ['tools', 'manage']],
+  ['Updates', 'version', ['computer', 'updates']],
+  ['Start at login', 'startup desktop start menu shortcuts usage statistics analytics', ['computer', 'updates']],
+  ['Permissions, microphone and model', 'check test accessibility', ['computer', 'checks']],
+  ['Speed and tokens', 'traces statistics', ['computer', 'stats']],
+  ['What Chute sees', 'controls clear marks', ['computer', 'screen']],
+];
+
+export interface Hit {
+  title: string;
+  to: (typeof INDEX)[number][2];
+}
+
+export function findSetting(text: string): Hit[] {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  return words.length ? INDEX.filter(([title, more]) => words.every((w) => `${title} ${more}`.toLowerCase().includes(w))).map(([title, , to]) => ({ title, to })) : [];
+}
+
+const LOOKS: Array<Choice & { value: ExecutionModeId }> = [
+  { value: 'hybrid', label: 'the controls and a picture of the screen', note: 'Best for most tasks.' },
+  { value: 'live-stream', label: 'only a picture of the screen', note: 'For games, drawings and apps that hide their controls.' },
+  { value: 'fast-path', label: 'only the names of controls', note: 'Fastest, and no picture leaves your computer.' },
+];
+const DETAIL: Array<Choice & { value: VerbosityLevel }> = [
+  { value: 'minimal', label: 'only that it is busy' },
+  { value: 'normal', label: 'the current step' },
+  { value: 'detailed', label: 'every action' },
+];
+const SPEEDS: Array<[number, string]> = [[0.8, 'slowly'], [1, 'calmly'], [1.05, 'at a normal pace'], [1.25, 'fast'], [1.5, 'very fast']];
+const STEPS = [6, 12, 16, 20];
+
+const yesNo = (name: string, on: boolean, yes: string, no: string, onChange: (on: boolean) => void, notes: [string?, string?] = []): Phrase => ({
+  name,
+  label: on ? yes : no,
+  value: on ? 'yes' : 'no',
+  choices: [{ value: 'yes', label: yes, note: notes[0] }, { value: 'no', label: no, note: notes[1] }],
+  onChange: (v) => onChange(v === 'yes'),
+});
+
+const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => <h3 className="pb-1 text-[13px] font-medium text-slate-400">{children}</h3>;
+
+/** The settings, to be read. Below them the ways down to everything that is more than a sentence. */
+export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void; openPhrase?: string }> = ({ hits, onHit, openPhrase }) => {
+  const s = useChuteStore();
+  const { settings } = s;
+  const save = s.updateSettings;
+  // Only while the panel is open: what was unfolded for you, not a setting.
+  const [wanted] = useState(openPhrase);
+
+  if (hits) {
+    return (
+      <div className="px-5 py-4">
+        {hits.map((h) => (
+          <button key={h.title} type="button" data-stop={h.title} className="stop" onClick={() => onHit(h)}>
+            <span className="stop-title min-w-0 flex-1 truncate text-[15px]">{h.title}</span>
+            <ChevronRight aria-hidden="true" className="h-4 w-4 text-slate-400" />
+          </button>
+        ))}
+        {hits.length === 0 && <p className="py-3 text-sm text-slate-400">No setting matches this. Press Enter to make it a task.</p>}
+      </div>
+    );
+  }
+
+  const providers = s.providers.filter((p) => p.id !== 'demo-instant').map((p) => ({ value: p.id, label: p.name.replace(/\s*\(.*?\)/g, '') }));
+  const count = (n: number, one: string, many: string) => (n === 0 ? undefined : `${n} ${n === 1 ? one : many}`);
+  const facts = count(s.memories.length, 'thing', 'things');
+  const down: Array<[PanelId, string, string | undefined]> = [
+    ['did', 'What Chute did', count(s.sessions.length, 'task', 'tasks') ?? 'Nothing yet'],
+    ['skills', 'Skills', count(s.skills.filter((k) => k.enabled).length, 'skill in use', 'skills in use')],
+    ['known', 'What Chute knows', facts ?? 'Nothing yet'],
+    ['tools', 'Connected tools', count(s.mcpServers.filter((m) => m.status === 'connected').length, 'connected', 'connected') ?? 'None connected'],
+    ['thinking', 'Thinking and voice', s.failoverChain.find((e) => e.enabled)?.label],
+    ['computer', 'This computer', s.updateState?.currentVersion && `Version ${s.updateState.currentVersion}`],
+  ];
+  const speed = SPEEDS.reduce((a, b) => (Math.abs(b[0] - settings.ttsRate) < Math.abs(a[0] - settings.ttsRate) ? b : a));
+
+  return (
+    <div className="space-y-6 px-6 py-5">
+      <section>
+        <Heading>Safety</Heading>
+        <Sentence
+          openName={wanted}
+          parts={[
+            'Chute ',
+            yesNo('Clicking and typing', !settings.dryRun, 'clicks and types for you', 'only shows what it would do', (on) => void save({ dryRun: !on })),
+            '. It ',
+            yesNo('Before sending, paying or deleting', settings.confirmRisky !== false, 'asks first', 'goes ahead', (confirmRisky) => void save({ confirmRisky }), ['You see the text and can change it.']),
+            ' before sending, paying or deleting, and ',
+            yesNo('Dangerous commands', settings.guardrailsEnabled, 'blocks', 'allows', (guardrailsEnabled) => void save({ guardrailsEnabled }), ['Never wipes files or logs you out.']),
+            ' dangerous commands.',
+          ]}
+        />
+      </section>
+      <section>
+        <Heading>App rules</Heading>
+        <RuleSentences openPhrase={wanted} />
+      </section>
+      <section>
+        <Heading>How it works</Heading>
+        <Sentence
+          openName={wanted}
+          parts={[
+            'It looks at ',
+            { name: 'What Chute looks at', label: LOOKS.find((l) => l.value === settings.activeMode)!.label, value: settings.activeMode, choices: LOOKS, onChange: (m) => void s.setMode(m as ExecutionModeId) },
+            '. When a task seems done, it ',
+            yesNo('Checking the result', settings.verifierEnabled, 'checks the result', 'does not check', (verifierEnabled) => void save({ verifierEnabled })),
+            settings.verifierEnabled && ' with ',
+            settings.verifierEnabled && {
+              name: 'Model that checks',
+              label: providers.find((p) => p.value === settings.verifierProvider)?.label ?? 'a model it picks itself',
+              value: settings.verifierProvider,
+              choices: [{ value: 'auto', label: 'a model it picks itself' }, ...providers],
+              onChange: (v) => void save({ verifierProvider: v as ProviderId | 'auto' }),
+            },
+            '. It stops after ',
+            {
+              name: 'Most steps',
+              label: `${settings.maxAgentSteps} steps`,
+              value: String(settings.maxAgentSteps),
+              choices: [...new Set([...STEPS, settings.maxAgentSteps])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: `${n} steps` })),
+              onChange: (n) => void save({ maxAgentSteps: Number(n) }),
+            },
+            '.',
+          ]}
+        />
+      </section>
+      <section>
+        <Heading>How it looks and sounds</Heading>
+        <Sentence
+          openName={wanted}
+          parts={[
+            'It looks like ',
+            {
+              name: 'Orb style',
+              label: ORB_STYLES.find((o) => o.id === settings.orbStyle)?.name ?? 'Chute Pilot',
+              value: settings.orbStyle,
+              choices: ORB_STYLES.map((o) => ({ value: o.id, label: o.name, picture: <ChuteOrb status="idle" style={o.id} preview /> })),
+              onChange: (id) => void save({ orbStyle: id as OrbStyleId }),
+            },
+            '. During a task the bar ',
+            yesNo('The bar while working', settings.autoOrbMode, 'rolls up into the orb', 'stays in view', (autoOrbMode) => void save({ autoOrbMode })),
+            ' and shows ',
+            { name: 'While working', label: DETAIL.find((d) => d.value === settings.verbosity)!.label, value: settings.verbosity, choices: DETAIL, onChange: (v) => void save({ verbosity: v as VerbosityLevel }) },
+            '. As an orb it gives answers with ',
+            yesNo('Captions', settings.liveCaptionsEnabled, 'captions on screen', 'no captions', (liveCaptionsEnabled) => void save({ liveCaptionsEnabled })),
+            '.',
+          ]}
+        />
+        <Sentence
+          openName={wanted}
+          parts={[
+            'It ',
+            yesNo('Speaking', settings.voiceFeedback, 'speaks its answers', 'stays silent', (voiceFeedback) => void save({ voiceFeedback })),
+            settings.voiceFeedback && ' ',
+            settings.voiceFeedback && {
+              name: 'Speed',
+              label: speed[1],
+              value: String(speed[0]),
+              choices: SPEEDS.map(([v, label]) => ({ value: String(v), label })),
+              onChange: (v) => void save({ ttsRate: Number(v) }),
+            },
+            settings.voiceFeedback && ', with ',
+            settings.voiceFeedback && { name: 'Voice', label: 'this voice', onOpen: () => s.openAt('thinking', ['voice']) },
+            '.',
+          ]}
+        />
+      </section>
+      <section>
+        {down.map(([id, title, note]) => (
+          <button key={id} type="button" data-stop={id} className="stop" onClick={() => s.openAt(id)}>
+            <span className="stop-title min-w-0 flex-1 truncate text-[15px]">{title}</span>
+            {note && <span className="truncate text-[13px] text-slate-400">{note}</span>}
+            <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />
+          </button>
+        ))}
+      </section>
+    </div>
+  );
+};
