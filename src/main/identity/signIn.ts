@@ -19,6 +19,8 @@ export interface SignInDeps {
     allow(id: string, where: FocusIdentity): Promise<void>;
   };
   sleep?(ms: number): Promise<void>;
+  /** False once the user said "Not now" to making a vault. */
+  offersVault?(): boolean;
 }
 
 export interface SignInRequest {
@@ -203,7 +205,8 @@ class Attempt {
     if (status !== 'open') {
       if (this.req.automation) throw stop(status === 'locked' ? 'The vault is locked.' : 'There is no vault with logins.', 'user', status === 'locked');
       if (status === 'damaged') throw stop('The vault cannot be read. Open Accounts to see what can be done.');
-      const answer = await this.ask({ step: status === 'locked' ? 'unlock' : 'vault', place });
+      const quiet = status === 'none' && this.deps.offersVault?.() === false;
+      const answer = quiet ? SIGN_IN_ANSWER.myself : await this.ask({ step: status === 'locked' ? 'unlock' : 'vault', place });
       if (answer === SIGN_IN_ANSWER.myself) return this.byHand(place, 'Sign in yourself').then(() => undefined);
       if ((await this.deps.vault.state()).status !== 'open') throw stop('The vault is still locked.');
     }

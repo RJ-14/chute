@@ -1100,6 +1100,7 @@ function createSignIn(): SignIn {
       await aroundInput(action, () => osDriver.execute(action));
     },
     rule: (places) => ruleBook.signInAt(places),
+    offersVault: () => !store.getSettings().askedLater.includes('vault'),
     vault: {
       state: () => ask({ do: 'state' }),
       logins: () => ask<ItemView[]>({ do: 'list' }),

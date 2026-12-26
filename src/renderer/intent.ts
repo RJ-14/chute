@@ -128,3 +128,23 @@ export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' |
   const place = places(PLACES, '(?:(?:open|show|go to|toon|ga naar) (?:me )?(?:the |your |my |de |je |mijn )?)?') ?? places(BARE, '');
   return place ? { kind: 'open', panel: place[1], path: place[3], label: `open ${place[2]}` } : TASK;
 }
+
+const PASSWORD = '(?:password|passcode|passwort|wachtwoord|pincode|pin ?code|toegangscode)';
+/** What follows "password" when it is about one, not one itself. */
+const ABOUT = /^(?:is|for|on|of|from|to|and|or|in|at|a|an|the|my|your|not|wrong|incorrect|correct|right|expired|too|please|manager|field|page|reset|again|that|which|protected|safe|saved|voor|op|van|naar|en|of|niet|fout|verkeerd|juist|verlopen|een|het|de|mijn|vergeten|kwijt|uit|dat|veld|manager|I|we)$/i;
+const TOLD = [
+  new RegExp(`\\b${PASSWORD}\\s*(?:is\\b|=|:)\\s*["'“‘]?(\\S+)`, 'i'),
+  new RegExp(`\\b(?:with|using|and|met|en|via)\\s+(?:(?:the|my|this|het|mijn|dit|als)\\s+)*${PASSWORD}\\s+["'“‘]?(\\S+)`, 'i'),
+];
+const LOGIN_WITH = /\b(?:log|sign|logged|signed) ?(?:me )?in\b.*\b(?:with|using)\s+(\S+)$|\b(?:log|meld)\b.*\b(?:in|aan)\b.*\bmet\s+(\S+)$|\b(?:inloggen|aanmelden)\b.*\bmet\s+(\S+)$/i;
+
+/** Whether a task has a password in it, as far as words can tell. "Reset my password" does not. */
+export function holdsPassword(text: string): boolean {
+  for (const told of TOLD) {
+    const word = told.exec(text)?.[1].replace(/["'”’.,!?]+$/, '');
+    if (word && !ABOUT.test(word)) return true;
+  }
+  // "Log in with hunter2": letters with digits or signs, and not an address.
+  const last = LOGIN_WITH.exec(text)?.slice(1).find(Boolean);
+  return Boolean(last && last.length >= 6 && /\p{L}/u.test(last) && /[\d!#$%^&*]/.test(last) && !/@.+\.|^https?:|\.\p{L}{2,}$/u.test(last));
+}

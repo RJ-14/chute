@@ -18,6 +18,8 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     const s = useChuteStore.getState();
     if (isStopPhrase(text)) {
       if (isBusy(s.status)) await s.interrupt();
+    } else if (s.pendingQuestion?.signIn) {
+      // Saying yes to a sign-in, or a password, is not for a microphone.
     } else if (s.pendingQuestion) {
       await s.answerQuestion(s.pendingQuestion.id, text);
     } else if (isBusy(s.status) && !s.run?.automation) {

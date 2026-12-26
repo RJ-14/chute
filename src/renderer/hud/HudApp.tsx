@@ -10,6 +10,7 @@ import { AskLater, useAskLater } from './AskLater';
 import { AutomationCard } from './AutomationCard';
 import { EventCard, firstCard } from './EventCard';
 import { NoticeCard } from './NoticeCard';
+import { SignInCard } from './SignInCard';
 import { Tour } from './Tour';
 import { useVoiceInput } from './useVoiceInput';
 
@@ -163,7 +164,7 @@ export const HudApp: React.FC = () => {
       {notice && !busy && !proposal && <NoticeCard {...notice} />}
       {settings.tour !== 'done' && !busy && !needsRoom && !later && <Tour edge={edge} />}
       {expandedPanel !== 'none' && <Panel filter={input} setFilter={setInput} inputRef={inputRef} onEdit={edit} keys={panelKeys} onEnterLabel={setEnterLabel} />}
-      {pendingQuestion && <QuestionCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} />}
+      {pendingQuestion && (pendingQuestion.signIn ? <SignInCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} /> : <QuestionCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} />)}
       {expandedPanel === 'none' && !pendingQuestion && run && !(proposal && run.outcome?.text === CHECK_FIRST) && <RunCard showSteps={showSteps} asking={later === 'act'} />}
       {later && <AskLater what={later} />}
     </div>
