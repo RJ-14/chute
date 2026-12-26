@@ -62,7 +62,7 @@ class Attempt extends Walk {
     for (let page = 0; page < PAGES; page++) {
       this.check(where);
       this.stay(where);
-      const nodes = await this.deps.names();
+      const nodes = await this.clear();
       const form = readForm(where.fields);
       if (form.money) {
         where = await this.handOver(where, 'Fill in the payment details yourself, or stop here');
@@ -102,6 +102,7 @@ class Attempt extends Walk {
   }
 
   private async done(): Promise<SignInResult> {
+    await this.clear();
     await this.deps.vault.confirmed(this.login!.id);
     return { ok: true, as: masked(this.login!.username) };
   }
@@ -183,7 +184,7 @@ class Attempt extends Walk {
     if (shapeOf(now) !== shapeOf(where)) return now;
     this.sent.add(shapeOf(where));
     this.since = this.time() - EARLIER;
-    const button = submitOf(await this.deps.names());
+    const button = submitOf(await this.clear());
     if (button) await this.deps.press(button);
     else await this.deps.enter();
     return this.changed(now);
@@ -225,7 +226,7 @@ class Attempt extends Walk {
     // Most pages go on by themselves after the last digit.
     let after = await this.settled(now);
     if (shapeOf(after) === shapeOf(now)) {
-      const button = submitOf(await this.deps.names());
+      const button = submitOf(await this.clear());
       if (button) await this.deps.press(button);
       else await this.deps.enter();
       after = await this.changed(now);

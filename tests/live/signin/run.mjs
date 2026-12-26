@@ -86,7 +86,11 @@ export async function appSignsIn({ check, expect, until, js, setScript, modelCal
         await js(`(() => { const i = document.querySelector('[aria-label="Signing in"] input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '482913'); i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
         await js(`document.querySelector('[aria-label="Signing in"] form').requestSubmit(); true`);
       }
-      const res = await until(() => js('window.made'), 'the task did not end', 40_000);
+      let asking = '';
+      const res = await until(async () => {
+        asking = await js(`document.querySelector('[role=dialog]')?.innerText ?? document.querySelector('[role=status]')?.innerText ?? ''`);
+        return js('window.made');
+      }, () => `the task did not end; on the screen: ${asking.replace(/\s+/g, ' ')}; typed: ${Object.keys(pages.typed['/joincode'] ?? {})}`, 40_000);
       const { given, family, user, pass, again, terms, news } = pages.typed['/join'];
       expect(given === 'Ada' && family === 'Lovelacé' && user === 'ada@example.com' && pass?.length === 20 && pass === again, JSON.stringify({ given, family, user, length: pass?.length, same: pass === again }));
       expect(terms === true && news === false, `terms ${terms}, news ${news}`);

@@ -77,7 +77,10 @@ class Attempt extends Walk {
       if (!need && !button) {
         // Only a check for robots here: many pages one sees after signing in offer to make a passkey.
         const robots = (await this.userStep()) === ROBOTS;
-        if (!robots && this.passwordGiven && this.belongs(where)) return { ok: true, as: masked(this.login?.username) };
+        if (!robots && this.passwordGiven && this.belongs(where)) {
+          await this.clear();
+          return { ok: true, as: masked(this.login?.username) };
+        }
         where = await this.nothingToFill(where);
         continue;
       }

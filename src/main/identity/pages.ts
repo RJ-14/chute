@@ -65,6 +65,11 @@ export class Stop extends Error {
 }
 export const stop = (why: string, next: 'look' | 'user' | 'stop' = 'user', locked?: boolean) => new Stop({ ok: false, why, next, ...(locked && { locked }) });
 
+/** The browser's own offer to keep the password. It lies over the page, and shows the username. The vault has it already. */
+const OFFER = /^(save|update) (your )?password|save this password|wachtwoord (opslaan|bijwerken|bewaren)|passwort (speichern|aktualisieren)|enregistrer (le|ce|votre) mot de passe|guardar (la )?contraseña/i;
+/** Never "Never": that would be for good. */
+const NO_THANKS = /^(no,? thanks|not now|nee,? bedankt|niet nu|nein,? danke|jetzt nicht|nicht jetzt|non,? merci|pas maintenant|no,? gracias|ahora no)$/i;
+
 /** Between two pages a browser has no address for a moment. That says nothing about where it is going. */
 export const between = (w: FocusIdentity): boolean => w.app.browser && (!w.page || /^$|^unknown:|^about:blank$/.test(w.page.top));
 
@@ -86,6 +91,17 @@ export abstract class Walk {
     if (verdict.answer === 'never') throw stop(`The user's rules do not allow this. ${verdict.reason ?? ''}`.trim(), 'stop');
   }
 
+  /** What is on the screen, without the browser's offer to keep the password. */
+  protected async clear(): Promise<Control[]> {
+    const nodes = await this.deps.names();
+    const no = nodes.some((n) => OFFER.test(n.name.trim())) ? nodes.find((n) => n.role === 'Button' && NO_THANKS.test(n.name.trim())) : undefined;
+    if (!no) return nodes;
+    // It may have gone by itself.
+    await this.deps.press(no).catch(() => undefined);
+    await this.sleep(LOOK_EVERY);
+    return this.deps.names();
+  }
+
   protected async look(): Promise<FocusIdentity> {
     let last: FocusIdentity | undefined;
     for (let i = 0; i < 12; i++) {
@@ -94,6 +110,8 @@ export abstract class Walk {
       const seen = await this.deps.identify!().catch(() => undefined);
       if (seen && !between(seen)) return seen;
       last = seen ?? last;
+      // A window of the browser itself in front has no address either.
+      if (last && i % 4 === 3) await this.clear();
       if (seen === null) await this.req.bringBack();
       await this.sleep(LOOK_EVERY);
     }

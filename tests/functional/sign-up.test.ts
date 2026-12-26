@@ -66,6 +66,21 @@ describe('making an account', () => {
     expect(JSON.stringify([sim.calls, sim.events])).not.toContain('482913');
   });
 
+  it('the browser asks to save the password, right over the button: answers "No thanks", and the model never sees that window', async () => {
+    const save: SimControl[] = [text('Save password?'), { ...edit('Username'), id: 'bubble', value: 'ada@example.org' }, button('Never', () => { throw new Error('for good'); }), button('Save', () => { throw new Error('saved twice'); })];
+    save.push(button('No thanks', (d) => { d.front.controls = d.front.controls.filter((c) => !save.includes(c)); }));
+    const code = edit('Verification code');
+    const verify = button('Verify', (d) => { if (!d.front.controls.includes(save[0])) d.navigate({ ...home(), controls: [...save, text('Welcome')] }, 5); });
+    await start({
+      window: web('https://example.com/join', [edit('Email'), pass(), button('Sign up', to({ url: 'https://example.com/code', controls: [...save, text('We sent a code to your email'), code, verify] }))]),
+      mail: () => [mail({ subject: '482913 is your code' })],
+    });
+    await sim.page({ do: 'addMailbox', address: 'ada@example.org', password: 'x', host: 'imap.example.org' });
+    const res = await sim.run('Make an account');
+    expect([res.notSignedIn, code.value, steps()]).toEqual([undefined, '482913', ['signup']]);
+    expect(JSON.stringify(sim.calls)).not.toContain('ada@example.org');
+  });
+
   it('an empty moment between two pages is not another site', async () => {
     const slow = (next: object) => (d: SimDesktop) => {
       d.navigate({ blank: true }, 1);
