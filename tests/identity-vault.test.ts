@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { passwordProblem, SCRYPT, sound, wrap, newKey } from '../src/main/identity/seal';
+import { SCRYPT, sound, wrap, newKey } from '../src/main/identity/seal';
 import { IdentityVault } from '../src/main/identity/vault';
 import { decode, encode, VaultFile } from '../src/main/identity/vaultFile';
 import { hostFrom } from '../src/shared/identity';
+import { passwordProblem } from '../src/shared/master';
 
 const MASTER = 'seven purple tea kettles';
 const quick = { N: 2 ** 10, r: 8, p: 1 };

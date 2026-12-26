@@ -537,3 +537,14 @@
   background: rgba(148, 163, 184, 0.25);
   border-radius: 9999px;
 }
+
+/* Only the recovery code is ever printed. */
+@media print {
+  body * { visibility: hidden; }
+  .print-this,
+  .print-this * { visibility: visible; color: #000; background: none; }
+  .print-this { position: fixed; top: 40px; left: 40px; }
+  .print-this::before { content: 'Recovery code of the Chute vault'; grid-column: 1 / -1; font-family: sans-serif; }
+  .chute-surface { clip-path: none; }
+  .chute-shadow { filter: none; }
+}

@@ -159,6 +159,8 @@ type Shot = { base64: string; geometry: ScreenGeometry };
 
 /** The only way to a screenshot: what the user's rules hide is painted black before anything else sees it. */
 async function captureScreen(windowBounds?: BoundingBox): Promise<Shot | undefined> {
+  // Linux cannot leave one window out.
+  if (vaultOnScreen && process.platform === 'linux') return undefined;
   const before = await shield.areas();
   if (!before) return undefined;
   const shot = await takeShot(windowBounds);
@@ -213,6 +215,15 @@ async function readPermissions(): Promise<PermissionState> {
 const clearStaleGrant = app.isPackaged ? createStaleGrantCleaner('dev.chute.app') : async () => undefined;
 
 let runActive = false;
+/** The accounts are in Chute's window, so that window may be in no screenshot. */
+let vaultOnScreen = false;
+
+function protectWindows(): void {
+  // Only Windows needs it for a run, to keep Chute out of its own screenshots; the user's recordings show it again afterwards.
+  const working = runActive && process.platform === 'win32';
+  hudWindow?.setContentProtection(working || vaultOnScreen);
+  if (process.platform === 'win32') overlayWindow?.setContentProtection(working);
+}
 
 /** While Chute works, Esc stops it from any app; the rest of the time Esc belongs to the user. */
 function setRunActive(active: boolean): void {
@@ -223,11 +234,7 @@ function setRunActive(active: boolean): void {
   } else {
     globalShortcut.unregister('Escape');
   }
-  if (process.platform === 'win32') {
-    // Keeps Chute's own windows out of its screenshots, without hiding them from the user's recordings afterwards.
-    hudWindow?.setContentProtection(active);
-    overlayWindow?.setContentProtection(active);
-  }
+  protectWindows();
 }
 
 let pointerTimer: NodeJS.Timeout | undefined;
@@ -524,6 +531,11 @@ function registerIpcHandlers(): void {
     // Only the bar's own page; the overlay and anything that would load inside a page have nothing to ask.
     if (!hudWindow || ev.senderFrame !== hudWindow.webContents.mainFrame) return { ok: false, error: 'Not allowed.' };
     return identities.fromPage(request);
+  });
+  ipcMain.on(IPC_CHANNELS.VAULT_ON_SCREEN, (ev, on: boolean) => {
+    if (ev.sender !== hudWindow?.webContents) return;
+    vaultOnScreen = Boolean(on);
+    protectWindows();
   });
   ipcMain.on(IPC_CHANNELS.AUTOMATIONS_BATTERY, (_ev, percent: number) => batteryHeard?.(percent));
 

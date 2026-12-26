@@ -70,6 +70,7 @@ export const IPC_CHANNELS = {
   AUTOMATIONS_CHANGED: 'chute:automations:changed',
   VAULT_ASK: 'chute:vault:ask',
   VAULT_CHANGED: 'chute:vault:changed',
+  VAULT_ON_SCREEN: 'chute:vault:on-screen',
   SHORTCUTS_LIST: 'chute:shortcuts:list',
   SHORTCUTS_SAVE: 'chute:shortcuts:save',
   SHORTCUTS_DELETE: 'chute:shortcuts:delete',
@@ -229,6 +230,8 @@ export interface ChuteBridgeAPI {
   reportBattery: (percent: number) => void;
   /** The vault answers itself, from its own process. A failure is a sentence for the user. */
   vault: <R extends VaultRequest>(request: R) => Promise<VaultReply<R['do'] & keyof VaultAnswers>>;
+  /** While true, Chute's window is in nobody's screenshot. */
+  vaultOnScreen: (on: boolean) => void;
   onVaultChanged: (cb: (state: VaultState) => void) => () => void;
   listShortcuts: () => Promise<TaskShortcut[]>;
   /** Saves a finished run under a name; a shortcut with the same name is replaced. */
