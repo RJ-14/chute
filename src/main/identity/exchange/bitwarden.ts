@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import { ItemInput } from '../../../shared/identity';
 import { Say } from '../say';
-import { addressOf, collect, collected, Collected, text } from './common';
+import { addressOf, collect, collected, Collected, Incoming, text } from './common';
 
 interface Protected {
   encrypted: true;
@@ -16,6 +15,7 @@ interface Entry {
   type?: number;
   name?: string;
   notes?: string | null;
+  archivedDate?: string | null;
   login?: { username?: string | null; password?: string | null; totp?: string | null; uris?: Array<{ uri?: string | null }> | null; fido2Credentials?: unknown[] | null } | null;
   fields?: Array<{ name?: string | null; value?: string | null }> | null;
   passwordHistory?: Array<{ password?: string; lastUsedDate?: string }> | null;
@@ -28,7 +28,7 @@ const hmac = (key: Buffer, ...parts: Array<Buffer | string>): Buffer => parts.re
 
 /** PBKDF2, then one step of HKDF for each of the two keys. The salt is used as it is written, not decoded. */
 function keys(password: string, salt: string, iterations: number): { enc: Buffer; mac: Buffer } {
-  const base = crypto.pbkdf2Sync(password.normalize('NFKC'), salt, iterations, 32, 'sha256');
+  const base = crypto.pbkdf2Sync(password, salt, iterations, 32, 'sha256');
   return { enc: hmac(base, 'enc', Buffer.of(1)), mac: hmac(base, 'mac', Buffer.of(1)) };
 }
 
@@ -59,8 +59,9 @@ export function readBitwarden(json: unknown, password?: string): Collected {
     if (p.kdfType !== 0) throw new Say('This export uses Argon2id, which Chute cannot calculate. In Bitwarden, set the KDF algorithm to PBKDF2 under Security, Keys, and export again; or export without protection and delete that file afterwards.');
     if (!(p.kdfIterations >= 1000 && p.kdfIterations <= 5_000_000) || typeof p.salt !== 'string' || typeof p.data !== 'string') throw new Say('This file is damaged. Export it again.');
     if (password === undefined) throw new NeedsPassword();
-    const k = keys(password, p.salt, p.kdfIterations);
-    if (decrypt(String(p.encKeyValidation_DO_NOT_EDIT), k) === undefined) throw new Say('That is not the password of this file.');
+    // As typed; the other form is for é typed on another system.
+    const k = [...new Set([password, password.normalize('NFC'), password.normalize('NFKC')])].map((t) => keys(t, p.salt, p.kdfIterations)).find((x) => decrypt(String(p.encKeyValidation_DO_NOT_EDIT), x) !== undefined);
+    if (!k) throw new Say('That is not the password of this file.');
     const data = decrypt(p.data, k);
     if (data === undefined) throw new Say('This file is damaged. Export it again.');
     plain = JSON.parse(data) as typeof plain;
@@ -77,12 +78,12 @@ export function readBitwarden(json: unknown, password?: string): Collected {
       addresses: (e.login?.uris ?? []).flatMap((u) => (u.uri ? [u.uri] : [])),
       extra: (e.fields ?? []).map((f) => [f.name ?? '', text(f.value)]),
       history: (e.passwordHistory ?? []).flatMap((h) => (h.password ? [{ password: h.password, until: Date.parse(h.lastUsedDate ?? '') || 0 }] : [])),
-    });
+    }, Boolean(e.archivedDate));
   }
   return to;
 }
 
-export function writeBitwarden(items: ItemInput[], password?: string): string {
+export function writeBitwarden(items: Incoming[], password?: string): string {
   const plain = JSON.stringify({
     encrypted: false,
     folders: [],
@@ -91,6 +92,7 @@ export function writeBitwarden(items: ItemInput[], password?: string): string {
       ...(i.kind === 'note'
         ? { secureNote: { type: 0 } }
         : { login: { uris: (i.sites ?? []).map((s) => ({ match: null, uri: addressOf(s) })), username: i.username ?? null, password: i.password ?? null, totp: i.code ?? null } }),
+      passwordHistory: i.history?.length ? i.history.map((h) => ({ password: h.password, lastUsedDate: new Date(h.until).toISOString() })) : null,
     })),
   }, null, 2);
   if (!password) return plain;

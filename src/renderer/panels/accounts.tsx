@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { hostFrom, ItemInput, ItemKind, ItemView, Secrets } from '../../shared/identity';
 import { useChuteStore } from '../store/useChuteStore';
 import type { Stop } from './Descent';
 import { NewMaster, Problem, RecoveryCode, SecretInput } from './VaultGate';
 import { MoveLogins } from './MoveLogins';
-import { ask, useSecret, useWork } from './vault';
+import { ask, backTo, useSecret, useWork } from './vault';
 
 type Store = ReturnType<typeof useChuteStore.getState>;
 
@@ -23,13 +23,13 @@ export const Confirm: React.FC<{ button: string; onDone: (secret: string) => Pro
         e.preventDefault();
         const given = secret;
         setSecret('');
-        if (given && !busy) void run(() => onDone(given));
+        if (given && !busy) void run(() => onDone(given)).then(backTo(e.currentTarget));
       }}
     >
       <SecretInput label="Master password" value={secret} onChange={setSecret} autoFocus />
       <Problem>{problem}</Problem>
       <div className="flex gap-1">
-        <button type="submit" className="btn-primary" disabled={!secret || busy}>
+        <button type="submit" className="btn-primary" disabled={!secret && !busy}>
           {busy ? 'One moment' : button}
         </button>
         {onCancel && (
@@ -84,6 +84,42 @@ export const ItemForm: React.FC<{ kind: ItemKind; item?: ItemView; secrets?: Sec
   const [sawNote] = useState(Boolean(secrets));
   const [notes, setNotes] = useState(secrets?.notes ?? '');
   const { busy, problem, run, setProblem } = useWork();
+  const { refreshAccounts } = useChuteStore();
+
+  // Escape goes up, which would throw away what was written: once to say so, twice to do it.
+  const now = JSON.stringify([title, username, password, sites, code, notes]);
+  const [before] = useState(now);
+  const warned = useRef(false);
+  const changed = now !== before;
+  useEffect(() => {
+    warned.current = false;
+    if (!changed) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || warned.current) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      warned.current = true;
+      setProblem('This is not saved yet. Press Escape again to leave it.');
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+    // `now`: writing on after the warning means staying.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changed, now]);
+
+  // Writing is using the vault, so it does not lock halfway.
+  const told = useRef(0);
+  useEffect(() => {
+    if (!changed || Date.now() - told.current < 30_000) return;
+    told.current = Date.now();
+    void ask({ do: 'touch' }).catch(() => undefined);
+  }, [changed, now]);
+
+  const make = (what: 'characters' | 'words') =>
+    void run(async () => {
+      setPassword(await ask({ do: 'generate', kind: what }));
+      void refreshAccounts();
+    });
   const save = () => {
     const written = sites.split(/[\s,]+/).filter(Boolean);
     const bad = written.find((s) => !hostFrom(s));
@@ -124,10 +160,10 @@ export const ItemForm: React.FC<{ kind: ItemKind; item?: ItemView; secrets?: Sec
             <span className="text-[13px] text-slate-400">Password</span>
             <SecretInput label={item?.hasPassword ? 'New password (empty: keep the old one)' : 'Password'} value={password} onChange={setPassword} />
             <div className="flex gap-1">
-              <button type="button" className="btn-quiet -ml-3" onClick={() => void run(async () => setPassword(await ask({ do: 'generate', kind: 'characters' })))}>
+              <button type="button" className="btn-quiet -ml-3" onClick={() => make('characters')}>
                 Make a strong one
               </button>
-              <button type="button" className="btn-quiet" onClick={() => void run(async () => setPassword(await ask({ do: 'generate', kind: 'words' })))}>
+              <button type="button" className="btn-quiet" onClick={() => make('words')}>
                 One of words
               </button>
             </div>
@@ -323,7 +359,7 @@ const Attention: React.FC = () => {
 const LOCK_AFTER = [5, 10, 30, 60];
 
 const Vault: React.FC = () => {
-  const { settings, vault, updateSettings, setVaultStep } = useChuteStore();
+  const { settings, updateSettings, setVaultStep } = useChuteStore();
   const [doing, setDoing] = useState<'look' | 'master'>('look');
   const [old, setOld] = useState('');
   const [code, setCode] = useState<string>();
@@ -351,10 +387,16 @@ const Vault: React.FC = () => {
           problem={problem}
           onDone={(next) =>
             void run(async () => {
-              const made = await ask({ do: 'setMaster', secret: old, next });
-              setOld('');
-              setCode(made);
+              // Before, not after: from that moment on the old code is worth nothing.
+              const kept = settings.vaultCodeKept;
               await updateSettings({ vaultCodeKept: false });
+              try {
+                setCode(await ask({ do: 'setMaster', secret: old, next }));
+              } catch (err) {
+                await updateSettings({ vaultCodeKept: kept });
+                throw err;
+              }
+              setOld('');
             })
           }
         >
@@ -368,7 +410,6 @@ const Vault: React.FC = () => {
   }
   return (
     <div className="space-y-4">
-      {vault.restoredFrom && <p className="text-[15px] text-amber-300">{`The newest file was damaged, so Chute opened the copy of ${new Date(vault.restoredFrom).toLocaleString()}. Check whether your last changes are there.`}</p>}
       {!settings.vaultCodeKept && <p className="text-[15px] text-amber-300">You did not finish keeping your recovery code. Change the master password to get a new code; it may be the same password.</p>}
       <div role="radiogroup" aria-label="Lock after" className="flex flex-wrap items-center gap-2">
         <span className="text-[15px]">Lock after</span>
@@ -393,6 +434,54 @@ const Vault: React.FC = () => {
   );
 };
 
+const Restored: React.FC<{ at: number }> = ({ at }) => {
+  const { updateSettings, openAt } = useChuteStore();
+  return (
+    <div className="space-y-3">
+      <p className="text-[15px]">{`The newest file of the vault was damaged, so Chute opened the copy of ${new Date(at).toLocaleString()}. What you added or changed after that may be missing.`}</p>
+      <p className="text-[13px] text-slate-400">The damaged file is kept next to the vault.</p>
+      <button
+        type="button"
+        className="btn"
+        onClick={() => {
+          openAt('accounts', []);
+          void updateSettings({ vaultRestoredFrom: null });
+        }}
+      >
+        I have checked
+      </button>
+    </div>
+  );
+};
+
+/** Passwords that may already be on a website while the login was never saved. */
+const MadeLately: React.FC = () => {
+  const { made } = useChuteStore();
+  const [copied, setCopied] = useState<string>();
+  const { problem, run } = useWork();
+  return (
+    <div className="space-y-2">
+      <p className="text-[15px]">Chute made these, and they are in no login yet. It keeps the last ten for a month.</p>
+      <Problem>{problem}</Problem>
+      <dl>
+        {made.map((m) => (
+          <Line
+            key={m.id}
+            name={new Date(m.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+            action={
+              <button type="button" className="btn" aria-label={`Copy the password of ${new Date(m.at).toLocaleString()}`} onClick={() => void run(() => ask({ do: 'copyMade', id: m.id })).then((ok) => ok && setCopied(m.id))}>
+                {copied === m.id ? 'Copied for 30 seconds' : 'Copy'}
+              </button>
+            }
+          >
+            <span aria-label="Hidden">••••••••••</span>
+          </Line>
+        ))}
+      </dl>
+    </div>
+  );
+};
+
 const itemStop = (s: Store) => (i: ItemView): Stop => ({
   id: i.id,
   title: i.title,
@@ -407,13 +496,16 @@ export function accountStops(s: Store): Stop[] {
   const logins = sorted.filter((a) => a.kind === 'login');
   const notes = sorted.filter((a) => a.kind === 'note');
   const wrong = Object.keys(s.attention).length;
-  const trouble = Boolean(s.vault.restoredFrom) || !s.settings.vaultCodeKept;
+  const trouble = !s.settings.vaultCodeKept;
+  const older = s.settings.vaultRestoredFrom;
   return [
+    ...(older ? [{ id: 'restored', title: 'An older copy was opened', note: `From ${new Date(older).toLocaleString()}`, problem: true, body: <Restored at={older} /> }] : []),
     ...(logins.length ? [{ id: 'logins', title: 'Logins', note: plural(logins.length, 'login'), items: logins.map(itemStop(s)) }] : []),
     ...(notes.length ? [{ id: 'notes', title: 'Notes', note: plural(notes.length, 'note'), items: notes.map(itemStop(s)) }] : []),
     { id: 'add', title: 'Add a login', words: 'new', body: <Add kind="login" /> },
     { id: 'add-note', title: 'Add a note', words: 'new secure', body: <Add kind="note" /> },
     ...(logins.length ? [{ id: 'attention', title: 'Needs attention', note: wrong ? plural(wrong, 'password') : 'Nothing found', words: 'weak reused leaks', body: <Attention /> }] : []),
+    ...(s.made.length ? [{ id: 'made', title: 'Passwords not in a login', note: plural(s.made.length, 'password'), words: 'made lately generated', body: <MadeLately /> }] : []),
     { id: 'move', title: 'Move logins', note: 'In from another manager, or out of Chute', words: 'import export backup importeren exporteren csv chrome edge firefox safari apple passwords 1password bitwarden lastpass dashlane keepass proton pass', body: <MoveLogins /> },
     { id: 'vault', title: 'The vault', note: trouble ? 'Look at this' : `Locks after ${s.settings.vaultLockMinutes} minutes`, problem: trouble, words: 'master password recovery code lock', body: <Vault /> },
   ];

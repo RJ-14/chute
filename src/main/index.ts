@@ -586,11 +586,13 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.PROVIDER_CONFIGURE, async (_ev, req: ConfigureProviderRequest) => {
-    return providers.configureProvider(req.id, {
+    const done = providers.configureProvider(req.id, {
       apiKey: req.apiKey,
       model: req.model,
       baseUrl: req.baseUrl,
     });
+    await vault.flush();
+    return done;
   });
 
   ipcMain.handle(IPC_CHANNELS.FAILOVER_GET, async () => {
@@ -766,7 +768,9 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.TTS_SET_KEY, async (_ev, provider: TtsProviderId, apiKey: string) => {
-    return ttsService.setApiKey(provider, apiKey);
+    const done = ttsService.setApiKey(provider, apiKey);
+    await vault.flush();
+    return done;
   });
 
   ipcMain.handle(

@@ -19,9 +19,24 @@ const FREE_ATTEMPTS = 5;
 const FIRST_WAIT = 30_000;
 const LONGEST_WAIT = 15 * 60_000;
 const HISTORY = 50;
+const MADE = 10;
+const MADE_FOR = 30 * 86_400_000;
 const LOCKED = 'The vault is locked.';
 
 const boundTo = (id: string, version: number): string => `${id}:${version}`;
+
+/** A password Chute made that may not be in a login yet. */
+export interface Made {
+  id: string;
+  password: string;
+  at: number;
+}
+
+export interface Change {
+  id: string;
+  patch: Partial<ItemInput>;
+  addSites?: Site[];
+}
 
 export const viewOf = (i: Item): ItemView => ({
   id: i.id, kind: i.kind, title: i.title, username: i.username, sites: i.sites, apps: i.apps ?? [], via: i.via,
@@ -52,6 +67,12 @@ function clean(raw: Partial<ItemInput>): Partial<ItemInput> {
   return out;
 }
 
+/** What the sealed list in the file says: which items there are, in which version. */
+export interface Contents {
+  items: Array<[id: string, version: number]>;
+  made: Made[];
+}
+
 /** The logins, encrypted on disk. Lives in a process of its own; see process.ts. */
 export class IdentityVault {
   private files: VaultFiles;
@@ -60,12 +81,14 @@ export class IdentityVault {
   private items = new Map<string, Item>();
   /** Until it locks, so a removal can be taken back. */
   private removed = new Map<string, Item>();
+  private made: Made[] = [];
   private restoredFrom?: number;
   private wrong = 0;
+  /** By `ticks`, which nobody can set. */
   private waitUntil = 0;
 
   /** `params` is there for tests: with the real ones each attempt takes a second. */
-  constructor(dir: string, private now: () => number = Date.now, private params: ScryptParams = SCRYPT) {
+  constructor(dir: string, private now: () => number = Date.now, private params: ScryptParams = SCRYPT, private ticks: () => number = now === Date.now ? () => performance.now() : now) {
     this.files = new VaultFiles(dir, now);
   }
 
@@ -76,8 +99,8 @@ export class IdentityVault {
   state(): VaultState {
     if (this.key) return { status: 'open', count: this.items.size, restoredFrom: this.restoredFrom };
     if (!this.files.exists) return { status: 'none' };
-    const waitUntil = this.waitUntil > this.now() ? this.waitUntil : undefined;
-    return { status: this.files.readable().length > 0 ? 'locked' : 'damaged', waitUntil };
+    const left = this.waitUntil - this.ticks();
+    return { status: this.files.damaged ? 'damaged' : 'locked', waitUntil: left > 0 ? this.now() + left : undefined };
   }
 
   /** Returns the recovery code, which is not kept anywhere. */
@@ -86,7 +109,7 @@ export class IdentityVault {
     this.fit(master);
     const key = newKey();
     const code = newRecoveryCode();
-    this.file = { v: 1, savedAt: 0, ...this.wraps(key, master, code), contents: '', items: {} };
+    this.file = { v: 1, savedAt: 0, era: crypto.randomUUID(), ...this.wraps(key, master, code), contents: '', items: {} };
     this.key = key;
     this.items.clear();
     try {
@@ -99,14 +122,16 @@ export class IdentityVault {
   }
 
   unlock(secret: string): void {
-    const found = this.files.readable();
-    if (found.length === 0) throw new Say(this.files.exists ? 'The vault cannot be read.' : 'There is no vault yet.');
+    if (!this.files.exists) throw new Say('There is no vault yet.');
+    let any = false;
     // Damage on purpose passes the checksum but not the seals; then an older copy may still be whole.
     let whole: Error | undefined;
-    for (const { file, current } of found.filter(({ file: f }) => sound(f.master, this.params) && sound(f.recovery, this.params))) {
+    for (const { file, current } of this.files.readable()) {
+      any = true;
+      if (!sound(file.master, this.params) || !sound(file.recovery, this.params)) continue;
       const key = this.attempt(file, secret);
       try {
-        this.items = this.read(file, key);
+        ({ items: this.items, made: this.made } = this.read(file, key));
       } catch (err) {
         whole ??= err as Error;
         continue;
@@ -114,9 +139,10 @@ export class IdentityVault {
       this.key = key;
       this.file = file;
       this.restoredFrom = current ? undefined : file.savedAt;
+      if (current) this.files.dropOthers(file.era);
       return;
     }
-    throw new Say('The vault has been changed by something else and cannot be read.', { cause: whole });
+    throw new Say(any ? 'The vault has been changed by something else and cannot be read.' : 'The vault cannot be read.', { cause: whole });
   }
 
   lock(): void {
@@ -125,6 +151,7 @@ export class IdentityVault {
     this.file = undefined;
     this.items = new Map();
     this.removed.clear();
+    this.made = [];
     this.restoredFrom = undefined;
   }
 
@@ -141,7 +168,7 @@ export class IdentityVault {
     const code = newRecoveryCode();
     const key = newKey();
     this.key = key;
-    this.file = { ...file, ...this.wraps(key, next, code), items: {} };
+    this.file = { ...file, era: crypto.randomUUID(), ...this.wraps(key, next, code), items: {} };
     try {
       this.save();
     } catch (err) {
@@ -150,7 +177,7 @@ export class IdentityVault {
       throw err;
     }
     old.fill(0);
-    this.files.dropCopies();
+    this.files.dropOthers(this.file.era);
     return code;
   }
 
@@ -181,28 +208,52 @@ export class IdentityVault {
   }
 
   /** Adds and changes in one save: all of it, or nothing. */
-  merge(inputs: Array<ItemInput & { history?: OldPassword[] }>, changes: Array<{ id: string; patch: Partial<ItemInput> }>): ItemView[] {
+  merge(inputs: Array<ItemInput & { history?: OldPassword[] }>, changes: Change[]): ItemView[] {
     this.opened();
     const at = this.now();
-    const changed = changes.map(({ id, patch }) => this.changed(id, patch));
+    // Two changes to one login build on each other.
+    const changed = new Map<string, Item>();
+    for (const { id, patch, addSites } of changes) {
+      const base = changed.get(id) ?? this.item(id);
+      changed.set(id, this.changed(base, { ...patch, ...(addSites?.length && { sites: [...base.sites, ...addSites] }) }));
+    }
     const added = inputs.map((raw): Item => {
       const given = clean({ sites: [], apps: [], ...raw });
       const title = given.title || given.sites?.[0]?.host || given.username;
       if (!title) throw new Say('Give it a name.');
       return { ...given, kind: given.kind ?? 'login', title, sites: given.sites!, id: crypto.randomUUID(), version: 1, history: (raw.history ?? []).slice(0, HISTORY), createdAt: at, changedAt: at };
     });
-    this.commit((items) => [...changed, ...added].forEach((i) => items.set(i.id, i)));
+    this.commit((items) => [...changed.values(), ...added].forEach((i) => items.set(i.id, i)));
     return added.map(viewOf);
   }
 
   change(id: string, patch: Partial<ItemInput>): ItemView {
-    const next = this.changed(id, patch);
+    const next = this.changed(this.item(id), patch);
     this.commit((items) => items.set(id, next));
     return viewOf(next);
   }
 
-  private changed(id: string, patch: Partial<ItemInput>): Item {
-    const now = this.item(id);
+  /** Keeps a password that was just made. No copy is spent on it: making five would push out what the copies are for. */
+  remember(password: string): void {
+    this.opened();
+    const before = this.made;
+    this.made = [{ id: crypto.randomUUID(), password, at: this.now() }, ...this.lately()].slice(0, MADE);
+    try {
+      this.save({ rotate: false });
+    } catch (err) {
+      this.made = before;
+      throw err;
+    }
+  }
+
+  /** Made in the last month and in no login. */
+  lately(): Made[] {
+    this.opened();
+    const used = new Set([...this.items.values()].flatMap((i) => [i.password, ...i.history.map((h) => h.password)]));
+    return this.made.filter((m) => !used.has(m.password) && this.now() - m.at < MADE_FOR);
+  }
+
+  private changed(now: Item, patch: Partial<ItemInput>): Item {
     const given = clean(patch);
     delete given.kind;
     if ('title' in given && !given.title) throw new Say('Give it a name.');
@@ -254,7 +305,7 @@ export class IdentityVault {
 
   /** The key, or an error that says to try again or to wait. */
   private attempt(file: VaultFile, secret: string): Buffer {
-    const left = this.waitUntil - this.now();
+    const left = this.waitUntil - this.ticks();
     if (left > 0) throw new Say(`Too many attempts. Try again in ${left > 60_000 ? `${Math.ceil(left / 60_000)} minutes` : `${Math.ceil(left / 1000)} seconds`}.`);
     const code = plainCode(secret);
     // Only something that looks like the code is tried as one, so a wrong password costs one calculation.
@@ -269,14 +320,14 @@ export class IdentityVault {
       }
     }
     this.wrong++;
-    if (this.wrong >= FREE_ATTEMPTS) this.waitUntil = this.now() + Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** (this.wrong - FREE_ATTEMPTS));
+    if (this.wrong >= FREE_ATTEMPTS) this.waitUntil = this.ticks() + Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** (this.wrong - FREE_ATTEMPTS));
     throw new Say('That is not the right password.');
   }
 
-  private read(file: VaultFile, key: Buffer): Map<string, Item> {
-    const contents = JSON.parse(open(key, file.contents, `contents:${file.savedAt}`).toString()) as Array<[string, number]>;
+  private read(file: VaultFile, key: Buffer): { items: Map<string, Item>; made: Made[] } {
+    const { items: contents, made } = JSON.parse(open(key, file.contents, `contents:${file.savedAt}`).toString()) as Contents;
     if (contents.length !== Object.keys(file.items).length) throw new Error('Items are missing');
-    return new Map(contents.map(([id, version]) => [id, JSON.parse(open(key, file.items[id] ?? '', boundTo(id, version)).toString()) as Item]));
+    return { items: new Map(contents.map(([id, version]) => [id, JSON.parse(open(key, file.items[id] ?? '', boundTo(id, version)).toString()) as Item])), made };
   }
 
   /** Nothing changes in memory unless it is on disk. */
@@ -293,15 +344,15 @@ export class IdentityVault {
     }
   }
 
-  private save(): void {
+  private save({ rotate = true } = {}): void {
     const { key, file } = this.opened();
     const savedAt = this.now();
     const known = new Map([...this.items.values()].map((i) => [i.id, i]));
     const items: Record<string, string> = {};
     for (const i of known.values()) items[i.id] = seal(key, JSON.stringify(i), boundTo(i.id, i.version));
-    const contents = seal(key, JSON.stringify([...known.values()].map((i) => [i.id, i.version])), `contents:${savedAt}`);
+    const contents = seal(key, JSON.stringify({ items: [...known.values()].map((i) => [i.id, i.version]), made: this.made } satisfies Contents), `contents:${savedAt}`);
     const next: VaultFile = { ...file, savedAt, contents, items };
-    this.files.write(next);
+    this.files.write(next, { rotate, aside: this.restoredFrom !== undefined });
     this.file = next;
     this.restoredFrom = undefined;
   }

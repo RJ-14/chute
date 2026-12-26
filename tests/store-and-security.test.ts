@@ -98,6 +98,20 @@ describe('SecretVault', () => {
     expect(['a', 'b', 'c'].map((k) => again.getSecret(k))).toEqual(['three', 'two', undefined]);
   });
 
+  it('says so when a key could not be saved', async () => {
+    const f = file();
+    const v = new SecretVault(f, { ...system, encryptStringAsync: async () => { throw new Error('no keychain'); } });
+    v.setSecret('a', 'one');
+    await expect(v.flush()).rejects.toThrow('no keychain');
+    await v.flush();
+  });
+
+  it.each(['null', '[]', '{"a":1}', 'x'])('starts with a file that holds %s', async (text) => {
+    const f = file();
+    fs.writeFileSync(f, text);
+    expect((await open(f)).hasSecret('a')).toBe(false);
+  });
+
   it('does not lose keys while the system keeps them locked', async () => {
     const f = file();
     const v = await open(f);

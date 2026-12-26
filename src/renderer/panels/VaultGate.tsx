@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Eye, EyeOff } from 'lucide-react';
 import { passwordProblem } from '../../shared/master';
 import { useChuteStore } from '../store/useChuteStore';
-import { ask, useWork } from './vault';
+import { ask, backTo, useWork } from './vault';
 
 export const Problem: React.FC<{ children?: string }> = ({ children }) => (children ? <p role="alert" className="text-[13px] text-amber-300">{children}</p> : null);
 
@@ -14,6 +14,7 @@ export const SecretInput: React.FC<{ label: string; value: string; onChange: (v:
       <div className="flex items-center gap-1">
         <input
           type={shown ? 'text' : 'password'}
+          data-secret=""
           aria-label={label}
           placeholder={label}
           autoFocus={autoFocus}
@@ -50,7 +51,7 @@ export const NewMaster: React.FC<{ button: string; busy: boolean; problem?: stri
       <SecretInput label="New master password" value={first} onChange={setFirst} autoFocus={!children} hint={first ? (wrong ?? 'Good.') : 'At least 15 characters. A few words that only you would put together work well.'} />
       <SecretInput label="Once more" value={second} onChange={setSecond} hint={second && !same ? 'These are not the same yet.' : undefined} />
       <Problem>{problem}</Problem>
-      <button type="submit" className="btn-primary" disabled={!first || Boolean(wrong) || !same || busy}>
+      <button type="submit" className="btn-primary" disabled={!first || Boolean(wrong) || !same}>
         {busy ? 'One moment' : button}
       </button>
     </form>
@@ -207,13 +208,13 @@ export const VaultGate: React.FC<{ onHome: () => void }> = ({ onHome }) => {
           e.preventDefault();
           const given = secret;
           setSecret('');
-          if (given && !busy && !wait) void run(() => ask({ do: 'unlock', secret: given }));
+          if (given && !busy && !wait) void run(() => ask({ do: 'unlock', secret: given })).then(backTo(e.currentTarget));
         }}
       >
         <p className="text-[17px]">Your vault is locked.</p>
         <SecretInput label="Master password" value={secret} onChange={setSecret} autoFocus hint="Or your recovery code." />
         <Problem>{wait > 0 ? `Too many attempts. Try again in ${wait > 60 ? `${Math.ceil(wait / 60)} minutes` : `${wait} seconds`}.` : problem}</Problem>
-        <button type="submit" className="btn-primary" disabled={!secret || busy || wait > 0}>
+        <button type="submit" className="btn-primary" disabled={wait > 0}>
           {busy ? 'Opening' : 'Open'}
         </button>
         <details className="pt-2 text-[13px] text-slate-400">

@@ -16,6 +16,7 @@ export class SecretVault {
   private stored = new Map<string, string>();
   private fallbackKey: Buffer;
   private saving: Promise<void> = Promise.resolve();
+  private failed?: Error;
 
   constructor(private filePath: string | null = null, private safeStorage?: SafeStorageLike) {
     // Machine-scoped fallback key when Electron safeStorage is unavailable (e.g. CI / unit tests)
@@ -26,13 +27,14 @@ export class SecretVault {
   /** Before anything asks for a key. */
   async load(): Promise<void> {
     if (!this.filePath || !fs.existsSync(this.filePath)) return;
-    let raw: Record<string, string>;
+    let entries: Array<[string, unknown]>;
     try {
-      raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Record<string, string>;
+      entries = Object.entries(JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Record<string, unknown>);
     } catch {
       return; // Ignore corrupt vault file
     }
-    for (const [key, encoded] of Object.entries(raw)) {
+    for (const [key, encoded] of entries) {
+      if (typeof encoded !== 'string') continue;
       this.stored.set(key, encoded);
       const value = await this.decrypt(encoded);
       if (value) this.cache.set(key, value);
@@ -62,9 +64,12 @@ export class SecretVault {
     this.save(async () => void this.stored.delete(key));
   }
 
-  /** Everything that was set is on disk. */
-  flush(): Promise<void> {
-    return this.saving;
+  /** Everything that was set is on disk; throws, once, when that did not work. */
+  async flush(): Promise<void> {
+    await this.saving;
+    const { failed } = this;
+    this.failed = undefined;
+    if (failed) throw failed;
   }
 
   /** One after the other, so the last change is also the last one written. */
@@ -76,7 +81,9 @@ export class SecretVault {
       const fresh = `${this.filePath}.new`;
       fs.writeFileSync(fresh, JSON.stringify(Object.fromEntries(this.stored), null, 2), { mode: 0o600 });
       fs.renameSync(fresh, this.filePath);
-    }).catch((err: unknown) => console.error('[chute] Could not save an API key:', err instanceof Error ? err.message : err));
+    }).catch((err: unknown) => {
+      this.failed = err instanceof Error ? err : new Error(String(err));
+    });
   }
 
   private async encrypt(plain: string): Promise<string> {

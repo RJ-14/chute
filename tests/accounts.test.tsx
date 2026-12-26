@@ -13,6 +13,7 @@ import { readIntent } from '../src/renderer/intent';
 import { useChuteStore } from '../src/renderer/store/useChuteStore';
 import { ItemInput, VaultRequest, VaultState } from '../src/shared/identity';
 
+vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 const MASTER = 'seven purple tea kettles';
 const initial = useChuteStore.getState();
 const state = () => useChuteStore.getState();
@@ -26,6 +27,7 @@ const typeLine = (value: string) => {
 
 let dir: string, copied: string[], asked: VaultRequest[], shown: boolean[], vault: IdentityVault;
 let changed: (s: VaultState) => void;
+let settingsChanged: (s: ReturnType<typeof useChuteStore.getState>['settings']) => void;
 let ask: (r: VaultRequest) => Promise<any>;
 
 beforeEach(() => {
@@ -67,12 +69,16 @@ afterEach(() => {
 });
 
 const show = async () => {
-  render(<HudApp />);
-  changed = state().applyVault;
+  // Only what the page needs from the start; reading everything at the start has its own tests.
+  useChuteStore.setState({ hydrate: async () => undefined });
   (window as unknown as { chute: unknown }).chute = {
     vault: (r: VaultRequest) => ask(r), vaultOnScreen: (on: boolean) => shown.push(on),
-    updateSettings: async (p: object) => ({ ...state().settings, ...p }), setHudLevel: async () => state().settings,
+    updateSettings: async (p: object) => ({ ...state().settings, ...p }), setHudLevel: async () => state().settings, resizeHud: async () => undefined,
+    getPermissions: async () => ({ required: false, accessibility: true, screen: true }), onSessionEvent: () => () => {}, onLocalModelProgress: () => () => {},
+    onSettingsUpdated: (fn: typeof settingsChanged) => ((settingsChanged = fn), () => {}),
   };
+  render(<HudApp />);
+  changed = state().applyVault;
   await act(async () => state().applyVault((await ask({ do: 'state' })).data));
 };
 const filled = async (...items: ItemInput[]) => {
@@ -227,6 +233,76 @@ describe('using it', () => {
     expect(vault.all()[0].password).toBe('planted-Pass-77');
   });
 
+  it('never moves typing or focus from the master password to the bar', async () => {
+    await filled(mail);
+    await act(async () => void (await ask({ do: 'lock' })));
+    typeLine('accounts');
+    const bar = screen.getByLabelText('What should Chute do?');
+    fill('Master password', 'not the right one');
+    send('Master password');
+    await screen.findByRole('alert');
+    expect(screen.getByLabelText('Master password')).toHaveFocus();
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: 's' });
+    expect(bar).not.toHaveFocus();
+    screen.getByLabelText('Master password').focus();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    act(() => settingsChanged(state().settings));
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.getByLabelText('Master password')).toHaveFocus();
+  });
+
+  it('starts no task from the bar while the vault is waiting for its password', async () => {
+    await filled(mail);
+    await act(async () => void (await ask({ do: 'lock' })));
+    typeLine('accounts');
+    const sendCommand = vi.fn(async () => undefined);
+    act(() => useChuteStore.setState({ sendCommand }));
+    typeLine(MASTER);
+    fill('What should Chute do?', MASTER);
+    fireEvent.keyDown(screen.getByLabelText('What should Chute do?'), { key: 'Enter', shiftKey: true });
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Close Accounts first/)).toBeInTheDocument();
+    expect(everywhere()).not.toContain(MASTER);
+  });
+
+  it('asks a second Escape before it drops a login you are writing', async () => {
+    await filled(mail);
+    act(() => state().openAt('accounts', ['add']));
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Escape' });
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    act(() => state().openAt('accounts', ['add']));
+    fill('Name', 'Shop');
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Escape' });
+    expect(screen.getByLabelText('Name')).toHaveValue('Shop');
+    expect(screen.getByRole('alert')).toHaveTextContent('not saved');
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Escape' });
+    expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+
+  it('gives back a password it made for a form that is gone', async () => {
+    await filled(mail);
+    act(() => state().openAt('accounts', ['add']));
+    click('Make a strong one');
+    await waitFor(() => expect((screen.getByLabelText('Password') as HTMLInputElement).value).toHaveLength(20));
+    const made = (screen.getByLabelText('Password') as HTMLInputElement).value;
+    await act(async () => void (await ask({ do: 'lock' })));
+    await act(async () => void (await ask({ do: 'unlock', secret: MASTER })));
+    act(() => state().openAt('accounts', ['made']));
+    fireEvent.click(await screen.findByRole('button', { name: /^Copy/ }));
+    await waitFor(() => expect(copied).toEqual([made]));
+  });
+
+  it('keeps saying that an older copy was opened until you have looked', async () => {
+    await filled(mail);
+    act(() => state().applyVault({ status: 'open', count: 1, restoredFrom: 1_800_000_000_000 }));
+    act(() => state().applyVault({ status: 'open', count: 2 }));
+    typeLine('accounts');
+    fireEvent.click(await screen.findByText('An older copy was opened'));
+    click('I have checked');
+    await waitFor(() => expect(screen.queryByText('An older copy was opened')).toBeNull());
+  });
+
   it('names weak and reused passwords, and asks about leaks only on request', async () => {
     await filled({ ...mail, password: 'Summer2024!' }, { ...mail, title: 'Shop', password: 'Summer2024!' }, { ...mail, title: 'Fine', password: 'k7RwQz#pTn4+Yb2=VcXa' });
     typeLine('accounts');
@@ -313,6 +389,9 @@ describe('moving logins', () => {
     await filled(mail);
     act(() => state().openAt('accounts', ['move']));
     click('Take my logins out');
+    fireEvent.change(screen.getByLabelText('For'), { target: { value: 'firefox-csv' } });
+    expect(await screen.findByText(/no place for 1 note with a login, the names of 1 login\./)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('For'), { target: { value: 'chute' } });
     expect(screen.queryByText(/can read all your passwords/)).toBeNull();
     expect(screen.getByLabelText('Password for this backup')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('For'), { target: { value: 'chrome-csv' } });

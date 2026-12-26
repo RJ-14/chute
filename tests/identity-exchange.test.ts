@@ -130,12 +130,12 @@ describe('out and in again', () => {
     ['chute', 'seven purple tea kettles', []], ['bitwarden-json', undefined, []], ['keepass-xml', undefined, []], ['cxf', undefined, []], ['chrome-csv', undefined, ['code']], ['apple-csv', undefined, []], ['lastpass-csv', undefined, []],
     ['firefox-csv', undefined, ['code', 'notes', 'title']], ['1password-csv', undefined, []], ['proton-csv', undefined, []], ['bitwarden-csv', undefined, []], ['dashlane-csv', undefined, []],
   ])('%s keeps everything it has a place for', (format, password, without) => {
-    const { text, left } = write(format, [...items, note], 0, password, quick);
+    const { text, count } = write(format, [...items, note], 0, password, quick);
     const again = read(Buffer.from(text), password, quick);
     expect(again.format).toBe(format);
     const bare = (i: ItemInput) => ({ kind: i.kind, title: without.includes('title') ? '' : i.title, username: i.username, password: i.password, sites: i.sites, code: without.includes('code') ? undefined : /secret=(\w+)/.exec(i.code ?? '')?.[1] ?? i.code, notes: without.includes('notes') ? undefined : i.notes });
-    expect(again.items.map(bare)).toEqual([...items, ...(left ? [] : [note])].map(bare));
-    expect(again.items.length + left).toBe(3);
+    expect(again.items.map(bare)).toEqual([...items, ...(count < 3 ? [] : [note])].map(bare));
+    expect(again.items).toHaveLength(count);
   });
 });
 
@@ -244,12 +244,12 @@ describe('bringing it into the vault', () => {
     expect(transfer.apply({}, false).added).toBe(2);
   });
 
-  it('never writes over a file, and says what had no place', () => {
+  it('never writes over a file', () => {
     vault.add({ kind: 'note', title: 'Wifi', notes: 'x' });
     const file = put('mine.csv', 'precious');
     expect(() => transfer.write(file, 'chrome-csv')).toThrow('already is a file');
     expect(fs.readFileSync(file, 'utf8')).toBe('precious');
-    expect(transfer.write(path.join(dir, 'new.csv'), 'chrome-csv')).toEqual({ name: 'new.csv', count: 2, left: 1 });
+    expect(transfer.write(path.join(dir, 'new.csv'), 'chrome-csv')).toEqual({ name: 'new.csv', count: 2 });
   });
 
   it('keeps nothing of an unfinished import, and needs an open vault', () => {
