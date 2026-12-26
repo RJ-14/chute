@@ -39,6 +39,7 @@ public static class ChuteWorker {
   [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int cb; public uint flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretRect; }
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("powrprof.dll")] static extern uint CallNtPowerInformation(int level, IntPtr input, int inputSize, out uint output, int outputSize);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -123,6 +124,32 @@ public static class ChuteWorker {
       return true;
     }, IntPtr.Zero);
     return list.ToArray();
+  }
+
+  /// Apps with a window, also when it is minimized or on another virtual desktop.
+  static string[] Apps() {
+    var names = new SortedSet<string>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (!IsWindowVisible(h) || Title(h) == "" || (GetWindowLong(h, -20) & 0x80) != 0) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (Own.Contains(pid)) return true;
+      string app = ProcName(pid);
+      bool shared = app.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+      var cls = new StringBuilder(64); GetClassName(h, cls, cls.Capacity);
+      int cloaked;
+      // A closed store app leaves a cloaked window behind.
+      if ((shared || cls.ToString() == "Windows.UI.Core.CoreWindow") && DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      names.Add(shared ? Title(h) : app);
+      return true;
+    }, IntPtr.Zero);
+    return names.ToArray();
+  }
+
+  /// Whether some program keeps the screen on, as a video does.
+  static object Awake() {
+    uint state;
+    if (CallNtPowerInformation(16, IntPtr.Zero, 0, out state, 4) != 0) return null;
+    return (state & 2) != 0;
   }
 
   /// The window the user works in: the foreground one, or the one right behind Chute.
@@ -451,6 +478,8 @@ public static class ChuteWorker {
       case "inspect": return Inspect(c);
       case "fingerprint": return Fingerprint();
       case "windows": return OnScreen();
+      case "apps": return Apps();
+      case "awake": return Awake();
       case "move": MoveTo(Req(c, "x"), Req(c, "y")); return null;
       case "click": Click(c); return null;
       case "scroll": Scroll(c); return null;

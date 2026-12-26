@@ -58,6 +58,10 @@ export interface OSDriver {
   capture?(req: NativeCaptureRequest): Promise<NativeCapture>;
   permissions?(): Promise<OSPermissions>;
   listWindows?(): Promise<ScreenWindow[]>;
+  /** Names of the apps with a window, minimized ones included. */
+  listApps?(): Promise<string[]>;
+  /** Whether an app keeps the screen on, as a video does; undefined when the system does not tell. */
+  keepsAwake?(): Promise<boolean | undefined>;
 }
 
 export function createOSDriver(options?: { forceDryRun?: boolean; platform?: NodeJS.Platform }): OSDriver {
