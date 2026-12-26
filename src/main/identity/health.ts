@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Say } from './say';
 
 export interface Health {
   weak: boolean;
@@ -34,7 +35,7 @@ export function health(items: Array<{ id: string; password?: string }>): Record<
 export async function leaked(password: string, fetch: typeof globalThis.fetch): Promise<number> {
   const hash = crypto.createHash('sha1').update(password).digest('hex').toUpperCase();
   const res = await fetch(`https://api.pwnedpasswords.com/range/${hash.slice(0, 5)}`, { headers: { 'Add-Padding': 'true' }, signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) throw new Error('The list of leaks did not answer. Try again later.');
+  if (!res.ok) throw new Say('The list of leaks did not answer. Try again later.');
   const line = (await res.text()).split(/\r?\n/).find((l) => l.startsWith(`${hash.slice(5)}:`));
   return line ? Number(line.split(':')[1]) || 0 : 0;
 }

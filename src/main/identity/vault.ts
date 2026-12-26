@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { hostFrom, ItemInput, ItemView, OldPassword, Secrets, Site, VaultState } from '../../shared/identity';
 import { readCode } from './codes';
 import { newKey, newRecoveryCode, open, passwordProblem, plainCode, SCRYPT, ScryptParams, seal, sound, unwrap, wrap } from './seal';
+import { Say } from './say';
 import { VaultFile, VaultFiles } from './vaultFile';
 
 export interface Item extends ItemInput {
@@ -56,6 +57,8 @@ export class IdentityVault {
   private key?: Buffer;
   private file?: VaultFile;
   private items = new Map<string, Item>();
+  /** Until it locks, so a removal can be taken back. */
+  private removed = new Map<string, Item>();
   private restoredFrom?: number;
   private wrong = 0;
   private waitUntil = 0;
@@ -78,7 +81,7 @@ export class IdentityVault {
 
   /** Returns the recovery code, which is not kept anywhere. */
   create(master: string): string {
-    if (this.files.exists) throw new Error('There already is a vault.');
+    if (this.files.exists) throw new Say('There already is a vault.');
     this.fit(master);
     const key = newKey();
     const code = newRecoveryCode();
@@ -96,7 +99,7 @@ export class IdentityVault {
 
   unlock(secret: string): void {
     const found = this.files.readable();
-    if (found.length === 0) throw new Error(this.files.exists ? 'The vault cannot be read.' : 'There is no vault yet.');
+    if (found.length === 0) throw new Say(this.files.exists ? 'The vault cannot be read.' : 'There is no vault yet.');
     // Damage on purpose passes the checksum but not the seals; then an older copy may still be whole.
     let whole: Error | undefined;
     for (const { file, current } of found) {
@@ -112,7 +115,7 @@ export class IdentityVault {
       this.restoredFrom = current ? undefined : file.savedAt;
       return;
     }
-    throw new Error('The vault has been changed by something else and cannot be read.', { cause: whole });
+    throw new Say('The vault has been changed by something else and cannot be read.', { cause: whole });
   }
 
   lock(): void {
@@ -120,6 +123,7 @@ export class IdentityVault {
     this.key = undefined;
     this.file = undefined;
     this.items = new Map();
+    this.removed.clear();
     this.restoredFrom = undefined;
   }
 
@@ -177,7 +181,7 @@ export class IdentityVault {
     const added = inputs.map((raw): Item => {
       const given = clean({ sites: [], apps: [], ...raw });
       const title = given.title || given.sites?.[0]?.host || given.username;
-      if (!title) throw new Error('Give it a name.');
+      if (!title) throw new Say('Give it a name.');
       return { ...given, kind: given.kind ?? 'login', title, sites: given.sites!, id: crypto.randomUUID(), version: 1, history: [], createdAt: at, changedAt: at };
     });
     this.commit((items) => added.forEach((i) => items.set(i.id, i)));
@@ -193,7 +197,7 @@ export class IdentityVault {
       const now = this.item(id);
       const given = clean(patch);
       delete given.kind;
-      if ('title' in given && !given.title) throw new Error('Give it a name.');
+      if ('title' in given && !given.title) throw new Say('Give it a name.');
       const replaced = 'password' in given && now.password && given.password !== now.password;
       const history = replaced ? [{ password: now.password!, until: this.now() }, ...now.history].slice(0, HISTORY) : now.history;
       return { ...now, ...given, title: given.title ?? now.title, sites: given.sites ?? now.sites, history, version: now.version + 1, changedAt: this.now() };
@@ -203,8 +207,17 @@ export class IdentityVault {
   }
 
   remove(id: string): void {
-    this.item(id);
+    const gone = this.item(id);
     this.commit((items) => items.delete(id));
+    this.removed.set(id, gone);
+  }
+
+  putBack(id: string): ItemView {
+    const gone = this.removed.get(id);
+    if (!gone) throw new Say('This can no longer be put back.');
+    this.commit((items) => items.set(id, gone));
+    this.removed.delete(id);
+    return viewOf(gone);
   }
 
   reveal(id: string, secret: string): Secrets {
@@ -216,18 +229,18 @@ export class IdentityVault {
   item(id: string): Item {
     this.opened();
     const found = this.items.get(id);
-    if (!found) throw new Error('This login no longer exists.');
+    if (!found) throw new Say('This login no longer exists.');
     return found;
   }
 
   private opened(): { key: Buffer; file: VaultFile } {
-    if (!this.key || !this.file) throw new Error(LOCKED);
+    if (!this.key || !this.file) throw new Say(LOCKED);
     return { key: this.key, file: this.file };
   }
 
   private fit(master: string): void {
     const problem = passwordProblem(master);
-    if (problem) throw new Error(problem);
+    if (problem) throw new Say(problem);
   }
 
   private wraps(key: Buffer, master: string, code: string): Pick<VaultFile, 'master' | 'recovery'> {
@@ -237,8 +250,8 @@ export class IdentityVault {
   /** The key, or an error that says to try again or to wait. */
   private attempt(file: VaultFile, secret: string): Buffer {
     const left = this.waitUntil - this.now();
-    if (left > 0) throw new Error(`Too many attempts. Try again in ${left > 60_000 ? `${Math.ceil(left / 60_000)} minutes` : `${Math.ceil(left / 1000)} seconds`}.`);
-    if (!sound(file.master, this.params) || !sound(file.recovery, this.params)) throw new Error('The vault has been changed by something else and cannot be read.');
+    if (left > 0) throw new Say(`Too many attempts. Try again in ${left > 60_000 ? `${Math.ceil(left / 60_000)} minutes` : `${Math.ceil(left / 1000)} seconds`}.`);
+    if (!sound(file.master, this.params) || !sound(file.recovery, this.params)) throw new Say('The vault has been changed by something else and cannot be read.');
     const code = plainCode(secret);
     // Only something that looks like the code is tried as one, so a wrong password costs one calculation.
     const tries = code.length === 32 ? [() => unwrap(file.recovery, code), () => unwrap(file.master, secret)] : [() => unwrap(file.master, secret)];
@@ -253,7 +266,7 @@ export class IdentityVault {
     }
     this.wrong++;
     if (this.wrong >= FREE_ATTEMPTS) this.waitUntil = this.now() + Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** (this.wrong - FREE_ATTEMPTS));
-    throw new Error('That is not the right password.');
+    throw new Say('That is not the right password.');
   }
 
   private read(file: VaultFile, key: Buffer): Map<string, Item> {

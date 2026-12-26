@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Say } from './say';
 
 export interface CodeSettings {
   secret: Buffer;
@@ -12,7 +13,7 @@ const NOT_A_CODE = 'This is not the key of a one-time code. Copy the whole key, 
 
 function base32(text: string): Buffer {
   const clean = text.toUpperCase().replace(/[\s-]+/g, '').replace(/=+$/, '');
-  if (!clean || /[^A-Z2-7]/.test(clean)) throw new Error(NOT_A_CODE);
+  if (!clean || /[^A-Z2-7]/.test(clean)) throw new Say(NOT_A_CODE);
   const out: number[] = [];
   let bits = 0, value = 0;
   for (const c of clean) {
@@ -21,7 +22,7 @@ function base32(text: string): Buffer {
     if (bits >= 8) out.push((value >> (bits -= 8)) & 0xff);
   }
   // Real keys have at least 80 bits; less is something else the user copied.
-  if (out.length < 10) throw new Error(NOT_A_CODE);
+  if (out.length < 10) throw new Say(NOT_A_CODE);
   return Buffer.from(out);
 }
 
@@ -32,14 +33,14 @@ export function readCode(raw: string): CodeSettings {
   try {
     url = new URL(text);
   } catch {
-    throw new Error(NOT_A_CODE);
+    throw new Say(NOT_A_CODE);
   }
-  if (!/^otpauth:\/\/totp\//i.test(text)) throw new Error('This kind of one-time code counts instead of using the clock. Chute cannot make those.');
+  if (!/^otpauth:\/\/totp\//i.test(text)) throw new Say('This kind of one-time code counts instead of using the clock. Chute cannot make those.');
   const q = url.searchParams;
   const hash = (q.get('algorithm') ?? 'SHA1').toLowerCase().replace('-', '') as CodeSettings['hash'];
   const digits = Number(q.get('digits') ?? 6), period = Number(q.get('period') ?? 30);
   if (!['sha1', 'sha256', 'sha512'].includes(hash) || ![6, 7, 8].includes(digits) || !(Number.isInteger(period) && period >= 10 && period <= 300)) {
-    throw new Error('Chute does not know this kind of one-time code.');
+    throw new Say('Chute does not know this kind of one-time code.');
   }
   return { secret: base32(q.get('secret') ?? ''), hash, digits, period };
 }

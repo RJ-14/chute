@@ -5,6 +5,7 @@ import type {
   SendCommandRequest,
 } from '../shared/ipc';
 import type { AutomationState, Draft } from '../shared/automation';
+import type { VaultRequest, VaultState } from '../shared/identity';
 import type {
   AppSettings,
   ChuteSkill,
@@ -47,6 +48,8 @@ const CHANNELS = {
   AUTOMATIONS_FORGET: 'chute:automations:forget',
   AUTOMATIONS_BATTERY: 'chute:automations:battery',
   AUTOMATIONS_CHANGED: 'chute:automations:changed',
+  VAULT_ASK: 'chute:vault:ask',
+  VAULT_CHANGED: 'chute:vault:changed',
   SHORTCUTS_LIST: 'chute:shortcuts:list',
   SHORTCUTS_SAVE: 'chute:shortcuts:save',
   SHORTCUTS_DELETE: 'chute:shortcuts:delete',
@@ -272,6 +275,12 @@ const api: ChuteBridgeAPI = {
     const listener = (_: unknown, payload: AutomationState) => cb(payload);
     ipcRenderer.on(CHANNELS.AUTOMATIONS_CHANGED, listener);
     return () => ipcRenderer.removeListener(CHANNELS.AUTOMATIONS_CHANGED, listener);
+  },
+  vault: ((request: VaultRequest) => ipcRenderer.invoke(CHANNELS.VAULT_ASK, request)) as ChuteBridgeAPI['vault'],
+  onVaultChanged: (cb: (state: VaultState) => void) => {
+    const listener = (_: unknown, payload: VaultState) => cb(payload);
+    ipcRenderer.on(CHANNELS.VAULT_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.VAULT_CHANGED, listener);
   },
   onSettingsUpdated: (cb: (settings: AppSettings) => void) => {
     const listener = (_: unknown, payload: AppSettings) => cb(payload);

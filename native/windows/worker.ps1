@@ -59,6 +59,7 @@ public static class ChuteWorker {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScan(char c);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GUITHREADINFO i);
+  [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT v, int size);
@@ -396,6 +397,20 @@ public static class ChuteWorker {
     object enter;
     if (c.TryGetValue("pressEnter", out enter) && enter is bool && (bool)enter) { Thread.Sleep(25); Press(new string[0], "return", 10); }
   }
+
+  /// Clipboard history, cloud clipboard and clipboard managers that follow Microsoft's rules skip it. Returns what to clear it with.
+  static object CopySecret(string text) {
+    var data = new System.Windows.Forms.DataObject();
+    data.SetData(System.Windows.Forms.DataFormats.UnicodeText, text);
+    foreach (string mark in new[] { "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
+      data.SetData(mark, new MemoryStream(new byte[4]));
+    System.Windows.Forms.Clipboard.SetDataObject(data, true, 10, 30);
+    return (long)GetClipboardSequenceNumber();
+  }
+  static void ClearSecret(Obj c) {
+    object mark;
+    if (c.TryGetValue("mark", out mark) && mark != null && Convert.ToInt64(mark) == GetClipboardSequenceNumber()) System.Windows.Forms.Clipboard.Clear();
+  }
   #endregion
 
   #region Apps
@@ -488,6 +503,8 @@ public static class ChuteWorker {
       case "key_hold": Press(Mods(c), Str(c, "key"), Int(c, "durationMs", 100)); return null;
       case "drag": Drag(c); return null;
       case "clipboard_write": System.Windows.Forms.Clipboard.SetDataObject(Str(c, "text"), true, 10, 30); return null;
+      case "clipboard_secret": return CopySecret(Str(c, "text"));
+      case "clipboard_clear": ClearSecret(c); return null;
       case "focus_window": return FocusWindow(c);
       case "open_url": OpenUrl(c); return null;
     }

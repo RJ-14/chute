@@ -265,6 +265,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   launchAtStartup: false,
   mcpServerEnabled: false,
   mcpServerPort: 3847,
+  vaultLockMinutes: 10,
 };
 
 /** The result that pointed at the proposal has done its work. */
