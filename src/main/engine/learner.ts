@@ -105,10 +105,12 @@ export class Learner {
     }
 
     const useful = run.done.filter((d, i) => d.ok && d.text !== run.done[i - 1]?.text);
+    // Answered without doing anything: that says nothing about the steps.
+    if (useful.length === 0) return undefined;
     if (known && useful.length <= known.steps.length) {
-      const shorter = used!.same && useful.length > 0 && useful.length < known.steps.length;
+      const shorter = used!.same && useful.length < known.steps.length;
       this.save(this.with({ ...known, misses: 0, runs: known.runs + 1, lastMs: run.ms, lastUsedAt: Date.now(), ...(shorter && { steps: written(useful), sessionId: run.sessionId }) }));
-      return run.ms < known.firstMs * 0.9 ? `Chute did this the way it learned: ${lasted(run.ms)}, ${lasted(known.firstMs)} the first time.` : 'Chute did this the way it learned.';
+      return run.ms < known.firstMs * 0.9 && lasted(run.ms) !== lasted(known.firstMs) ? `Chute did this the way it learned: ${lasted(run.ms)}, ${lasted(known.firstMs)} the first time.` : 'Chute did this the way it learned.';
     }
 
     const kept = await this.pick(run, useful);
@@ -130,7 +132,6 @@ export class Learner {
   }
 
   private async pick(run: FinishedRun, useful: Did[]): Promise<Did[]> {
-    if (useful.length === 0) return [];
     const record = run.done.map((d, i) => `${i + 1}. ${d.text}${d.place ? ` (in ${d.place})` : ''}${d.ok || d.text.startsWith('[') ? '' : ' — failed'}`);
     const said = await this.ask(PICK, `Goal: ${run.prompt}\nResult: ${run.answer.slice(0, 600)}\nWhat was tried:\n${record.join('\n')}`).catch(() => null);
     if (!said || !Array.isArray(said.keep)) return run.corrected || NOT_DONE.test(run.answer) ? [] : useful;

@@ -82,6 +82,13 @@ describe('getting better', () => {
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
+  it('takes no credit when nothing had to be done, or when it was not clearly faster', async () => {
+    await learner.finished(run({ ms: 1400 }));
+    expect(await learner.finished(run({ used: known(), done: [], ms: 500 }))).toBeUndefined();
+    expect(learner.list()).toMatchObject([{ runs: 1, lastMs: 1400 }]);
+    expect(await learner.finished(run({ used: known(), done: [did('a')], ms: 900 }))).toBe('Chute did this the way it learned.');
+  });
+
   it('learns the way anew when the page has changed', async () => {
     await learner.finished(run());
     ask.mockResolvedValue({ worked: true, general: true, keep: [1, 3, 4, 5] });
