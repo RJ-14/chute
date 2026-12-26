@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { ExecutionModeId, OrbStyleId, ProviderId, VerbosityLevel } from '../../shared/types';
 import { ChuteOrb, ORB_STYLES } from '../components/ChuteOrb';
 import { PanelId, useChuteStore } from '../store/useChuteStore';
+import { automationNote } from './automations';
 import { RuleSentences } from './RuleSentences';
 import { Choice, Phrase, Sentence } from './Sentence';
 
@@ -27,6 +28,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['API keys', 'choose test model provider', ['thinking', 'keys']],
   ['Models on this computer', 'ollama local', ['thinking', 'local']],
   ['Shortcuts and earlier tasks', 'history activity run again', ['did']],
+  ['Automations, timers and reminders', 'schedule repeat every day idle shutdown', ['automations']],
   ['Skills', 'instructions apps', ['skills']],
   ['Find more skills', 'hub community', ['skills', 'find']],
   ['Learn an app', 'import skill', ['skills', 'learn']],
@@ -100,6 +102,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
   const facts = count(s.memories.length, 'thing', 'things');
   const down: Array<[PanelId, string, string | undefined]> = [
     ['did', 'What Chute did', count(s.sessions.length, 'task', 'tasks') ?? 'Nothing yet'],
+    ['automations', 'Automations', automationNote(s)],
     ['skills', 'Skills', count(s.skills.filter((k) => k.enabled).length, 'skill in use', 'skills in use')],
     ['known', 'What Chute knows', facts ?? 'Nothing yet'],
     ['tools', 'Connected tools', count(s.mcpServers.filter((m) => m.status === 'connected').length, 'connected', 'connected') ?? 'None connected'],

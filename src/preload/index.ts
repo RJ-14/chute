@@ -4,6 +4,7 @@ import type {
   ChuteBridgeAPI,
   SendCommandRequest,
 } from '../shared/ipc';
+import type { AutomationState, Draft } from '../shared/automation';
 import type {
   AppSettings,
   ChuteSkill,
@@ -35,6 +36,17 @@ const CHANNELS = {
   RULES_SAVE: 'chute:rules:save',
   RULES_REMOVE: 'chute:rules:remove',
   RULES_SUGGESTION: 'chute:rules:suggestion',
+  AUTOMATIONS_STATE: 'chute:automations:state',
+  AUTOMATIONS_PROPOSE: 'chute:automations:propose',
+  AUTOMATIONS_ACCEPT: 'chute:automations:accept',
+  AUTOMATIONS_REFUSE: 'chute:automations:refuse',
+  AUTOMATIONS_CHANGE: 'chute:automations:change',
+  AUTOMATIONS_ACTION: 'chute:automations:action',
+  AUTOMATIONS_ANSWER: 'chute:automations:answer',
+  AUTOMATIONS_JOURNAL: 'chute:automations:journal',
+  AUTOMATIONS_FORGET: 'chute:automations:forget',
+  AUTOMATIONS_BATTERY: 'chute:automations:battery',
+  AUTOMATIONS_CHANGED: 'chute:automations:changed',
   SHORTCUTS_LIST: 'chute:shortcuts:list',
   SHORTCUTS_SAVE: 'chute:shortcuts:save',
   SHORTCUTS_DELETE: 'chute:shortcuts:delete',
@@ -119,6 +131,16 @@ const api: ChuteBridgeAPI = {
     ipcRenderer.invoke(CHANNELS.SESSION_ANSWER_QUESTION, questionId, answer),
   interrupt: () => ipcRenderer.invoke(CHANNELS.SESSION_INTERRUPT),
   undoLastRun: (changeId?: string) => ipcRenderer.invoke(CHANNELS.SESSION_UNDO, changeId),
+  getAutomations: () => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_STATE),
+  proposeAutomation: (draft: Draft) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_PROPOSE, draft),
+  acceptAutomation: (proposalId: string, draft: Draft) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_ACCEPT, proposalId, draft),
+  refuseAutomation: (proposalId: string) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_REFUSE, proposalId),
+  changeAutomation: (id: string, draft: Draft) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_CHANGE, id, draft),
+  automationAction: (id, action) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_ACTION, id, action),
+  answerCard: (cardId: string, value: string) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_ANSWER, cardId, value),
+  listAnswers: () => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_JOURNAL),
+  removeAnswers: (ids: string[]) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_FORGET, ids),
+  reportBattery: (percent: number) => ipcRenderer.send(CHANNELS.AUTOMATIONS_BATTERY, percent),
   listRules: () => ipcRenderer.invoke(CHANNELS.RULES_LIST),
   saveRule: (rule) => ipcRenderer.invoke(CHANNELS.RULES_SAVE, rule),
   removeRule: (id: string) => ipcRenderer.invoke(CHANNELS.RULES_REMOVE, id),
@@ -245,6 +267,11 @@ const api: ChuteBridgeAPI = {
     const listener = (_: unknown, payload: UpdateState) => cb(payload);
     ipcRenderer.on(CHANNELS.UPDATER_STATUS, listener);
     return () => ipcRenderer.removeListener(CHANNELS.UPDATER_STATUS, listener);
+  },
+  onAutomationsChanged: (cb: (state: AutomationState) => void) => {
+    const listener = (_: unknown, payload: AutomationState) => cb(payload);
+    ipcRenderer.on(CHANNELS.AUTOMATIONS_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.AUTOMATIONS_CHANGED, listener);
   },
   onSettingsUpdated: (cb: (settings: AppSettings) => void) => {
     const listener = (_: unknown, payload: AppSettings) => cb(payload);

@@ -3,7 +3,7 @@ import { acts, Draft, stepText, triggerText } from '../shared/automation';
 import type { AppSettings } from '../shared/types';
 import { readWhen } from '../shared/when';
 
-export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer';
+export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations';
 
 /** What Enter will do. `label` follows "Enter: "; `done` says what happened. */
 export type Intent =
@@ -11,6 +11,7 @@ export type Intent =
   | { kind: 'rule'; label: string; rule: RuleInput }
   | { kind: 'open'; label: string; panel: PanelId; path?: string[] }
   | { kind: 'automation'; label: string; draft: Draft }
+  | { kind: 'cancel'; label: string; id: string }
   | { kind: 'tour'; label: string }
   | { kind: 'task'; label: string };
 
@@ -65,6 +66,7 @@ const NOT_AN_APP = /^(it|this|that|here|there|me|you|screen|computer|dit|dat|hie
 const PLACES: Array<[names: string, panel: PanelId, say: string, path?: string[]]> = [
   ['skills|vaardigheden', 'skills', 'Skills'],
   ['memory|memories|geheugen', 'known', 'What Chute knows'],
+  ['automations|timers|reminders|automatiseringen|herinneringen', 'automations', 'Automations'],
   ['connected tools|mcp servers|gekoppelde tools', 'tools', 'Connected tools'],
   ['models?|model order|modellen', 'thinking', 'the order of models', ['order']],
   ['api keys?|api[- ]sleutels', 'thinking', 'the keys', ['keys']],

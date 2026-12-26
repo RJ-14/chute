@@ -151,6 +151,12 @@ const ApprovalCard: React.FC<{ question: AgentQuestion; submitting: boolean; onA
         <button type="button" className="btn" disabled={submitting} onClick={() => void onAnswer(CANCEL)}>
           {NO[risk]}
         </button>
+        {!changed &&
+          question.suggestions.map((s) => (
+            <button key={s} type="button" className="btn" disabled={submitting} onClick={() => void onAnswer(s)}>
+              {s}
+            </button>
+          ))}
         <button
           type="button"
           className="btn-primary"

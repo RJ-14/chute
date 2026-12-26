@@ -135,3 +135,32 @@ describe('other programs', () => {
     expect(s.world.system).toEqual([]);
   });
 });
+
+describe('the answers of the user', () => {
+  const withAnswer = async () => {
+    const s = await startAutomations();
+    await s.service.propose({ trigger: { kind: 'every', minutes: 5 }, conditions: [], steps: [{ do: 'ask', question: 'How do you feel?' }], oneTime: false, sendTo: [] }, 'user');
+    await s.pass(301);
+    s.service.answer(s.state.cards[0].id, 'A bit tired');
+    return s;
+  };
+
+  it.each(['How did I feel this week?', 'show me how I have been feeling'])('reach the model for: %s', async (prompt) => {
+    const s = await withAnswer();
+    await s.say(prompt);
+    expect(s.calls[0].user).toContain('2026-12-26 14:47 How do you feel? -> A bit tired');
+  });
+
+  it.each(['Open Mail', 'What is the weather this week?', 'Write that I feel great', 'How does Tom feel?'])('stay here for: %s', async (prompt) => {
+    const s = await withAnswer();
+    await s.say(prompt);
+    expect(s.calls[0].user).not.toContain('A bit tired');
+  });
+
+  it('are not for other programs', async () => {
+    const s = await withAnswer();
+    await s.orchestrator.runCommand({ prompt: 'How did I feel this week?', origin: { kind: 'program' } });
+    expect(s.calls[0].user).not.toContain('A bit tired');
+    expect(JSON.stringify(s.store.listMemories(50))).not.toContain('tired');
+  });
+});

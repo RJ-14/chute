@@ -19,7 +19,7 @@ interface CommandRowProps {
 /** The one line that is always there: say or type something, see what is happening, stop it. */
 export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps, panelKeys, enterLabel }) => {
   const {
-    settings, status, statusMessage, run, shortcuts, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel,
+    settings, status, statusMessage, run, shortcuts, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel, automations,
     updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, updateSettings, installUpdateNow,
   } = useChuteStore();
   const [noting, setNoting] = useState(false);
@@ -48,7 +48,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
     setExpandedPanel('none');
     void sendCommand(text);
   };
-  const hint = !busy && input.trim() ? (enterLabel ?? readLine(input, { settings, shortcuts }).label) : '';
+  const hint = !busy && input.trim() ? (enterLabel ?? readLine(input, { settings, shortcuts, automations }).label) : '';
 
   const step = run?.steps.at(-1);
   const count = run?.steps.length ?? 0;

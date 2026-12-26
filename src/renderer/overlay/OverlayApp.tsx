@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { Card } from '../../shared/automation';
 import { OverlayState } from '../../shared/types';
+import { useSecondsLeft } from '../hud/useSecondsLeft';
 
 const INITIAL_OVERLAY: OverlayState = {
   active: false,
@@ -10,7 +12,26 @@ const INITIAL_OVERLAY: OverlayState = {
   caption: undefined,
 };
 
+/** Large and in the middle, so nobody misses that the computer is about to switch off. */
+const Countdown: React.FC<{ card: Extract<Card, { endsAt: number }> }> = ({ card }) => {
+  const seconds = useSecondsLeft(card.endsAt);
+  return (
+    <div aria-hidden="true" className="fixed inset-0 grid place-items-center bg-slate-950/60">
+      <div className="text-center text-slate-50">
+        <p className="text-[140px] font-medium leading-none tabular-nums">{seconds}</p>
+        <p className="pt-4 text-2xl">{card.text}</p>
+        <p className="pt-1 text-lg text-slate-300">Move the mouse or press a key to stop it</p>
+      </div>
+    </div>
+  );
+};
+
 export const OverlayApp: React.FC = () => {
+  const [countdown, setCountdown] = useState<Extract<Card, { endsAt: number }>>();
+  useEffect(
+    () => window.chute?.onAutomationsChanged?.((s) => setCountdown(s.cards.find((c): c is Extract<Card, { endsAt: number }> => c.kind === 'power'))),
+    [],
+  );
   const [state, setState] = useState<OverlayState>(INITIAL_OVERLAY);
   const [captionFaded, setCaptionFaded] = useState(false);
 
@@ -37,6 +58,7 @@ export const OverlayApp: React.FC = () => {
   return (
     <div className="fixed inset-0 pointer-events-none overflow-hidden">
       <div className="chute-aura" data-visible={working} />
+      {countdown && <Countdown key={countdown.id} card={countdown} />}
 
       {/* SVG Annotations / Element Highlight Boxes */}
       <svg className="fixed inset-0 w-full h-full">
