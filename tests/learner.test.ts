@@ -49,6 +49,12 @@ describe('learning from a task that worked', () => {
     expect(learner.list()[0].steps).toEqual(['In chrome: Open a', 'Click “y”']);
   });
 
+  it('does not ask the model about a task of one step, such as signing in', async () => {
+    await learner.finished(run({ prompt: 'Sign in on this page', done: [did('Sign in')] }));
+    expect(ask).not.toHaveBeenCalled();
+    expect(learner.list()).toEqual([]);
+  });
+
   it('switched off, it neither learns nor uses anything', async () => {
     await learner.finished(run());
     store.updateSettings({ learnTasks: false });

@@ -113,9 +113,10 @@ export class Learner {
       return run.ms < known.firstMs * 0.9 && lasted(run.ms) !== lasted(known.firstMs) ? `Chute did this the way it learned: ${lasted(run.ms)}, ${lasted(known.firstMs)} the first time.` : 'Chute did this the way it learned.';
     }
 
+    // One plain step has nothing to teach, so the model is not asked about it either.
+    if (run.done.length < 2) return undefined;
     const kept = await this.pick(run, useful);
-    // One plain step has nothing to teach.
-    if (kept.length === 0 || run.done.length < 2 || !this.on) return undefined;
+    if (kept.length === 0 || !this.on) return undefined;
     const now = Date.now();
     const same = this.list().find((t) => wordsOf(t.goal).join(' ') === wordsOf(run.prompt).join(' '));
     this.save([
