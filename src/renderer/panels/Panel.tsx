@@ -3,6 +3,7 @@ import { readLine, useChuteStore } from '../store/useChuteStore';
 import { Descent, follow } from './Descent';
 import { findSetting, Hit, HomePanel } from './HomePanel';
 import { useSubject } from './subjects';
+import { VaultGate } from './VaultGate';
 
 /** What Enter and Escape mean while the panel is open; the bar asks here. */
 export interface PanelKeys {
@@ -25,7 +26,10 @@ interface PanelProps {
 export const Panel: React.FC<PanelProps> = ({ filter, setFilter, inputRef, onEdit, keys, onEnterLabel }) => {
   const s = useChuteStore();
   const { expandedPanel: panel, setHeight, openAt } = s;
-  const { title, stops, empty } = useSubject(panel, onEdit);
+  const shut = panel === 'accounts' && (s.vault.status !== 'open' || s.vaultStep);
+  const subject = useSubject(panel, onEdit);
+  const { title, empty } = subject;
+  const stops = shut ? [] : subject.stops;
   const [phrase, setPhrase] = useState<string>();
   const root = useRef<HTMLDivElement | null>(null);
   const isHome = panel === 'home';
@@ -69,11 +73,18 @@ export const Panel: React.FC<PanelProps> = ({ filter, setFilter, inputRef, onEdi
     [keys, onEnterLabel],
   );
 
+  // Nothing of the accounts belongs in a picture of the screen, not even what is typed to open them.
+  useEffect(() => {
+    if (panel !== 'accounts') return undefined;
+    window.chute?.vaultOnScreen?.(true);
+    return () => window.chute?.vaultOnScreen?.(false);
+  }, [panel]);
+
   // Opened with a button: the arrows and typing should work at once.
   useEffect(() => {
     const at = document.activeElement;
-    if (!root.current?.contains(at) && !at?.matches('input, textarea')) inputRef.current?.focus();
-  }, [panel, inputRef]);
+    if (!root.current?.contains(at) && !at?.matches('input, textarea') && !shut) inputRef.current?.focus();
+  }, [panel, inputRef, shut]);
 
   const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
   useLayoutEffect(() => {
@@ -121,6 +132,8 @@ export const Panel: React.FC<PanelProps> = ({ filter, setFilter, inputRef, onEdi
         <div className="h-full overflow-y-auto">
           <HomePanel key={hits ? 'found' : (phrase ?? 'all')} hits={hits} onHit={openHit} openPhrase={phrase} />
         </div>
+      ) : shut ? (
+        <VaultGate onHome={() => openAt('home')} />
       ) : (
         <Descent key={panel} title={title} stops={stops} view={view} empty={empty} onGo={go} onHome={() => openAt('home')} />
       )}

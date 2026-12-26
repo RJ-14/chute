@@ -3,7 +3,7 @@ import { acts, Draft, inSentence, stepText, triggerText } from '../shared/automa
 import type { AppSettings } from '../shared/types';
 import { readWhen } from '../shared/when';
 
-export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations';
+export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts';
 
 /** What Enter will do. `label` follows "Enter: "; `done` says what happened. */
 export type Intent =
@@ -13,6 +13,7 @@ export type Intent =
   | { kind: 'automation'; label: string; draft: Draft }
   | { kind: 'cancel'; label: string; id: string }
   | { kind: 'tour'; label: string }
+  | { kind: 'lockVault'; label: string }
   | { kind: 'task'; label: string };
 
 const TASK: Intent = { kind: 'task', label: 'start this task' };
@@ -68,6 +69,7 @@ const PLACES: Array<[names: string, panel: PanelId, say: string, path?: string[]
   ['memory|memories|geheugen', 'known', 'What Chute knows'],
   ['automations|timers|reminders|automatiseringen|herinneringen', 'automations', 'Automations'],
   ['connected tools|mcp servers|gekoppelde tools', 'tools', 'Connected tools'],
+  ['vault|password vault|kluis|wachtwoordkluis', 'accounts', 'Accounts'],
   ['models?|model order|modellen', 'thinking', 'the order of models', ['order']],
   ['api keys?|api[- ]sleutels', 'thinking', 'the keys', ['keys']],
   ['voices?|stemmen', 'thinking', 'the voices', ['voice']],
@@ -76,6 +78,7 @@ const PLACES: Array<[names: string, panel: PanelId, say: string, path?: string[]
 ];
 /** Only by themselves: with "open" in front these mean something on the computer. */
 const BARE: typeof PLACES = [
+  ['(?:my |mijn )?(?:accounts|passwords|logins|wachtwoorden|inloggegevens)', 'accounts', 'Accounts'],
   ['settings|instellingen', 'home', 'the settings'],
   ['updates?', 'computer', 'updates', ['updates']],
   ['history|geschiedenis|what (?:did you do|have you done)(?: today)?|wat heb je (?:vandaag )?gedaan', 'did', 'What Chute did'],
@@ -120,6 +123,7 @@ export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' |
   }
 
   if (/^(show me around|(?:geef me een )?rondleiding|leid me rond)$/.test(low)) return { kind: 'tour', label: 'show you around' };
+  if (/^(lock (?:the |my )?(?:password )?vault|(?:vergrendel|sluit) (?:de |mijn )?kluis)$/.test(low)) return { kind: 'lockVault', label: 'lock the vault' };
   const places = (list: typeof PLACES, before: string) => list.find(([names]) => new RegExp(`^${before}(?:${names})$`).test(low));
   const place = places(PLACES, '(?:(?:open|show|go to|toon|ga naar) (?:me )?(?:the |your |my |de |je |mijn )?)?') ?? places(BARE, '');
   return place ? { kind: 'open', panel: place[1], path: place[3], label: `open ${place[2]}` } : TASK;

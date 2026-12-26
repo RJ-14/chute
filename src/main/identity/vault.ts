@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { hostFrom, ItemInput, ItemView, OldPassword, Secrets, Site, VaultState } from '../../shared/identity';
+import { passwordProblem } from '../../shared/master';
 import { readCode } from './codes';
-import { newKey, newRecoveryCode, open, passwordProblem, plainCode, SCRYPT, ScryptParams, seal, sound, unwrap, wrap } from './seal';
+import { newKey, newRecoveryCode, open, plainCode, SCRYPT, ScryptParams, seal, sound, unwrap, wrap } from './seal';
 import { Say } from './say';
 import { VaultFile, VaultFiles } from './vaultFile';
 

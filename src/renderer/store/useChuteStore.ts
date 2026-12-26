@@ -48,6 +48,8 @@ import {
 import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
 import { acts, AutomationState, AutomationView, Card, CHECK_FIRST, Draft, inSentence, JournalEntry, Proposal, triggerText } from '../../shared/automation';
 import type { AutomationAction } from '../../shared/ipc';
+import type { Attention, ItemView, VaultState } from '../../shared/identity';
+import { ask } from '../panels/vault';
 import { playVoiceChime } from '../audio/voicePipeline';
 import { Intent, PanelId, readIntent } from '../intent';
 import { describeAction } from '../../shared/describe';
@@ -121,6 +123,12 @@ interface ChuteUIState {
   proposals: Proposal[];
   cards: Card[];
   answers: JournalEntry[];
+  vault: VaultState;
+  /** The recovery code still has to be written down, so the logins wait. */
+  vaultStep: boolean;
+  /** What is in the vault, without anything secret. Empty while it is locked. */
+  accounts: ItemView[];
+  attention: Record<string, Attention>;
   /** null: not tested yet. */
   modelWorks: boolean | null;
   morph: MorphState;
@@ -192,6 +200,9 @@ interface ChuteUIState {
   /** Opens a panel, or closes it when it is already open. */
   setExpandedPanel: (panel: PanelId) => void;
   applyAutomations: (state: AutomationState) => void;
+  applyVault: (state: VaultState) => void;
+  setVaultStep: (on: boolean) => void;
+  refreshAccounts: () => Promise<void>;
   /** The three that can be refused say why. */
   acceptProposal: (id: string, draft: Draft) => Promise<string | undefined>;
   changeAutomation: (id: string, draft: Draft) => Promise<string | undefined>;
@@ -266,6 +277,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   mcpServerEnabled: false,
   mcpServerPort: 3847,
   vaultLockMinutes: 10,
+  vaultCodeKept: true,
 };
 
 /** The result that pointed at the proposal has done its work. */
@@ -372,6 +384,10 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   proposals: [],
   cards: [],
   answers: [],
+  vault: { status: 'none' },
+  vaultStep: false,
+  accounts: [],
+  attention: {},
   modelWorks: null,
   morph: 'bar',
   run: null,
@@ -460,6 +476,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       mcpServers,
     });
     if (settings.tour === 'new') void get().checkModels();
+    if ('vault' in api) void ask({ do: 'state' }).then(get().applyVault, () => undefined);
   },
 
   setMode: async (mode) => {
@@ -1021,6 +1038,10 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       set({ run: null, notice: null, expandedPanel: 'none' });
       await before.updateSettings({ tour: 'new' });
     }
+    if (intent.kind === 'lockVault') {
+      await ask({ do: 'lock' }).catch(() => undefined);
+      set({ notice: { text: get().vault.status === 'none' ? 'There is no vault yet.' : 'The vault is locked.' } });
+    }
     if (intent.kind === 'cancel') {
       await before.automationAction(intent.id, 'remove');
       set({ notice: { text: 'Cancelled.' } });
@@ -1070,6 +1091,25 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
           },
         },
       });
+    }
+  },
+
+  applyVault: (vault) => {
+    set(vault.status === 'open' ? { vault } : { vault, accounts: [], attention: {}, heights: { ...get().heights, accounts: [] } });
+    if (vault.status === 'open') void get().refreshAccounts();
+  },
+
+  setVaultStep: (vaultStep) => set({ vaultStep }),
+
+  refreshAccounts: async () => {
+    try {
+      const [accounts, attention] = await Promise.all([ask({ do: 'list' }), ask({ do: 'health' })]);
+      // Leaks were asked for by the user; a refresh does not ask again.
+      const leaks = get().attention;
+      const kept = Object.fromEntries(Object.entries(attention).map(([id, a]) => [id, { ...a, leaks: leaks[id]?.leaks }]));
+      if (get().vault.status === 'open') set({ accounts, attention: kept });
+    } catch {
+      // Locked in the meantime; its own message follows.
     }
   },
 

@@ -50,6 +50,7 @@ const CHANNELS = {
   AUTOMATIONS_CHANGED: 'chute:automations:changed',
   VAULT_ASK: 'chute:vault:ask',
   VAULT_CHANGED: 'chute:vault:changed',
+  VAULT_ON_SCREEN: 'chute:vault:on-screen',
   SHORTCUTS_LIST: 'chute:shortcuts:list',
   SHORTCUTS_SAVE: 'chute:shortcuts:save',
   SHORTCUTS_DELETE: 'chute:shortcuts:delete',
@@ -277,6 +278,7 @@ const api: ChuteBridgeAPI = {
     return () => ipcRenderer.removeListener(CHANNELS.AUTOMATIONS_CHANGED, listener);
   },
   vault: ((request: VaultRequest) => ipcRenderer.invoke(CHANNELS.VAULT_ASK, request)) as ChuteBridgeAPI['vault'],
+  vaultOnScreen: (on: boolean) => ipcRenderer.send(CHANNELS.VAULT_ON_SCREEN, on),
   onVaultChanged: (cb: (state: VaultState) => void) => {
     const listener = (_: unknown, payload: VaultState) => cb(payload);
     ipcRenderer.on(CHANNELS.VAULT_CHANGED, listener);
