@@ -3,6 +3,16 @@
 ; and report an anonymous installer summary event to Matomo & GA4 on first launch
 ; (respecting the user's opt-out analytics setting).
 
+; "Restart" in Chute starts this installer with --updated. The user has already chosen, so it asks nothing again:
+; "for all users?" would even make a second installation. With --force-run Chute comes back by itself.
+; An installation for all users still needs the administrator, so that one keeps its window.
+!macro customInit
+  ${if} ${isUpdated}
+  ${andIf} $hasPerMachineInstallation == "0"
+    SetSilent silent
+  ${endIf}
+!macroend
+
 !macro customInstall
   CreateDirectory "$APPDATA\chute"
   FileOpen $0 "$APPDATA\chute\install-summary.json" w

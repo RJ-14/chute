@@ -17,7 +17,7 @@
 
 > [!WARNING]
 > **Highly Experimental Software — Use at Your Own Risk.**
-> Chute is an early-stage, experimental open-source project (`v0.6.x-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
+> Chute is an early-stage, experimental open-source project (`v0.7.x-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
 
 ---
 
@@ -108,7 +108,7 @@ Switch execution methods instantaneously in the sentence “It looks at …” (
 - Configurable natural conversation voice pipeline with **10 TTS engines** (Edge Neural v2, Groq Orpheus, Gemini TTS, ElevenLabs Flash v2.5, Cartesia Sonic 2, Deepgram Aura 2, OpenAI `gpt-4o-mini-tts`, local Kokoro-82M, local ultra-light Piper, and OS System Voices), **sentence-chunked streaming**, **live mic VAD barge-in**, **hands-free conversation mode**, and **Whisper STT** (Web Speech / Groq / OpenAI / Local).
 - **Ultrawide & HiDPI Precision Browsing**: Deep Windows browser UIA indexing, active URL extraction, automatic `image`/`norm1000` coordinate scaling, A11y label snapping, stuck-loop detection, and a built-in Universal Web & Dashboard Navigator skill.
 - **MCP Server & Client**: Control Chute remotely over MCP or connect external MCP servers directly inside Settings.
-- **One bar, one orb**: a single bar at the bottom of the screen that rolls up into an animated orb (eight styles) and unrolls again when you click it or when Chute has a question.
+- **One bar, one orb**: a single bar at the top of the screen, or wherever you drag it, that rolls up into an animated orb (eight styles) and unrolls again when you click it or when Chute has a question.
 - **Acts while the model answers**: the first click happens as soon as the model has written it, not when the whole answer is in.
 - **Asks first**: sending, publishing, paying and deleting need your approval, and you can edit the text before it goes out.
 - **Undo and shortcuts**: undo the last run where possible, or save it under a name and run it again by saying that name.
@@ -212,7 +212,7 @@ Generated installers are written to the `release/` directory.
 | `pnpm test` | Run all unit, functional, parity, security and UI tests |
 | `pnpm test:functional` | Run only the functional suite (six tiers of increasing difficulty) |
 | `CHUTE_LIVE=1 pnpm test:live` | Operate a real window, then the packaged app, on this computer (takes over mouse and keyboard; run `pnpm package:dir` first) |
-| `pnpm release:mac v0.6.0` | On a Mac, after GitHub made the draft release: test, build and add the Mac app, then make the release public |
+| `pnpm release:mac v0.7.0` | On a Mac, after GitHub made the draft release: test, build and add the Mac app, then make the release public |
 | `pnpm build:website` | Write the website from `website/src/` into `website/public/` |
 | `pnpm build` | Compile production main + renderer bundles |
 | `pnpm package:win` / `mac` / `linux` | Build native platform installers via `electron-builder` |
