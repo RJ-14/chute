@@ -322,6 +322,7 @@ export class ChuteMcpServer {
         if (!prompt) throw new Error('prompt is required');
         const res = await this.orchestrator.runCommand({
           prompt,
+          origin: { kind: 'program' },
           mode: args.mode as ExecutionModeId | undefined,
           // Another program may ask for a preview, never for the opposite.
           dryRun: args.dryRun === true || undefined,
@@ -348,6 +349,7 @@ export class ChuteMcpServer {
         if (!action || typeof action !== 'object' || !('type' in action)) {
           throw new Error('Valid ComputerAction object is required in "action"');
         }
+        if (action.type === 'automate' || action.type === 'power') throw new Error('Only the user can ask for this.');
         const settings = this.store.getSettings();
         const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
         if (!guardrail.allowed) throw new Error(guardrail.reason);

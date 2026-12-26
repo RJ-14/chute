@@ -138,7 +138,14 @@ export interface SendCommandRequest {
   screenshotBase64?: string;
   dryRun?: boolean;
   shortcutId?: string;
+  /** Who asks, when it is not the user. */
+  origin?: CommandOrigin;
 }
+
+export type CommandOrigin =
+  | { kind: 'program' }
+  /** `trigger`: what set it off. `sendTo`: who it may write to without asking, as it is now. */
+  | { kind: 'automation'; automationId: string; name: string; trigger: string; sendTo: () => string[] };
 
 export interface SendCommandResponse {
   sessionId: string;

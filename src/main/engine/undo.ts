@@ -55,6 +55,23 @@ export class UndoJournal {
     });
   }
 
+  /** `text` says what will happen, `cancel` keeps it from happening. */
+  planned(text: string, cancel: () => void): void {
+    const short = text.replace(/\.$/, '');
+    this.add({
+      text: `planned “${text}”`,
+      label: `Cancel “${short}”`,
+      revert: async () => {
+        cancel();
+        return `Cancelled “${short}”`;
+      },
+    });
+  }
+
+  has(id: string): boolean {
+    return this.entries.some((e) => e.id === id);
+  }
+
   remembered(content: string, forget: () => void): void {
     const short = content.slice(0, 40);
     this.add({

@@ -462,6 +462,7 @@ function buildUserContext(req: PlanRequest): string {
   const parts: string[] = [
     `Execution Mode: ${req.mode}`,
     `Step: ${req.stepNumber ?? 1}`,
+    clockLine(new Date()),
   ];
   if (req.recentTurns && req.recentTurns.length > 0) {
     parts.push(
@@ -570,6 +571,13 @@ function buildUserContext(req: PlanRequest): string {
     parts.push('UI Nodes: unavailable, the user has not granted Accessibility access. Only answers from the screenshot are possible.');
   }
   return parts.join('\n');
+}
+
+/** Models do not know what day it is. */
+function clockLine(now: Date): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  const day = now.toLocaleDateString('en-US', { weekday: 'long' });
+  return `Now: ${day} ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}:${two(now.getMinutes())} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
 }
 
 /** Maps a point from the driver's screen space onto the screenshot the model is looking at. */
