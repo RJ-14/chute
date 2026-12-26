@@ -106,7 +106,12 @@ export type VaultRequest =
   | { do: 'copy'; id: string; field: CopyField }
   /** Puts text on the clipboard that is not in the vault: a new password, the recovery code. */
   | { do: 'copyText'; text: string }
-  | { do: 'generate'; kind: 'characters' | 'words'; length?: number };
+  | { do: 'generate'; kind: 'characters' | 'words'; length?: number }
+  /** Chute asks for the file itself; null when the user chooses none. */
+  | { do: 'importFile' | 'importCancel' | 'importDelete' }
+  | { do: 'importPassword'; password: string }
+  | { do: 'importApply'; answers: Record<number, ImportAnswer>; archived: boolean }
+  | { do: 'export'; format: ExportFormat; secret: string; password?: string };
 
 export interface VaultAnswers {
   state: VaultState;
@@ -126,6 +131,51 @@ export interface VaultAnswers {
   copy: null;
   copyText: null;
   generate: string;
+  importFile: ImportPreview | null;
+  importPassword: ImportPreview;
+  importCancel: null;
+  importApply: ImportDone;
+  importDelete: null;
+  export: ExportDone | null;
 }
 
 export type VaultReply<K extends keyof VaultAnswers> = { ok: true; data: VaultAnswers[K] } | { ok: false; error: string };
+
+export type ExportFormat =
+  | 'chute' | 'bitwarden-json' | 'keepass-xml' | 'cxf'
+  | 'chrome-csv' | 'firefox-csv' | 'apple-csv' | 'lastpass-csv' | 'dashlane-csv' | 'proton-csv' | '1password-csv' | 'bitwarden-csv';
+export type FileFormat = ExportFormat | '1pux' | 'other-csv';
+
+export type ImportPreview =
+  | { name: string; needsPassword: true }
+  | {
+      name: string;
+      needsPassword?: undefined;
+      format: FileFormat;
+      /** Never tried with a real export of that manager. */
+      experimental: boolean;
+      fresh: number;
+      same: number;
+      /** What the user has to decide about; which fields differ, never how. */
+      different: Array<{ index: number; title: string; username?: string; fields: string[] }>;
+      archived: number;
+      skipped: Array<{ title: string; why: string }>;
+      skippedCount: number;
+      passkeys: number;
+    };
+
+export type ImportAnswer = 'mine' | 'theirs' | 'both';
+
+export interface ImportDone {
+  added: number;
+  changed: number;
+  /** Anyone can read the file, so it is better gone. */
+  canDelete: boolean;
+}
+
+export interface ExportDone {
+  name: string;
+  count: number;
+  /** Items this format has no place for. */
+  left: number;
+}

@@ -176,35 +176,39 @@ export class IdentityVault {
     return this.addAll([input])[0];
   }
 
-  addAll(inputs: ItemInput[]): ItemView[] {
+  addAll(inputs: Array<ItemInput & { history?: OldPassword[] }>): ItemView[] {
+    return this.merge(inputs, []);
+  }
+
+  /** Adds and changes in one save: all of it, or nothing. */
+  merge(inputs: Array<ItemInput & { history?: OldPassword[] }>, changes: Array<{ id: string; patch: Partial<ItemInput> }>): ItemView[] {
     this.opened();
     const at = this.now();
+    const changed = changes.map(({ id, patch }) => this.changed(id, patch));
     const added = inputs.map((raw): Item => {
       const given = clean({ sites: [], apps: [], ...raw });
       const title = given.title || given.sites?.[0]?.host || given.username;
       if (!title) throw new Say('Give it a name.');
-      return { ...given, kind: given.kind ?? 'login', title, sites: given.sites!, id: crypto.randomUUID(), version: 1, history: [], createdAt: at, changedAt: at };
+      return { ...given, kind: given.kind ?? 'login', title, sites: given.sites!, id: crypto.randomUUID(), version: 1, history: (raw.history ?? []).slice(0, HISTORY), createdAt: at, changedAt: at };
     });
-    this.commit((items) => added.forEach((i) => items.set(i.id, i)));
+    this.commit((items) => [...changed, ...added].forEach((i) => items.set(i.id, i)));
     return added.map(viewOf);
   }
 
   change(id: string, patch: Partial<ItemInput>): ItemView {
-    return this.changeAll([{ id, patch }])[0];
+    const next = this.changed(id, patch);
+    this.commit((items) => items.set(id, next));
+    return viewOf(next);
   }
 
-  changeAll(changes: Array<{ id: string; patch: Partial<ItemInput> }>): ItemView[] {
-    const next = changes.map(({ id, patch }): Item => {
-      const now = this.item(id);
-      const given = clean(patch);
-      delete given.kind;
-      if ('title' in given && !given.title) throw new Say('Give it a name.');
-      const replaced = 'password' in given && now.password && given.password !== now.password;
-      const history = replaced ? [{ password: now.password!, until: this.now() }, ...now.history].slice(0, HISTORY) : now.history;
-      return { ...now, ...given, title: given.title ?? now.title, sites: given.sites ?? now.sites, history, version: now.version + 1, changedAt: this.now() };
-    });
-    this.commit((items) => next.forEach((i) => items.set(i.id, i)));
-    return next.map(viewOf);
+  private changed(id: string, patch: Partial<ItemInput>): Item {
+    const now = this.item(id);
+    const given = clean(patch);
+    delete given.kind;
+    if ('title' in given && !given.title) throw new Say('Give it a name.');
+    const replaced = 'password' in given && now.password && given.password !== now.password;
+    const history = replaced ? [{ password: now.password!, until: this.now() }, ...now.history].slice(0, HISTORY) : now.history;
+    return { ...now, ...given, title: given.title ?? now.title, sites: given.sites ?? now.sites, history, version: now.version + 1, changedAt: this.now() };
   }
 
   remove(id: string): void {

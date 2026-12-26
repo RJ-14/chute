@@ -1,7 +1,7 @@
 // Live test on a real desktop: part 1 operates a window through the OS driver, part 2 runs the packaged app
 // with a scripted model. It takes over mouse and keyboard, so it only runs with CHUTE_LIVE=1 (CI does).
 // `--observe-only` never sends input and is safe on a computer someone is using.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
@@ -168,6 +168,32 @@ if (!observeOnly) {
     await act({ type: 'click', ...at('Save form') });
     await until(async () => (await driver.fingerprint()).value !== before, 'fingerprint stayed the same');
   });
+  await check('a copied secret is marked for clipboard histories, and cleared only by its own mark', async () => {
+    const { SecretClipboard } = require(path.resolve('dist-main/main/identity/clipboard.js'));
+    const board = new SecretClipboard();
+    const pasted = async () => {
+      await act({ type: 'click', ...at('Message') });
+      await act({ type: 'hotkey', keys: [main, 'a'] });
+      await act({ type: 'hotkey', keys: ['delete'] });
+      await until(() => state.message === '', () => `message=${state.message}`);
+      await act({ type: 'hotkey', keys: [main, 'v'] });
+      await sleep(400);
+      return state.message;
+    };
+    await board.copy('planted-secret');
+    expect((await pasted()) === 'planted-secret', `pasted ${state.message}`);
+    if (process.platform === 'win32') {
+      const formats = execFileSync('powershell', ['-NoProfile', '-STA', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ","'], { encoding: 'utf8' });
+      expect(/ExcludeClipboardContentFromMonitorProcessing/.test(formats) && /CanIncludeInClipboardHistory/.test(formats), `formats: ${formats}`);
+    }
+    await board.clear();
+    expect((await pasted()) === '', `still there: ${state.message}`);
+    await board.copy('planted-secret');
+    await act({ type: 'clipboard_write', text: 'mine' });
+    await board.clear();
+    expect((await pasted()) === 'mine', `pasted ${state.message}`);
+    board.dispose();
+  });
   await timed('click round trip', () => act({ type: 'click', ...at('Save form') }));
   await check('refuses to click outside the screen', async () => {
     const error = await act({ type: 'click', x: 99_999, y: 99_999 }).then(() => null, (e) => e);
@@ -294,6 +320,19 @@ if (exe) {
     await until(() => js('document.querySelector("[aria-label=Reminder]")?.textContent.includes("Water the plants")'), 'no reminder');
     await js('[...document.querySelectorAll("[aria-label=Reminder] button")].find((b) => b.textContent === "Done").click()');
     await until(() => js('window.chute.getAutomations().then((s) => s.cards.length === 0 && s.automations[0].runs[0].state === "done")'), 'not finished');
+  });
+  await check('keeps logins in a vault that runs in its own process', async () => {
+    const vault = (r) => js(`window.chute.vault(${JSON.stringify(r)})`);
+    const made = await vault({ do: 'create', secret: 'seven purple tea kettles' });
+    expect(made.ok && /^([A-Z2-7]{4}-){7}/.test(made.data), JSON.stringify(made));
+    await vault({ do: 'add', item: { kind: 'login', title: 'Live', username: 'ada', password: 'planted-live-pass' } });
+    await vault({ do: 'lock' });
+    expect(!(await vault({ do: 'list' })).ok, 'it answers while it is locked');
+    expect((await vault({ do: 'unlock', secret: made.data })).ok, 'the recovery code does not open it');
+    const list = await vault({ do: 'list' });
+    expect(list.data?.[0].title === 'Live' && !JSON.stringify(list).includes('planted'), JSON.stringify(list));
+    const dir = path.join(temp, 'chute', 'identities');
+    expect(!fs.readdirSync(dir).some((f) => /planted|Live|ada/.test(fs.readFileSync(path.join(dir, f), 'latin1').replace(/[A-Za-z0-9+/=]{40,}/g, ''))), 'readable text in the vault file');
   });
   await check('the model got a real screenshot', async () => {
     const access = await js('window.chute.getPermissions()');

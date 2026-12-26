@@ -6,6 +6,7 @@ import {
   app,
   BrowserWindow,
   desktopCapturer,
+  dialog,
   globalShortcut,
   ipcMain,
   Menu,
@@ -1043,6 +1044,18 @@ function createVaultClient(dir: string): VaultClient {
         env: { ...process.env, CHUTE_VAULT_DIR: dir, CHUTE_MAIN_PID: String(process.pid) },
       }) as unknown as VaultProcess,
     () => store.getSettings().vaultLockMinutes,
+    {
+      open: async () => {
+        const options: Electron.OpenDialogOptions = { title: 'Choose the export', properties: ['openFile', 'dontAddToRecent'] };
+        const picked = await (hudWindow ? dialog.showOpenDialog(hudWindow, options) : dialog.showOpenDialog(options));
+        return picked.canceled ? undefined : picked.filePaths[0];
+      },
+      save: async (name) => {
+        const options: Electron.SaveDialogOptions = { title: 'Save your logins', defaultPath: path.join(app.getPath('documents'), name), properties: ['dontAddToRecent'] };
+        const picked = await (hudWindow ? dialog.showSaveDialog(hudWindow, options) : dialog.showSaveDialog(options));
+        return picked.canceled ? undefined : picked.filePath;
+      },
+    },
   );
   client.onState((state) => hudWindow?.webContents.send(IPC_CHANNELS.VAULT_CHANGED, state));
   powerMonitor.on('lock-screen', () => client.lock());
