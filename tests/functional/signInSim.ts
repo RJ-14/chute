@@ -77,7 +77,7 @@ export async function signInSim(o: { window: SimWindow; logins?: ItemInput[]; an
     },
     rule: (places) => sim.orchestrator.rules.signInAt(places),
     vault: { state: () => ask({ do: 'state' }), logins: () => ask({ do: 'list' }), fill: (r) => client.fill(r), allow: async (id, where) => void (await ask({ do: 'allow', id, where })), confirmed: async (id) => void (await ask({ do: 'confirmed', id })) },
-    sleep: () => new Promise((r) => setTimeout(r, 2)),
+    sleep: async () => (await new Promise((r) => setTimeout(r, 2)), desktop.waited()),
   };
   const signIn = new SignIn(deps);
   const opened: string[] = [];

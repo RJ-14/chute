@@ -84,7 +84,7 @@ describe('making an account', () => {
   it('an empty moment between two pages is not another site', async () => {
     const slow = (next: object) => (d: SimDesktop) => {
       d.navigate({ blank: true }, 1);
-      d.navigate({ blank: false, ...next }, 60);
+      d.navigateAfter({ blank: false, ...next }, 8);
     };
     const second = [edit('Phone number'), pass(), button('Next', slow(home()))];
     await start({ window: web('https://example.com/1', [edit('Email'), button('Continue', slow({ url: 'https://example.com/2', controls: second }))]) });
@@ -188,7 +188,7 @@ describe('what it says afterwards is true', () => {
     const press = (d: SimDesktop) => {
       sent++;
       d.navigate({ controls: [text('One moment')] }, 1);
-      d.navigate({ controls: [text('This address is already in use'), edit('Email'), pass(), button('Sign up', press)] }, 60);
+      d.navigateAfter({ controls: [text('This address is already in use'), edit('Email'), pass(), button('Sign up', press)] }, 8);
     };
     await start({ window: join(button('Sign up', press)), answers: { correct: CANCEL } });
     await sim.run('Make an account');

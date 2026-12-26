@@ -31,8 +31,8 @@ describe('signing in', () => {
   });
 
   it('waits through an empty moment between two pages', async () => {
-    const second = { blank: false, url: 'https://example.com/password', controls: [password((d) => { d.navigate({ blank: true }, 1); d.navigate({ blank: false, ...home() }, 60); })] };
-    await start({ window: web('https://example.com/login', [edit('Email', { onEnter: (d) => { d.navigate({ blank: true }, 1); d.navigate(second, 60); } })]) });
+    const second = { blank: false, url: 'https://example.com/password', controls: [password((d) => { d.navigate({ blank: true }, 1); d.navigateAfter({ blank: false, ...home() }, 8); })] };
+    await start({ window: web('https://example.com/login', [edit('Email', { onEnter: (d) => { d.navigate({ blank: true }, 1); d.navigateAfter(second, 8); } })]) });
     expect((await sim.run()).notSignedIn).toBeUndefined();
     expect(typed().map((t) => t.text)).toEqual(['ada@example.com', SECRET]);
   });

@@ -75,6 +75,15 @@ export class SimDesktop implements OSDriver {
     setTimeout(() => Object.assign(this.front, next), ms);
   }
 
+  private slow: Array<{ next: Partial<SimWindow>; looks: number }> = [];
+  /** A slow page: there after Chute has waited this many times, on a fast and on a slow computer. */
+  navigateAfter(next: Partial<SimWindow>, looks: number): void {
+    this.slow.push({ next, looks });
+  }
+  waited(): void {
+    for (const s of this.slow) if (--s.looks === 0) Object.assign(this.front, s.next);
+  }
+
   getCapabilities() {
     return {
       platform: this.platform,
