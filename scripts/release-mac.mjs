@@ -1,4 +1,4 @@
-// The Mac half of a release, run on a Mac: `pnpm release:mac v0.6.0`, after GitHub has made the draft release.
+// The Mac half of a release, run on a Mac: `pnpm release:mac v0.7.0`, after GitHub has made the draft release.
 // Tests, builds, tests the built app with real clicks (hands off the mouse), uploads, and makes the release public.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
