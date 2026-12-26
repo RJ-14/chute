@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { ExecutionModeId, OrbStyleId, ProviderId, VerbosityLevel } from '../../shared/types';
 import { ChuteOrb, ORB_STYLES } from '../components/ChuteOrb';
 import { PanelId, useChuteStore } from '../store/useChuteStore';
+import { accountNote } from './accounts';
 import { automationNote } from './automations';
 import { RuleSentences } from './RuleSentences';
 import { Choice, Phrase, Sentence } from './Sentence';
@@ -24,6 +25,9 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Talking speed', 'faster slower rate', 'Speed'],
   ['Voice, volume and pitch', 'engine text to speech tts', ['thinking', 'voice']],
   ['Speech recognition and language', 'microphone sensitivity barge-in interrupt hands-free chimes sounds transcript', ['thinking', 'voice']],
+  ['Passwords and logins', 'accounts vault sign in', ['accounts']],
+  ['Master password and locking', 'vault recovery code', ['accounts', 'vault']],
+  ['Import or export logins', 'backup passwords csv 1password bitwarden chrome', ['accounts', 'move']],
   ['Order of models', 'failover', ['thinking', 'order']],
   ['API keys', 'choose test model provider', ['thinking', 'keys']],
   ['Models on this computer', 'ollama local', ['thinking', 'local']],
@@ -103,6 +107,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
   const down: Array<[PanelId, string, string | undefined]> = [
     ['did', 'What Chute did', count(s.sessions.length, 'task', 'tasks') ?? 'Nothing yet'],
     ['automations', 'Automations', automationNote(s)],
+    ['accounts', 'Accounts', accountNote(s)],
     ['skills', 'Skills', count(s.skills.filter((k) => k.enabled).length, 'skill in use', 'skills in use')],
     ['known', 'What Chute knows', facts ?? 'Nothing yet'],
     ['tools', 'Connected tools', count(s.mcpServers.filter((m) => m.status === 'connected').length, 'connected', 'connected') ?? 'None connected'],

@@ -6,6 +6,7 @@ import {
   app,
   BrowserWindow,
   desktopCapturer,
+  dialog,
   globalShortcut,
   ipcMain,
   Menu,
@@ -17,6 +18,7 @@ import {
   session,
   shell,
   systemPreferences,
+  utilityProcess,
   Tray,
 } from 'electron';
 import { IPC_CHANNELS, ConfigureProviderRequest, SendCommandRequest } from '../shared/ipc';
@@ -41,6 +43,7 @@ import {
 import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
+import { VaultClient, VaultProcess } from './identity/client';
 import { createOSDriver, OSDriver } from './os/driver';
 import { createStaleGrantCleaner } from './system/macPermissions';
 import { RuleBook } from './rules/ruleBook';
@@ -70,6 +73,8 @@ let tray: Tray | null = null;
 let isQuitting = false;
 let store: LocalStore;
 let vault: SecretVault;
+/** The user's logins, in a process of their own; `vault` above holds Chute's API keys. */
+let identities: VaultClient;
 let osDriver: OSDriver;
 let ruleBook: RuleBook;
 let shield: Shield;
@@ -155,6 +160,8 @@ type Shot = { base64: string; geometry: ScreenGeometry };
 
 /** The only way to a screenshot: what the user's rules hide is painted black before anything else sees it. */
 async function captureScreen(windowBounds?: BoundingBox): Promise<Shot | undefined> {
+  // Linux cannot leave one window out.
+  if (vaultOnScreen && process.platform === 'linux') return undefined;
   const before = await shield.areas();
   if (!before) return undefined;
   const shot = await takeShot(windowBounds);
@@ -209,6 +216,15 @@ async function readPermissions(): Promise<PermissionState> {
 const clearStaleGrant = app.isPackaged ? createStaleGrantCleaner('dev.chute.app') : async () => undefined;
 
 let runActive = false;
+/** The accounts are in Chute's window, so that window may be in no screenshot. */
+let vaultOnScreen = false;
+
+function protectWindows(): void {
+  // Only Windows needs it for a run, to keep Chute out of its own screenshots; the user's recordings show it again afterwards.
+  const working = runActive && process.platform === 'win32';
+  hudWindow?.setContentProtection(working || vaultOnScreen);
+  if (process.platform === 'win32') overlayWindow?.setContentProtection(working);
+}
 
 /** While Chute works, Esc stops it from any app; the rest of the time Esc belongs to the user. */
 function setRunActive(active: boolean): void {
@@ -219,11 +235,7 @@ function setRunActive(active: boolean): void {
   } else {
     globalShortcut.unregister('Escape');
   }
-  if (process.platform === 'win32') {
-    // Keeps Chute's own windows out of its screenshots, without hiding them from the user's recordings afterwards.
-    hudWindow?.setContentProtection(active);
-    overlayWindow?.setContentProtection(active);
-  }
+  protectWindows();
 }
 
 let pointerTimer: NodeJS.Timeout | undefined;
@@ -516,6 +528,16 @@ function registerIpcHandlers(): void {
     for (const id of ids) automations.removeEntry(id);
     return automations.journal();
   });
+  ipcMain.handle(IPC_CHANNELS.VAULT_ASK, async (ev, request: unknown) => {
+    // Only the bar's own page; the overlay and anything that would load inside a page have nothing to ask.
+    if (!hudWindow || ev.senderFrame !== hudWindow.webContents.mainFrame) return { ok: false, error: 'Not allowed.' };
+    return identities.fromPage(request);
+  });
+  ipcMain.on(IPC_CHANNELS.VAULT_ON_SCREEN, (ev, on: boolean) => {
+    if (ev.sender !== hudWindow?.webContents) return;
+    vaultOnScreen = Boolean(on);
+    protectWindows();
+  });
   ipcMain.on(IPC_CHANNELS.AUTOMATIONS_BATTERY, (_ev, percent: number) => batteryHeard?.(percent));
 
   ipcMain.handle(IPC_CHANNELS.RULES_LIST, async () => ruleBook.list());
@@ -543,6 +565,7 @@ function registerIpcHandlers(): void {
     if (typeof patch.launchAtStartup === 'boolean') {
       systemIntegration?.setLaunchAtStartup(patch.launchAtStartup);
     }
+    if (patch.vaultLockMinutes) identities.configure();
     registerShortcuts();
     return updated;
   });
@@ -563,11 +586,13 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.PROVIDER_CONFIGURE, async (_ev, req: ConfigureProviderRequest) => {
-    return providers.configureProvider(req.id, {
+    const done = providers.configureProvider(req.id, {
       apiKey: req.apiKey,
       model: req.model,
       baseUrl: req.baseUrl,
     });
+    await vault.flush();
+    return done;
   });
 
   ipcMain.handle(IPC_CHANNELS.FAILOVER_GET, async () => {
@@ -743,7 +768,9 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.TTS_SET_KEY, async (_ev, provider: TtsProviderId, apiKey: string) => {
-    return ttsService.setApiKey(provider, apiKey);
+    const done = ttsService.setApiKey(provider, apiKey);
+    await vault.flush();
+    return done;
   });
 
   ipcMain.handle(
@@ -905,6 +932,8 @@ async function bootstrap(): Promise<void> {
   await store.init();
 
   vault = new SecretVault(path.join(userData, 'vault.json'), safeStorage);
+  await vault.load();
+  identities = createVaultClient(path.join(userData, 'identities'));
   ruleBook = new RuleBook(store);
   shield = new Shield(createOSDriver(), ruleBook);
   osDriver = shield.driver;
@@ -1008,6 +1037,34 @@ async function bootstrap(): Promise<void> {
   }
   void mcpClient.connectEnabledServers();
   void telemetry.trackStartupAndInstallerSummary(systemIntegration.getLaunchAtStartup());
+}
+
+function createVaultClient(dir: string): VaultClient {
+  const client = new VaultClient(
+    () =>
+      utilityProcess.fork(path.join(__dirname, 'identity', 'process.js'), [], {
+        serviceName: 'Chute vault',
+        stdio: 'ignore',
+        env: { ...process.env, CHUTE_VAULT_DIR: dir, CHUTE_MAIN_PID: String(process.pid) },
+      }) as unknown as VaultProcess,
+    () => store.getSettings().vaultLockMinutes,
+    {
+      open: async () => {
+        const options: Electron.OpenDialogOptions = { title: 'Choose the export', properties: ['openFile', 'dontAddToRecent'] };
+        const picked = await (hudWindow ? dialog.showOpenDialog(hudWindow, options) : dialog.showOpenDialog(options));
+        return picked.canceled ? undefined : picked.filePaths[0];
+      },
+      save: async (name) => {
+        const options: Electron.SaveDialogOptions = { title: 'Save your logins', defaultPath: path.join(app.getPath('documents'), name), properties: ['dontAddToRecent'] };
+        const picked = await (hudWindow ? dialog.showSaveDialog(hudWindow, options) : dialog.showSaveDialog(options));
+        return picked.canceled ? undefined : picked.filePath;
+      },
+    },
+  );
+  client.onState((state) => hudWindow?.webContents.send(IPC_CHANNELS.VAULT_CHANGED, state));
+  powerMonitor.on('lock-screen', () => client.lock());
+  powerMonitor.on('suspend', () => client.lock());
+  return client;
 }
 
 const POWER_EVENTS = { locked: 'lock-screen', unlocked: 'unlock-screen', woken: 'resume', plugged: 'on-ac', unplugged: 'on-battery' } as const;
@@ -1143,7 +1200,15 @@ app.on('before-quit', () => {
   isQuitting = true;
 });
 
-app.on('will-quit', () => {
+app.on('will-quit', (event) => {
+  if (identities?.state.status === 'open') {
+    // A copied password still has to be cleared; then this comes round again.
+    event.preventDefault();
+    void identities.stop().then(() => app.quit());
+    identities.state = { status: 'locked' };
+    return;
+  }
+  void identities?.stop();
   hudPlacement?.dispose();
   updater?.stopBackgroundSchedule();
   automations?.stop();

@@ -10,7 +10,7 @@ import { NativeWorkerClient } from './workerClient';
 /** Runs a program without a shell; `stdin` is how text reaches the clipboard tools safely. */
 export type RunTool = (command: string, args: string[], stdin?: string) => Promise<string>;
 
-const runTool: RunTool = (command, args, stdin) =>
+export const runTool: RunTool = (command, args, stdin) =>
   new Promise((resolve, reject) => {
     // Clipboard tools fork and keep stdout open to serve pastes, so only wait for output when it is wanted.
     const child = spawn(command, args, { stdio: [stdin === undefined ? 'ignore' : 'pipe', stdin === undefined ? 'pipe' : 'ignore', 'pipe'] });

@@ -13,6 +13,7 @@ import { SetupCard } from '../hud/SetupCard';
 import { openPage } from '../openPage';
 import { PanelId, useChuteStore } from '../store/useChuteStore';
 import type { Stop } from './Descent';
+import { accountStops } from './accounts';
 import { answerStops, automationStops } from './automations';
 import { KeysPanel } from './KeysPanel';
 import { ScreenPanel } from './ScreenPanel';
@@ -503,6 +504,8 @@ export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Su
       return known(s);
     case 'automations':
       return { title: 'Automations', empty: 'Say “remind me in an hour” or “every day at 20:00, ask how I feel”.', stops: automationStops(s) };
+    case 'accounts':
+      return { title: 'Accounts', stops: accountStops(s) };
     case 'tools':
       return tools(s);
     case 'thinking':

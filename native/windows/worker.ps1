@@ -59,6 +59,8 @@ public static class ChuteWorker {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScan(char c);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GUITHREADINFO i);
+  [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+  [DllImport("user32.dll")] static extern uint MsgWaitForMultipleObjectsEx(uint n, IntPtr[] handles, uint ms, uint wake, uint flags);
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT v, int size);
@@ -396,6 +398,20 @@ public static class ChuteWorker {
     object enter;
     if (c.TryGetValue("pressEnter", out enter) && enter is bool && (bool)enter) { Thread.Sleep(25); Press(new string[0], "return", 10); }
   }
+
+  /// Clipboard history, cloud clipboard and clipboard managers that follow Microsoft's rules skip it. Returns what to clear it with.
+  static object CopySecret(string text) {
+    var data = new System.Windows.Forms.DataObject();
+    data.SetData(System.Windows.Forms.DataFormats.UnicodeText, text);
+    foreach (string mark in new[] { "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
+      data.SetData(mark, new MemoryStream(new byte[4]));
+    System.Windows.Forms.Clipboard.SetDataObject(data, true, 10, 30);
+    return (long)GetClipboardSequenceNumber();
+  }
+  static void ClearSecret(Obj c) {
+    object mark;
+    if (c.TryGetValue("mark", out mark) && mark != null && Convert.ToInt64(mark) == GetClipboardSequenceNumber()) System.Windows.Forms.Clipboard.Clear();
+  }
   #endregion
 
   #region Apps
@@ -488,6 +504,8 @@ public static class ChuteWorker {
       case "key_hold": Press(Mods(c), Str(c, "key"), Int(c, "durationMs", 100)); return null;
       case "drag": Drag(c); return null;
       case "clipboard_write": System.Windows.Forms.Clipboard.SetDataObject(Str(c, "text"), true, 10, 30); return null;
+      case "clipboard_secret": return CopySecret(Str(c, "text"));
+      case "clipboard_clear": ClearSecret(c); return null;
       case "focus_window": return FocusWindow(c);
       case "open_url": OpenUrl(c); return null;
     }
@@ -500,8 +518,27 @@ public static class ChuteWorker {
     Own.Add((uint)Process.GetCurrentProcess().Id);
     var json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
     Console.Out.WriteLine("{\"ready\":true}"); Console.Out.Flush();
-    string line;
-    while ((line = Console.In.ReadLine()) != null) {
+    // Whoever copies something last owns a window that Windows sends messages to. This thread has to keep answering those:
+    // otherwise the next copy in any program waits five seconds. So another thread waits for the commands.
+    var lines = new Queue<string>();
+    var arrived = new AutoResetEvent(false);
+    var handles = new[] { arrived.SafeWaitHandle.DangerousGetHandle() };
+    var reader = new Thread(delegate() {
+      string read;
+      do { read = Console.In.ReadLine(); lock (lines) lines.Enqueue(read); arrived.Set(); } while (read != null);
+    });
+    reader.IsBackground = true;
+    reader.Start();
+    while (true) {
+      string line = null;
+      bool any;
+      lock (lines) { any = lines.Count > 0; if (any) line = lines.Dequeue(); }
+      if (!any) {
+        MsgWaitForMultipleObjectsEx(1, handles, 0xFFFFFFFF, 0x4FF, 4);  // any message, also one that already waits
+        System.Windows.Forms.Application.DoEvents();
+        continue;
+      }
+      if (line == null) break;
       if (line.Trim().Length == 0) continue;
       var reply = new Obj();
       try {

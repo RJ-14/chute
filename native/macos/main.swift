@@ -433,6 +433,15 @@ func typeText(_ c: JSON) throws {
     if (c["pressEnter"] as? Bool) == true { usleep(25_000); try pressKeys([], "return") }
 }
 
+/// Clipboard managers that follow nspasteboard.org skip it. Returns what to clear it with.
+func copySecret(_ text: String) -> Int {
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    pb.setString(text, forType: .string)
+    pb.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    return pb.changeCount
+}
+
 func scroll(_ c: JSON) throws {
     try requireAccessibility()
     if c["x"] != nil { try postMouse(.mouseMoved, try point(c)); usleep(10_000) }
@@ -608,6 +617,10 @@ func handle(_ c: JSON) async throws -> Any? {
     case "scroll": try scroll(c); return nil
     case "drag": try drag(c); return nil
     case "clipboard_write": NSPasteboard.general.clearContents(); NSPasteboard.general.setString(str(c, "text"), forType: .string); return nil
+    case "clipboard_secret": return copySecret(str(c, "text"))
+    case "clipboard_clear":
+        if let mark = num(c, "mark"), Int(mark) == NSPasteboard.general.changeCount { NSPasteboard.general.clearContents() }
+        return nil
     case "focus_window": return try focusWindow(c)
     case "open_url": try openURL(c); return nil
     case "capture":
