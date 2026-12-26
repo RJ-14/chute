@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { hostFrom, ItemInput, ItemView, OldPassword, Secrets, Site, VaultState } from '../../shared/identity';
+import { readCode } from './codes';
 import { newKey, newRecoveryCode, open, passwordProblem, plainCode, SCRYPT, ScryptParams, seal, sound, unwrap, wrap } from './seal';
 import { VaultFile, VaultFiles } from './vaultFile';
 
@@ -34,6 +35,8 @@ function clean(raw: Partial<ItemInput>): Partial<ItemInput> {
   if ('username' in raw) out.username = text(raw.username)?.trim() || undefined;
   if ('password' in raw) out.password = text(raw.password);
   if ('code' in raw) out.code = text(raw.code)?.trim() || undefined;
+  // Kept as written, so an export gives back what came in; but only when it works.
+  if (out.code) readCode(out.code);
   if ('notes' in raw) out.notes = text(raw.notes);
   if ('via' in raw) out.via = raw.via && ['google', 'apple', 'microsoft'].includes(raw.via) ? raw.via : undefined;
   if ('sites' in raw) {
@@ -172,10 +175,10 @@ export class IdentityVault {
     this.opened();
     const at = this.now();
     const added = inputs.map((raw): Item => {
-      const given = clean({ kind: 'login', sites: [], apps: [], ...raw });
+      const given = clean({ sites: [], apps: [], ...raw });
       const title = given.title || given.sites?.[0]?.host || given.username;
       if (!title) throw new Error('Give it a name.');
-      return { ...given, kind: given.kind!, title, sites: given.sites!, id: crypto.randomUUID(), version: 1, history: [], createdAt: at, changedAt: at };
+      return { ...given, kind: given.kind ?? 'login', title, sites: given.sites!, id: crypto.randomUUID(), version: 1, history: [], createdAt: at, changedAt: at };
     });
     this.commit((items) => added.forEach((i) => items.set(i.id, i)));
     return added.map(viewOf);
