@@ -91,7 +91,8 @@ export async function appSignsIn({ check, expect, until, js, setScript, modelCal
         asking = await js(`document.querySelector('[role=dialog]')?.innerText ?? document.querySelector('[role=status]')?.innerText ?? ''`);
         return js('window.made');
       }, () => `the task did not end; on the screen: ${asking.replace(/\s+/g, ' ')}; typed: ${Object.keys(pages.typed['/joincode'] ?? {})}`, 40_000);
-      const { given, family, user, pass, again, terms, news } = pages.typed['/join'];
+      const { given, family, user, pass, again, terms, news, wrong } = pages.typed['/join'];
+      expect(!wrong, `pressed the button at the ${wrong}`);
       expect(given === 'Ada' && family === 'Lovelacé' && user === 'ada@example.com' && pass?.length === 20 && pass === again, JSON.stringify({ given, family, user, length: pass?.length, same: pass === again }));
       expect(terms === true && news === false, `terms ${terms}, news ${news}`);
       expect(pages.typed['/joincode']?.code === '482913', JSON.stringify([pages.typed['/joincode'], res.notSignedIn]));
