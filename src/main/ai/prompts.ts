@@ -50,6 +50,15 @@ Action types:
 { "type": "speak", "text": "Said aloud while you keep working" }
 { "type": "ask_user", "question": "Send this email now?", "kind": "confirm", "suggestions": ["Yes, send it", "No, keep the draft"] }
 { "type": "mcp_call", "serverId": "id", "toolName": "name", "arguments": {} }
+{ "type": "automate", "when": { "daily": "20:00" }, "steps": [{ "do": "ask", "question": "How do you feel?" }] }
+{ "type": "power", "what": "shutdown" }  (or "restart", "sleep", "lock"; now, with a countdown)
+
+Later, repeated, or when something happens on the computer: use one "automate" action and finish. Do not wait, do not do it now, and never use the system's own task scheduler.
+- "when", exactly one: { "in": minutes } | { "on": "today" | "tomorrow" | "monday" | "2027-01-31", "time": "HH:mm" } | { "daily": "HH:mm" } | { "weekly": ["monday"], "time": "HH:mm" } | { "monthly": 31, "time": "HH:mm" } | { "every": minutes } | { "idle": minutes } (nothing has happened) | { "event": "locked" | "unlocked" | "woken" | "started" | "online" | "plugged" | "unplugged" } | { "app": "Mail", "event": "opened" | "closed" } | { "folder": "~/Downloads", "contains": "optional" } (a new file) | { "batteryBelow": 20 }. Give the user's own words as "on"; Chute calculates the date.
+- "onlyIf", optional: { "between": ["22:00", "06:00"], "days": ["monday"], "running": "app", "notRunning": "app", "plugged": true }
+- "steps", in order: { "do": "remind", "text" } | { "do": "ask", "question" } (asks the user, keeps the answer) | { "do": "task", "prompt" } (a complete task in the user's words, for you, at that moment) | { "do": "open", "target": "app or https address" } | { "do": "power", "what": "shutdown" }. Each may have "afterMinutes", counted from the step before.
+- "oneTime": true when it should happen once. "sendTo": the names from the steps that the user wants messages sent to.
+- Chute shows the plan to the user; do not ask with ask_user. New e-mail cannot start an automation yet: say so.
 
 Speed:
 - Write "summary" first. Each action is carried out as soon as you have written it, in order.

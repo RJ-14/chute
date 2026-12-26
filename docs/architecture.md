@@ -144,7 +144,13 @@ flowchart LR
 
 ---
 
-## 6. Frontend Component Architecture
+## 6. Automations (`src/main/automation/`, `src/shared/automation.ts`)
+
+`AutomationService` is the only entrance. `Scheduler` compares the clock with the list once a second and stores every start on disk before it happens, so a shutdown cannot repeat after a restart. `Signals` watches idle time, apps, files, power and network, and only what an automation needs. `Runner` does the steps, one automation at a time, behind the user's own tasks; a run that waited more than an hour past its time is reported instead of done, and nothing can steer a running automation. Its tasks go through the same `SessionOrchestrator` and `RuleBook` as everything else. Models only fill in the structured `automate` action: dates are calculated by Chute, and anything that acts becomes a proposal the user has to accept. Answers to questions are in the `journal` table and reach a model only when the user's own words ask for them.
+
+---
+
+## 7. Frontend Component Architecture
 
 - **`HudApp`** (Always-on-top compact floating bar, draggable, frameless):
   - `ModeSelectorPill` — 3-way segmented control (`Hybrid Turbo`, `Live Stream`, `Fast-Path`) with live latency badge

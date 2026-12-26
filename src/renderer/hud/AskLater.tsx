@@ -2,29 +2,34 @@ import React from 'react';
 import { usePermissions } from '../components/usePermissions';
 import { RunView, useChuteStore } from '../store/useChuteStore';
 
-type Later = 'model' | 'access' | 'act';
+type Later = 'model' | 'access' | 'act' | 'startup';
 
 /** The task the last question belonged to: one question per task is enough. */
 let answeredFor: RunView | null | undefined;
 
+const HOURS_3 = 3 * 60 * 60_000;
+
 /** The one thing worth asking now, if any. Never while typing or working, never again after "Not now". */
 export function useAskLater(typing: boolean): Later | null {
-  const { settings, run, status, pendingQuestion, expandedPanel, modelWorks } = useChuteStore();
+  const { settings, run, status, pendingQuestion, expandedPanel, modelWorks, automations, proposals, cards } = useChuteStore();
   const permissions = usePermissions();
   const busy = status === 'thinking' || status === 'acting';
-  if (typing || busy || pendingQuestion || expandedPanel !== 'none' || run?.outcome?.suggestion) return null;
+  if (typing || busy || pendingQuestion || proposals.length > 0 || cards.length > 0 || expandedPanel !== 'none' || run?.outcome?.suggestion) return null;
   if (answeredFor !== undefined && answeredFor === run) return null;
   const open = (what: Later) => !settings.askedLater.includes(what);
   if (modelWorks === false && open('model')) return 'model';
   // The tour has the floor.
-  if (!run || settings.tour === 'new') return null;
+  if (settings.tour === 'new') return null;
+  const lasting = automations.some((a) => a.state === 'on' && (!a.oneTime || (a.nextAt ?? 0) - Date.now() > HOURS_3));
+  if (lasting && !settings.launchAtStartup && open('startup')) return 'startup';
+  if (!run) return null;
   if (permissions?.required && !(permissions.accessibility && permissions.screen) && open('access')) return 'access';
   if (settings.dryRun && run.outcome?.dryRun && open('act')) return 'act';
   return null;
 }
 
 export const AskLater: React.FC<{ what: Later }> = ({ what }) => {
-  const { settings, run, updateSettings, sendCommand, openAt } = useChuteStore();
+  const { settings, run, updateSettings, sendCommand, openAt, setLaunchAtStartup } = useChuteStore();
   const permissions = usePermissions();
   const answered = () => {
     answeredFor = run;
@@ -60,6 +65,22 @@ export const AskLater: React.FC<{ what: Later }> = ({ what }) => {
           {settingsButton('accessibility', 'Accessibility')}
           {settingsButton('screen', 'Screen Recording')}
         </>
+      ),
+    },
+    startup: {
+      question: 'Start Chute with the computer?',
+      note: 'What you planned only happens while Chute is running.',
+      yes: (
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={() => {
+            answered();
+            void setLaunchAtStartup(true);
+          }}
+        >
+          Yes
+        </button>
       ),
     },
     act: {

@@ -13,6 +13,7 @@ import { SetupCard } from '../hud/SetupCard';
 import { openPage } from '../openPage';
 import { PanelId, useChuteStore } from '../store/useChuteStore';
 import type { Stop } from './Descent';
+import { answerStops, automationStops } from './automations';
 import { KeysPanel } from './KeysPanel';
 import { ScreenPanel } from './ScreenPanel';
 
@@ -308,6 +309,7 @@ function known(s: Store): Subject {
     stops: [
       ...(general.length ? [about('general', 'You and your work', general)] : []),
       ...apps.map((app) => about(`app:${app}`, app, s.memories.filter((m) => m.appScope === app))),
+      ...answerStops(s),
       { id: 'add', title: 'Add something', note: 'Or just say “remember that…”', body: <NewFact /> },
     ],
   };
@@ -481,7 +483,7 @@ function computer(s: Store): Subject {
 export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Subject {
   const s = useChuteStore();
   const [keyFor, setKeyFor] = useState<ProviderId | undefined>();
-  const { refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp } = s;
+  const { refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp, loadAnswers } = s;
   useEffect(() => {
     if (panel === 'thinking') void refreshLocalModels();
     if (panel === 'computer') {
@@ -489,7 +491,8 @@ export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Su
       void refreshNerdStats();
     }
     if (panel === 'tools') void refreshMcp();
-  }, [panel, refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp]);
+    if (panel === 'known') void loadAnswers();
+  }, [panel, loadAnswers, refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp]);
 
   switch (panel) {
     case 'did':
@@ -498,6 +501,8 @@ export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Su
       return skills(s);
     case 'known':
       return known(s);
+    case 'automations':
+      return { title: 'Automations', empty: 'Say “remind me in an hour” or “every day at 20:00, ask how I feel”.', stops: automationStops(s) };
     case 'tools':
       return tools(s);
     case 'thinking':

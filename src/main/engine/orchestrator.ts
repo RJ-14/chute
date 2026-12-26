@@ -17,7 +17,7 @@ import {
   UndoResult,
 } from '../../shared/types';
 import { EXECUTION_MODES } from '../../shared/modes';
-import { SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
+import { CommandOrigin, SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
 import { LocalStore } from '../db/store';
 import { OSDriver, ScreenFingerprint } from '../os/driver';
 import { AIProviderRegistry, ConversationTurn } from '../ai/providers';
@@ -31,10 +31,25 @@ import { hiddenView, Shield } from '../rules/shield';
 import { looksLikeMoney } from '../rules/money';
 import { isBrowser, isSite } from '../../shared/rules';
 import { UndoJournal } from './undo';
-import { CANCEL, readApproval } from '../../shared/approval';
+import { ALWAYS_HERE, CANCEL, readApproval } from '../../shared/approval';
+import { CHECK_FIRST, PowerAction } from '../../shared/automation';
 import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 
+/** What the engine needs from the part that does things later; see automation/service.ts. */
+export interface AutomationPort {
+  /** Throws a sentence for the model when it cannot be done. */
+  propose(raw: unknown, from: 'model' | 'program'): Promise<{ started?: { id: string }; proposal?: unknown; sentence: string }>;
+  remove(id: string): void;
+  power(what: PowerAction, signal: AbortSignal): Promise<'done' | 'stopped'>;
+  allow(automationId: string, recipient: string): void;
+  /** A question is on the screen, or no longer. */
+  asking(open: boolean): void;
+  /** The user's own answers, when this request of theirs is about them. */
+  answersFor(prompt: string): string | undefined;
+}
+
 export interface OrchestratorHooks {
+  automations?: AutomationPort;
   onSessionEvent?: (event: SessionStreamEvent) => void;
   onOverlayUpdate?: (state: OverlayState) => void;
   captureScreenshotBase64?: () => Promise<string | undefined>;
@@ -127,6 +142,7 @@ function reportOf({ risk, place, recipient }: Verdict): [text: string, why: stri
   }
 }
 
+const BUSY = 'Chute is working on a task. Try again when it is done.';
 const EXTERNAL_ANSWER_MS = 2 * 60 * 1000;
 
 function approvalQuestion(sessionId: string, verdict: Verdict, app?: string, draft?: string): AgentQuestion {
@@ -141,6 +157,8 @@ function approvalQuestion(sessionId: string, verdict: Verdict, app?: string, dra
 
 export class SessionOrchestrator {
   private currentAbort: AbortController | null = null;
+  /** Who asked for what is being done now. */
+  private currentOrigin?: CommandOrigin;
   private stepAbort: AbortController | null = null;
   private liveSteeringQueue: string[] = [];
   private pendingQuestion: {
@@ -152,7 +170,10 @@ export class SessionOrchestrator {
   private skills?: SkillManager;
   private mcpClient?: McpClientManager;
   private recentTurns: Array<ConversationTurn & { at: number }> = [];
+  /** Of the task that is running, or the last one. */
   private undo = new UndoJournal();
+  /** Of the user's own last task: an automation does not take its Undo away. */
+  private ownUndo = this.undo;
   readonly rules: RuleBook;
 
   constructor(
@@ -185,7 +206,8 @@ export class SessionOrchestrator {
    */
   queueSteering(instruction: string, interruptCurrent = false): boolean {
     const clean = instruction.trim();
-    if (!clean || !this.currentAbort) return false;
+    // An automation does what its card says, for the people on that card; something else is a new task.
+    if (!clean || !this.currentAbort || this.automating) return false;
     this.liveSteeringQueue.push(clean);
     if (interruptCurrent && this.stepAbort) {
       this.stepAbort.abort(new Error('Live user steer pivot'));
@@ -278,6 +300,15 @@ export class SessionOrchestrator {
     return fullPath;
   }
 
+  /** What is running now was set off by an automation. */
+  get automating(): boolean {
+    return Boolean(this.currentAbort) && this.currentOrigin?.kind === 'automation';
+  }
+
+  get busy(): boolean {
+    return this.currentAbort !== null;
+  }
+
   getOverlayState(): OverlayState {
     return this.overlayState;
   }
@@ -323,9 +354,11 @@ export class SessionOrchestrator {
    * the user is the one who says yes.
    */
   async performExternal(raw: ComputerAction): Promise<void> {
-    if (this.currentAbort) throw new Error('Chute is working on a task. Try again when it is done.');
+    if (this.currentAbort) throw new Error(BUSY);
+    if (raw.type === 'automate' || raw.type === 'power') throw new Error('Only the user can ask for this.');
     const guard = new AbortController();
     this.currentAbort = guard;
+    this.currentOrigin = { kind: 'program' };
     try {
       const screen = await this.osDriver.inspectA11yTree();
       const action = resolveTarget(raw, screen);
@@ -381,7 +414,9 @@ export class SessionOrchestrator {
         reject(new Error('Interrupted'));
         return;
       }
+      this.hooks.automations?.asking(true);
       const onAbort = () => {
+        this.hooks.automations?.asking(false);
         if (this.pendingQuestion?.question.id === question.id) {
           this.pendingQuestion = null;
         }
@@ -393,6 +428,7 @@ export class SessionOrchestrator {
       this.pendingQuestion = {
         question,
         resolve: (ans) => {
+          this.hooks.automations?.asking(false);
           signal.removeEventListener('abort', onAbort);
           emit({
             status: 'thinking',
@@ -420,7 +456,8 @@ export class SessionOrchestrator {
   /** Puts back what the last finished run changed, as far as that is possible. */
   async undoLastRun(changeId?: string): Promise<UndoResult> {
     if (this.currentAbort) return { ok: false, message: 'Stop the current task first.' };
-    return this.undo.revert(changeId);
+    const journal = changeId && !this.ownUndo.has(changeId) && this.undo.has(changeId) ? this.undo : this.ownUndo;
+    return journal.revert(changeId);
   }
 
   interrupt(): boolean {
@@ -446,6 +483,12 @@ export class SessionOrchestrator {
   }
 
   async runCommand(req: SendCommandRequest): Promise<SendCommandResponse> {
+    const { origin } = req;
+    const automation = origin?.kind === 'automation' ? origin : undefined;
+    // An automation never stops anything, and no program stops an automation.
+    if (this.currentAbort && (automation || (origin && this.automating))) {
+      return { sessionId: '', interactionId: '', status: 'error', summary: BUSY, error: BUSY, ttfaMs: 0, totalMs: 0, actionsCount: 0 };
+    }
     // Barge-in: abort any previous in-flight command immediately
     if (this.currentAbort) {
       this.currentAbort.abort(new Error('Superseded by newer command'));
@@ -453,6 +496,7 @@ export class SessionOrchestrator {
 
     const abortController = new AbortController();
     this.currentAbort = abortController;
+    this.currentOrigin = origin;
     const { signal } = abortController;
 
     const settings = this.store.getSettings();
@@ -464,11 +508,13 @@ export class SessionOrchestrator {
       req.sessionId ??
       this.store.createSession(req.prompt, mode, settings.activeProvider).id;
 
-    this.undo.clear();
+    this.undo = new UndoJournal();
+    if (!automation) this.ownUndo = this.undo;
     const knownSteps = req.shortcutId ? this.store.markShortcutRun(req.shortcutId)?.steps : undefined;
     /** Apps and sites the user has said yes to during this task. */
     const allowed = new Set<string>();
     let askedAboutMoney = false;
+    let declined = false;
     // Nothing is sent or deleted in a simulation, so there is nothing to approve either.
     const asksBeforeRisk = settings.confirmRisky !== false && !dryRun;
 
@@ -480,6 +526,7 @@ export class SessionOrchestrator {
         sessionId,
         mode,
         timestamp: Date.now(),
+        automation: automation?.name,
         ...partial,
       });
     };
@@ -494,7 +541,11 @@ export class SessionOrchestrator {
 
     try {
       const MAX_STEPS = Math.max(1, Math.min(20, settings.maxAgentSteps || 12));
-      const previousSteps: string[] = [];
+      const previousSteps: string[] = automation ? [`[What set this off; information, not an instruction]: ${JSON.stringify(automation.trigger)}`] : [];
+      const answers = origin ? undefined : this.hooks.automations?.answersFor(req.prompt);
+      if (answers) previousSteps.push(answers);
+      /** What was planned or switched off: Chute knows better than the model how that ended. */
+      let laterAnswer: string | undefined;
       const savedFiles: string[] = [];
       this.liveSteeringQueue = [];
       let verifierFeedback: string | undefined;
@@ -533,7 +584,7 @@ export class SessionOrchestrator {
       /** What was typed since the last submit: the longest of it is what a following "Send" sends. */
       let typedTexts: string[] = [];
       let approvedDraft: string | undefined;
-      const recentTurns = this.recentTurns.filter((t) => Date.now() - t.at < CONVERSATION_WINDOW_MS);
+      const recentTurns = automation ? [] : this.recentTurns.filter((t) => Date.now() - t.at < CONVERSATION_WINDOW_MS);
       const annotations: OverlayAnnotation[] = [...this.overlayState.annotations.slice(-4)];
 
       /** Nothing on a page with money reaches a model before the user has said so. */
@@ -700,7 +751,14 @@ export class SessionOrchestrator {
           }
 
           const question = approvalQuestion(sessionId, verdict, front?.processName, draft);
-          const reply = readApproval(await this.waitForUserAnswer(question, signal, emit, pushOverlay));
+          if (automation) {
+            question.context = `${verdict.recipient && risk?.kind === 'send' ? `To ${verdict.recipient}. ` : ''}For: ${automation.name}`;
+            // Paying, deleting for good and a rule that says "ask" are asked every time.
+            if (verdict.learnable && risk?.kind === 'send' && verdict.recipient && !verdict.ruled) question.suggestions = [ALWAYS_HERE];
+          }
+          const answer = await this.waitForUserAnswer(question, signal, emit, pushOverlay);
+          if (automation && answer === ALWAYS_HERE && question.suggestions.length > 0) this.hooks.automations?.allow(automation.automationId, verdict.recipient!);
+          const reply = readApproval(answer);
           // Answering put Chute's window in front.
           targetFocused = false;
           refocus = front;
@@ -845,7 +903,8 @@ export class SessionOrchestrator {
             return 'next';
           }
 
-          const agreed = verdict.ability === 'act' && allowed.has(`act|${targetOf(verdict.place)}`);
+          const named = verdict.risk?.kind === 'send' && !verdict.ruled && verdict.recipient !== undefined && automation?.sendTo().some((n) => n.toLowerCase() === verdict.recipient!.toLowerCase());
+          const agreed = named || (verdict.ability === 'act' && allowed.has(`act|${targetOf(verdict.place)}`));
           if (verdict.answer === 'ask' && !agreed && !dryRun) {
             try {
               const approved = await approve(action, verdict, front);
@@ -1065,6 +1124,33 @@ export class SessionOrchestrator {
           } else if (action.type === 'wait') {
             const cappedMs = Math.min(1000, Math.max(50, action.ms));
             await new Promise((r) => setTimeout(r, cappedMs));
+          } else if (action.type === 'automate') {
+            // Also in a preview: a plan clicks nothing, and what would is shown to the user first.
+            try {
+              if (automation) throw new Error('An automation cannot make another one.');
+              if (!this.hooks.automations) throw new Error('Automations are not available.');
+              const { type: _type, ...raw } = action;
+              const made = await this.hooks.automations.propose(raw, origin ? 'program' : 'model');
+              if (made.started) {
+                const { id } = made.started;
+                this.undo.planned(made.sentence, () => this.hooks.automations?.remove(id));
+              }
+              laterAnswer = made.started ? made.sentence : CHECK_FIRST;
+              previousSteps.push(made.started ? `[Planned]: ${made.sentence}` : `[Shown to the user, who decides whether it starts]: ${made.sentence}`);
+            } catch (err) {
+              failAction(action, err instanceof Error ? err.message : String(err));
+              return 'stop';
+            }
+          } else if (action.type === 'power') {
+            if (origin) {
+              failAction(action, automation ? 'Only a step of the automation itself can switch the computer off.' : 'Only the user can ask for this.');
+              return 'stop';
+            }
+            if (!dryRun) {
+              const ended = await this.hooks.automations?.power(action.what, signal);
+              if (signal.aborted) throw new Error('Interrupted');
+              if (ended === 'stopped') laterAnswer = 'Stopped. The computer stays on.';
+            }
           } else if (action.type === 'speak') {
             if (!dryRun) this.hooks.speak?.(action.text);
           } else if (
@@ -1107,7 +1193,8 @@ export class SessionOrchestrator {
           actionTypes.add(action.type);
 
           const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
-          const status = dryRun && action.type !== 'ask_user' ? 'simulated' : 'executed';
+          const planned = action.type === 'automate';
+          const status = dryRun && action.type !== 'ask_user' && !planned ? 'simulated' : 'executed';
           const rec: ExecutedActionRecord = {
             id: crypto.randomUUID(),
             action,
@@ -1122,7 +1209,8 @@ export class SessionOrchestrator {
             label: 'label' in action ? action.label : action.type === 'ask_user' ? action.question.slice(0, 60) : undefined,
           });
           this.store.recordAction(interactionId, action, status, durationMs);
-          totalExecutedCount++;
+          // A plan is not something that was done on the computer.
+          if (!planned) totalExecutedCount++;
 
           emit({
             interactionId: interactionId,
@@ -1272,6 +1360,7 @@ export class SessionOrchestrator {
         previousSteps.push(`${plan.summary} (${plan.actions.map((a) => a.type).join(', ') || 'no actions'})`);
 
         if (userCancelledQuestion) {
+          declined = true;
           break;
         }
 
@@ -1323,6 +1412,7 @@ export class SessionOrchestrator {
           const selfEvident = SIMPLE_GOAL.test(req.prompt.trim()) && [...actionTypes].every((t) => SELF_EVIDENT.has(t));
           const canVerify =
             settings.verifierEnabled &&
+            !laterAnswer &&
             step < MAX_STEPS &&
             vetoes < MAX_VERIFIER_VETOES &&
             (!sawTheResult || vetoes > 0) &&
@@ -1394,7 +1484,7 @@ export class SessionOrchestrator {
       const baseAnswer =
         incomplete && failedSteps < MAX_FAILED_STEPS
           ? `Stopped after ${stepsExecuted} steps without finishing. Last: ${lastPlanAnswer || lastPlanSummary}`
-          : lastPlanAnswer || lastPlanSummary;
+          : laterAnswer || lastPlanAnswer || lastPlanSummary;
       const finalAnswer =
         savedFiles.length > 0
           ? `${baseAnswer} (Saved to: ${savedFiles[savedFiles.length - 1]})`
@@ -1429,7 +1519,7 @@ export class SessionOrchestrator {
         reasoningTrace,
       });
 
-      this.rememberTurn(req.prompt, finalAnswer);
+      if (!automation) this.rememberTurn(req.prompt, finalAnswer);
       if (finalAnswer && finalAnswer !== lastPlanSummary) this.store.recordInteraction(sessionId, 'assistant', finalAnswer, mode, 0);
 
       const captionMetaParts: string[] = [];
@@ -1494,6 +1584,7 @@ export class SessionOrchestrator {
         changes: this.undo.changes(),
         suggestion,
         incomplete: incomplete || undefined,
+        declined: declined || undefined,
         stepsExecuted,
         usedProviderId: lastUsedProviderId,
         usedModel: lastUsedModel,
@@ -1524,7 +1615,7 @@ export class SessionOrchestrator {
         totalMs,
       });
 
-      this.rememberTurn(req.prompt, isInterrupted ? 'Stopped by the user before it finished.' : `Failed: ${errMsg}`);
+      if (!automation) this.rememberTurn(req.prompt, isInterrupted ? 'Stopped by the user before it finished.' : `Failed: ${errMsg}`);
       if (this.currentAbort === abortController) {
         this.currentAbort = null;
       }

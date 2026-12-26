@@ -42,6 +42,7 @@ import {
   UpdateState,
 } from './types';
 
+import { AutomationState, Draft, JournalEntry } from './automation';
 import { AppRule, RuleInput, RuleSuggestion } from './rules';
 
 export const IPC_CHANNELS = {
@@ -55,6 +56,17 @@ export const IPC_CHANNELS = {
   RULES_SAVE: 'chute:rules:save',
   RULES_REMOVE: 'chute:rules:remove',
   RULES_SUGGESTION: 'chute:rules:suggestion',
+  AUTOMATIONS_STATE: 'chute:automations:state',
+  AUTOMATIONS_PROPOSE: 'chute:automations:propose',
+  AUTOMATIONS_ACCEPT: 'chute:automations:accept',
+  AUTOMATIONS_REFUSE: 'chute:automations:refuse',
+  AUTOMATIONS_CHANGE: 'chute:automations:change',
+  AUTOMATIONS_ACTION: 'chute:automations:action',
+  AUTOMATIONS_ANSWER: 'chute:automations:answer',
+  AUTOMATIONS_JOURNAL: 'chute:automations:journal',
+  AUTOMATIONS_FORGET: 'chute:automations:forget',
+  AUTOMATIONS_BATTERY: 'chute:automations:battery',
+  AUTOMATIONS_CHANGED: 'chute:automations:changed',
   SHORTCUTS_LIST: 'chute:shortcuts:list',
   SHORTCUTS_SAVE: 'chute:shortcuts:save',
   SHORTCUTS_DELETE: 'chute:shortcuts:delete',
@@ -138,13 +150,22 @@ export interface SendCommandRequest {
   screenshotBase64?: string;
   dryRun?: boolean;
   shortcutId?: string;
+  /** Who asks, when it is not the user. */
+  origin?: CommandOrigin;
 }
+
+export type CommandOrigin =
+  | { kind: 'program' }
+  /** `trigger`: what set it off. `sendTo`: who it may write to without asking, as it is now. */
+  | { kind: 'automation'; automationId: string; name: string; trigger: string; sendTo: () => string[] };
 
 export interface SendCommandResponse {
   sessionId: string;
   interactionId: string;
   status: 'completed' | 'interrupted' | 'error';
   summary: string;
+  /** The user answered no, and it stopped there. */
+  declined?: boolean;
   answerText?: string;
   ttfaMs: number;
   totalMs: number;
@@ -176,6 +197,8 @@ export interface ConfigureProviderRequest {
   baseUrl?: string;
 }
 
+export type AutomationAction = 'on' | 'paused' | 'run' | 'remove';
+
 export interface ChuteBridgeAPI {
   sendCommand: (req: SendCommandRequest) => Promise<SendCommandResponse>;
   steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<{ ok: boolean; queued: boolean }>;
@@ -188,6 +211,19 @@ export interface ChuteBridgeAPI {
   saveRule: (rule: RuleInput) => Promise<AppRule[]>;
   removeRule: (id: string) => Promise<AppRule[]>;
   answerRuleSuggestion: (id: string, yes: boolean) => Promise<AppRule[]>;
+  getAutomations: () => Promise<AutomationState>;
+  /** Starts it when it only tells or asks something; otherwise it becomes a proposal. `error` says why not. */
+  proposeAutomation: (draft: Draft) => Promise<{ startedId?: string; error?: string }>;
+  acceptAutomation: (proposalId: string, draft: Draft) => Promise<{ error?: string }>;
+  refuseAutomation: (proposalId: string) => Promise<void>;
+  changeAutomation: (id: string, draft: Draft) => Promise<{ error?: string }>;
+  automationAction: (id: string, action: AutomationAction) => Promise<void>;
+  answerCard: (cardId: string, value: string) => Promise<void>;
+  /** The user's answers to questions of automations, newest first. */
+  listAnswers: () => Promise<JournalEntry[]>;
+  removeAnswers: (ids: string[]) => Promise<JournalEntry[]>;
+  /** Only a page can see the battery level. */
+  reportBattery: (percent: number) => void;
   listShortcuts: () => Promise<TaskShortcut[]>;
   /** Saves a finished run under a name; a shortcut with the same name is replaced. */
   saveShortcut: (req: { name: string; sessionId: string; prompt: string }) => Promise<TaskShortcut[]>;
@@ -281,6 +317,7 @@ export interface ChuteBridgeAPI {
   onOverlayUpdate: (cb: (state: OverlayState) => void) => () => void;
   onLocalModelProgress: (cb: (progress: LocalModelDownloadProgress) => void) => () => void;
   onUpdateStatus: (cb: (state: UpdateState) => void) => () => void;
+  onAutomationsChanged: (cb: (state: AutomationState) => void) => () => void;
   onSettingsUpdated: (cb: (settings: AppSettings) => void) => () => void;
 }
 

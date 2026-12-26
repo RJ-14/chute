@@ -83,6 +83,8 @@ function getSqlJs(): Promise<SqlJsStatic> {
   return sqlJsPromise!;
 }
 
+export type RecordTable = 'automations' | 'automation_runs' | 'journal';
+
 export class LocalStore {
   private db!: Database;
   private dbPath: string | null;
@@ -221,6 +223,29 @@ export class LocalStore {
         updated_at INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS automations (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        json TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS automation_runs (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        json TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS journal (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        json TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_automation_runs_owner
+        ON automation_runs(owner, at DESC);
       CREATE INDEX IF NOT EXISTS idx_interactions_session_created
         ON interactions(session_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_actions_interaction
@@ -356,6 +381,30 @@ export class LocalStore {
       [key, JSON.stringify(value), Date.now()],
     );
     this.persist();
+  }
+
+  /** Newest first; `owner` is the automation a run or answer belongs to. */
+  listRecords<T>(table: RecordTable, owner?: string): T[] {
+    const stmt = this.db.prepare(`SELECT json FROM ${table} ${owner === undefined ? '' : 'WHERE owner = ?'} ORDER BY at DESC, rowid DESC`);
+    if (owner !== undefined) stmt.bind([owner]);
+    const rows: T[] = [];
+    while (stmt.step()) rows.push(JSON.parse(String((stmt.getAsObject() as { json: string }).json)) as T);
+    stmt.free();
+    return rows;
+  }
+
+  putRecord(table: RecordTable, record: { id: string }, owner: string, at: number): void {
+    this.db.run(
+      `INSERT INTO ${table} (id, owner, at, json) VALUES (?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET owner = excluded.owner, at = excluded.at, json = excluded.json`,
+      [record.id, owner, at, JSON.stringify(record)],
+    );
+    this.persist();
+  }
+
+  dropRecords(table: RecordTable, ids: string[]): void {
+    for (const id of ids) this.db.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
+    if (ids.length) this.persist();
   }
 
   listShortcuts(): TaskShortcut[] {

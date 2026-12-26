@@ -1,5 +1,7 @@
 /** Answers the approval card sends back; anything else the user says is treated as a correction. */
 export const APPROVE = '__approve__';
+/** Yes, and from now on also without asking, for this recipient in this automation. */
+export const ALWAYS_HERE = 'Always in this automation';
 export const CANCEL = '__cancel__';
 export const EDIT_PREFIX = '__edit__:';
 
@@ -8,7 +10,7 @@ export type ApprovalReply = { kind: 'approve' } | { kind: 'cancel' } | { kind: '
 /** Understands both the buttons and a spoken or typed yes or no. */
 export function readApproval(answer: string): ApprovalReply {
   const text = answer.trim();
-  if (text === APPROVE) return { kind: 'approve' };
+  if (text === APPROVE || text === ALWAYS_HERE) return { kind: 'approve' };
   if (text === CANCEL) return { kind: 'cancel' };
   if (text.startsWith(EDIT_PREFIX)) return { kind: 'edit', text: text.slice(EDIT_PREFIX.length) };
   const bare = text.toLowerCase().replace(/[.!,]+/g, ' ').replace(/\s+/g, ' ').trim();
