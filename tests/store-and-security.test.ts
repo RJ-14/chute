@@ -51,7 +51,7 @@ describe('LocalStore (SQLite)', () => {
 });
 
 describe('SecretVault', () => {
-  it('encrypts secrets on disk and decrypts them cleanly', () => {
+  it('encrypts secrets on disk and decrypts them cleanly', async () => {
     const vaultPath = path.join(os.tmpdir(), `chute-vault-${Date.now()}.json`);
     tempFiles.push(vaultPath);
 
@@ -59,12 +59,73 @@ describe('SecretVault', () => {
     v1.setSecret('apiKey:gemini-live', 'sk-secret-test-value');
     expect(v1.hasSecret('apiKey:gemini-live')).toBe(true);
 
+    await v1.flush();
     // Ensure plaintext is never written to disk
     const rawOnDisk = fs.readFileSync(vaultPath, 'utf8');
     expect(rawOnDisk).not.toContain('sk-secret-test-value');
 
     const v2 = new SecretVault(vaultPath);
+    await v2.load();
     expect(v2.getSecret('apiKey:gemini-live')).toBe('sk-secret-test-value');
+  });
+
+  /** The system's encryption: here only the wrong way round, and sometimes locked. */
+  const system = { locked: false, isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (t: string) => Buffer.from([...t].reverse().join('')), decryptStringAsync: async (b: Buffer) => {
+    if (system.locked) throw new Error('locked');
+    return { result: [...b.toString()].reverse().join(''), shouldReEncrypt: false };
+  } };
+  const open = async (file: string) => {
+    const v = new SecretVault(file, system);
+    await v.load();
+    return v;
+  };
+  const file = () => {
+    const f = path.join(os.tmpdir(), `chute-vault-${Math.random()}.json`);
+    tempFiles.push(f);
+    return f;
+  };
+
+  it('keeps every one of several quick changes, the last one of each', async () => {
+    const f = file();
+    const v = await open(f);
+    v.setSecret('a', 'one');
+    v.setSecret('b', 'two');
+    v.setSecret('a', 'three');
+    v.setSecret('c', 'four');
+    v.deleteSecret('c');
+    await v.flush();
+    const again = await open(f);
+    expect(['a', 'b', 'c'].map((k) => again.getSecret(k))).toEqual(['three', 'two', undefined]);
+  });
+
+  it('says so when a key could not be saved', async () => {
+    const f = file();
+    const v = new SecretVault(f, { ...system, encryptStringAsync: async () => { throw new Error('no keychain'); } });
+    v.setSecret('a', 'one');
+    await expect(v.flush()).rejects.toThrow('no keychain');
+    await v.flush();
+  });
+
+  it.each(['null', '[]', '{"a":1}', 'x'])('starts with a file that holds %s', async (text) => {
+    const f = file();
+    fs.writeFileSync(f, text);
+    expect((await open(f)).hasSecret('a')).toBe(false);
+  });
+
+  it('does not lose keys while the system keeps them locked', async () => {
+    const f = file();
+    const v = await open(f);
+    v.setSecret('a', 'one');
+    v.setSecret('b', 'two');
+    await v.flush();
+    system.locked = true;
+    const shut = await open(f);
+    expect(shut.hasSecret('a')).toBe(false);
+    shut.setSecret('b', 'new');
+    await shut.flush();
+    system.locked = false;
+    const again = await open(f);
+    expect([again.getSecret('a'), again.getSecret('b')]).toEqual(['one', 'new']);
   });
 });
 

@@ -634,6 +634,12 @@ export interface AppSettings {
   launchAtStartup: boolean;
   mcpServerEnabled: boolean;
   mcpServerPort: number;
+  /** The vault locks after this many minutes without use. */
+  vaultLockMinutes: number;
+  /** False between getting a recovery code and showing that it was written down. */
+  vaultCodeKept: boolean;
+  /** The vault opened an older copy, from then, and the user has not looked yet. */
+  vaultRestoredFrom: number | null;
 }
 
 export type UpdateStatusKind =

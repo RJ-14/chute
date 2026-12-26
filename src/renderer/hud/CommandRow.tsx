@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ArrowUp, GripVertical, Menu, Mic, Square, VolumeX, X } from 'lucide-react';
 import { VoiceTranscript } from '../components/VoiceTranscript';
 import { PanelKeys } from '../panels/Panel';
-import { readLine, useChuteStore } from '../store/useChuteStore';
+import { readLine, useChuteStore, vaultWaits } from '../store/useChuteStore';
 
 interface CommandRowProps {
   input: string;
@@ -20,7 +20,7 @@ interface CommandRowProps {
 export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps, panelKeys, enterLabel }) => {
   const {
     settings, status, statusMessage, run, shortcuts, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel, automations,
-    updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, updateSettings, installUpdateNow,
+    updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, updateSettings, installUpdateNow, vault, vaultStep,
   } = useChuteStore();
   const [noting, setNoting] = useState(false);
   const busy = status === 'thinking' || status === 'acting';
@@ -29,10 +29,18 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
   const voice = isListeningVoice || Boolean(voiceTranscript) || Boolean(voiceNotice);
   const typing = !busy || noting;
 
+  /** What is typed while the vault waits for its password may be that password. */
+  const mayBeSecret = (text: string) => {
+    if (!vaultWaits({ expandedPanel, vault, vaultStep }) || (!busy && readLine(text, { settings, shortcuts, automations }).kind !== 'task')) return false;
+    setInput('');
+    useChuteStore.setState({ notice: { text: 'Close Accounts first to start a task. What you typed was not sent.' } });
+    return true;
+  };
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if (!text) return;
+    if (!text || mayBeSecret(text)) return;
     setNoting(false);
     if (!busy && enterLabel) {
       panelKeys.current.enter?.();
@@ -45,7 +53,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
   };
   const startTask = () => {
     const text = input.trim();
-    if (!text) return;
+    if (!text || mayBeSecret(text)) return;
     setInput('');
     setExpandedPanel('none');
     void sendCommand(text);
@@ -120,6 +128,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
                     className="btn-quiet"
                     title="Drop the current step and do this instead"
                     onClick={() => {
+                      if (mayBeSecret(input)) return;
                       void steerSession(input, true);
                       setInput('');
                       setNoting(false);

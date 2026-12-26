@@ -24,7 +24,7 @@ export const HudApp: React.FC = () => {
   const {
     settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice, cards: said, proposals,
     hydrate, setHudLevel, setExpandedPanel, answerQuestion, interrupt,
-    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations,
+    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault,
   } = useChuteStore();
   const [input, setInput] = useState('');
   const [showSteps, setShowSteps] = useState(false);
@@ -50,14 +50,18 @@ export const HudApp: React.FC = () => {
       window.chute?.onLocalModelProgress(applyLocalModelProgress),
       window.chute?.onUpdateStatus?.(applyUpdateStatus),
       window.chute?.onAutomationsChanged?.(applyAutomations),
+      window.chute?.onVaultChanged?.(applyVault),
       window.chute?.onSettingsUpdated?.((s) => {
         applySettings(s);
         // Opened with the shortcut or from the menu: ready to type.
-        setTimeout(() => inputRef.current?.focus(), 50);
+        setTimeout(() => {
+          // Not away from something being written, and never away from a password.
+          if (!document.querySelector('[data-secret]') && !document.activeElement?.matches('.chute-panel input, .chute-panel textarea')) inputRef.current?.focus();
+        }, 50);
       }),
     ];
     return () => off.forEach((fn) => fn?.());
-  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations]);
+  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault]);
 
   // The window follows the height of the bar: at once when it grows, a moment later when it shrinks.
   useEffect(() => {

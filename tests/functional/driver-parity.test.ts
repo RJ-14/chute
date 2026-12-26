@@ -58,7 +58,7 @@ describe('Driver parity', () => {
     const { worker, sent } = fakeWorker();
     const mac = new MacOSDriver(worker);
     for (const a of ACTIONS) await mac.execute(a);
-    const ops = [...new Set(sent.map((s) => String(s.op))), 'inspect', 'fingerprint', 'permissions', 'windows', 'apps', 'awake'];
+    const ops = [...new Set(sent.map((s) => String(s.op))), 'inspect', 'fingerprint', 'permissions', 'windows', 'apps', 'awake', 'clipboard_secret', 'clipboard_clear'];
     for (const op of ops) {
       expect(read('macos/main.swift'), `macOS ${op}`).toContain(`case "${op}"`);
       expect(read('windows/worker.ps1'), `Windows ${op}`).toContain(`case "${op}"`);

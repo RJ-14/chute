@@ -43,6 +43,7 @@ import {
 } from './types';
 
 import { AutomationState, Draft, JournalEntry } from './automation';
+import { VaultAnswers, VaultReply, VaultRequest, VaultState } from './identity';
 import { AppRule, RuleInput, RuleSuggestion } from './rules';
 
 export const IPC_CHANNELS = {
@@ -67,6 +68,9 @@ export const IPC_CHANNELS = {
   AUTOMATIONS_FORGET: 'chute:automations:forget',
   AUTOMATIONS_BATTERY: 'chute:automations:battery',
   AUTOMATIONS_CHANGED: 'chute:automations:changed',
+  VAULT_ASK: 'chute:vault:ask',
+  VAULT_CHANGED: 'chute:vault:changed',
+  VAULT_ON_SCREEN: 'chute:vault:on-screen',
   SHORTCUTS_LIST: 'chute:shortcuts:list',
   SHORTCUTS_SAVE: 'chute:shortcuts:save',
   SHORTCUTS_DELETE: 'chute:shortcuts:delete',
@@ -224,6 +228,11 @@ export interface ChuteBridgeAPI {
   removeAnswers: (ids: string[]) => Promise<JournalEntry[]>;
   /** Only a page can see the battery level. */
   reportBattery: (percent: number) => void;
+  /** The vault answers itself, from its own process. A failure is a sentence for the user. */
+  vault: <R extends VaultRequest>(request: R) => Promise<VaultReply<R['do'] & keyof VaultAnswers>>;
+  /** While true, Chute's window is in nobody's screenshot. */
+  vaultOnScreen: (on: boolean) => void;
+  onVaultChanged: (cb: (state: VaultState) => void) => () => void;
   listShortcuts: () => Promise<TaskShortcut[]>;
   /** Saves a finished run under a name; a shortcut with the same name is replaced. */
   saveShortcut: (req: { name: string; sessionId: string; prompt: string }) => Promise<TaskShortcut[]>;

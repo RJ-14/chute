@@ -70,6 +70,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   launchAtStartup: false,
   mcpServerEnabled: false,
   mcpServerPort: 3847,
+  vaultLockMinutes: 10,
+  vaultCodeKept: true,
+  vaultRestoredFrom: null,
 };
 
 let sqlJsPromise: Promise<SqlJsStatic> | null = null;
