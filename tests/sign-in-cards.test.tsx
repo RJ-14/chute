@@ -201,6 +201,7 @@ describe('the cards for a new account', () => {
     useChuteStore.setState({ vault: { status: 'open' } });
     render(<HudApp />);
     act(() => state().openAt('accounts', ['people']));
+    await screen.findByLabelText('Call it');
     type('Call it', 'Personal');
     type('Email', 'not an address');
     enter('Email');

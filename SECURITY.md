@@ -27,6 +27,14 @@ It protects against someone who gets the file, another account on the computer, 
 - The first sign-in on a site or in an app is always asked. A wrong password is tried once. Other programs (MCP) cannot sign in, and automations only where you chose *Always here*.
 - Passwords typed in a browser are then in that browser: an extension or the site itself can read them.
 
+### Making Accounts
+
+- One account for each request, always asked, never by an automation or another program. The card shows every detail the site gets; a later page that wants more asks again. A page of another site gets nothing.
+- Details, passwords and codes go from the vault process to the page. Models see that an account was made, not for whom. What a page itself shows afterwards, such as your name, a model can see like anything else on the screen.
+- Chute does not solve or get around checks for robots. It gives them to the user.
+- The mailbox is read only while a sign-up waits for its confirmation, over TLS, without marking anything as read. A mail can only give a code, or a link to the very same site. An app password gives access to the whole mailbox, so it is kept in the vault like any other password.
+- On a Mac, reading a code from Messages needs Full Disk Access, which is a broad permission. Without it you type the code yourself.
+
 ## Reporting a Vulnerability
 
 Please report security issues via GitHub Security Advisories on the `RJ-14/chute` repository rather than opening a public issue.
