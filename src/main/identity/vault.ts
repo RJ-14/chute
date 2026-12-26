@@ -90,6 +90,8 @@ export class IdentityVault {
   private made: Made[] = [];
   private persons: Person[] = [];
   private boxes: Mailbox[] = [];
+  /** What a newer Chute kept here and this one does not know. */
+  private unknown: Record<string, unknown> = {};
   private restoredFrom?: number;
   private wrong = 0;
   /** By `ticks`, which nobody can set. */
@@ -139,7 +141,7 @@ export class IdentityVault {
       if (!sound(file.master, this.params) || !sound(file.recovery, this.params)) continue;
       const key = this.attempt(file, secret);
       try {
-        ({ items: this.items, made: this.made, persons: this.persons, boxes: this.boxes } = this.read(file, key));
+        ({ items: this.items, made: this.made, persons: this.persons, boxes: this.boxes, unknown: this.unknown } = this.read(file, key));
       } catch (err) {
         whole ??= err as Error;
         continue;
@@ -162,6 +164,7 @@ export class IdentityVault {
     this.made = [];
     this.persons = [];
     this.boxes = [];
+    this.unknown = {};
     this.restoredFrom = undefined;
   }
 
@@ -383,10 +386,10 @@ export class IdentityVault {
     throw new Say('That is not the right password.');
   }
 
-  private read(file: VaultFile, key: Buffer): { items: Map<string, Item>; made: Made[]; persons: Person[]; boxes: Mailbox[] } {
-    const { items: contents, made, people = [], mailboxes = [] } = JSON.parse(open(key, file.contents, `contents:${file.savedAt}`).toString()) as Contents;
+  private read(file: VaultFile, key: Buffer): { items: Map<string, Item>; made: Made[]; persons: Person[]; boxes: Mailbox[]; unknown: Record<string, unknown> } {
+    const { items: contents, made, people = [], mailboxes = [], ...unknown } = JSON.parse(open(key, file.contents, `contents:${file.savedAt}`).toString()) as Contents;
     if (contents.length !== Object.keys(file.items).length) throw new Error('Items are missing');
-    return { items: new Map(contents.map(([id, version]) => [id, JSON.parse(open(key, file.items[id] ?? '', boundTo(id, version)).toString()) as Item])), made, persons: people, boxes: mailboxes };
+    return { items: new Map(contents.map(([id, version]) => [id, JSON.parse(open(key, file.items[id] ?? '', boundTo(id, version)).toString()) as Item])), made, persons: people, boxes: mailboxes, unknown };
   }
 
   /** Nothing changes in memory unless it is on disk. */
@@ -409,7 +412,7 @@ export class IdentityVault {
     const known = new Map([...this.items.values()].map((i) => [i.id, i]));
     const items: Record<string, string> = {};
     for (const i of known.values()) items[i.id] = seal(key, JSON.stringify(i), boundTo(i.id, i.version));
-    const contents = seal(key, JSON.stringify({ items: [...known.values()].map((i) => [i.id, i.version]), made: this.made, people: this.persons, mailboxes: this.boxes } satisfies Contents), `contents:${savedAt}`);
+    const contents = seal(key, JSON.stringify({ ...this.unknown, items: [...known.values()].map((i) => [i.id, i.version]), made: this.made, people: this.persons, mailboxes: this.boxes } satisfies Contents), `contents:${savedAt}`);
     const next: VaultFile = { ...file, savedAt, contents, items };
     this.files.write(next, { rotate, aside: this.restoredFrom !== undefined });
     this.file = next;

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanOutgoing, sendWireRequest, setOutgoingFilter } from '../../src/main/ai/wire';
+import { failedSnapshot } from '../../src/main/os/snapshot';
 import { DOTS, Scrubber } from '../../src/main/identity/scrub';
 import { CODE_KEY, DONE, edit, home, password, SECRET, SIGN_IN, signInSim, text, web } from './signInSim';
 
@@ -51,6 +52,11 @@ describe('a filled-in password stays inside', () => {
     // "Show password" makes it an ordinary field.
     field.password = false;
     expect(await own.areas()).toEqual([{ x: field.x, y: field.y, width: 200, height: 30 }]);
+    const { inspectA11yTree } = desktop;
+    desktop.inspectA11yTree = async () => failedSnapshot('win32', new Error('timed out'), Date.now());
+    expect(await own.areas()).toBeNull();
+    desktop.inspectA11yTree = inspectA11yTree;
+    expect(await own.areas()).toHaveLength(1);
     client.scrub = async () => Promise.reject(new Error('late'));
     expect(await own.areas()).toBeNull();
   });

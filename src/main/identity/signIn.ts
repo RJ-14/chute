@@ -2,7 +2,8 @@ import { SIGN_IN_ANSWER } from '../../shared/approval';
 import { hostFrom, ItemView } from '../../shared/identity';
 import { FocusIdentity, IdentityField } from '../os/driver';
 import { Match, matching } from './match';
-import { between, Control, LOOK_EVERY, placeName, ROBOTS, SETTLE_MS, shapeOf, SignInDeps, SignInRequest, SignInResult, Stop, stop, Walk } from './pages';
+import { NEWS } from './form';
+import { addressOf, between, Control, LOOK_EVERY, placeName, ROBOTS, SETTLE_MS, shapeOf, SignInDeps, SignInRequest, SignInResult, Stop, stop, Walk } from './pages';
 import type { FillRequest } from './serve';
 
 export type { SignInDeps, SignInRequest, SignInResult } from './pages';
@@ -27,6 +28,13 @@ type Need =
   | { kind: 'username' | 'code'; field: IdentityField }
   | { kind: 'new' };
 
+/** The field above the password, or left of it. The order in which a program lists its fields says nothing about where they are. */
+function userField(fields: IdentityField[], secret: IdentityField): IdentityField | undefined {
+  const up = (f: IdentityField) => secret.bounds.y - f.bounds.y;
+  const fits = fields.filter((f) => f.kind !== 'password' && !SEARCH.test(f.name) && !NEWS.test(f.name) && (up(f) > 8 || (up(f) > -8 && f.bounds.x <= secret.bounds.x)) && up(f) < (NAME.test(f.name) ? 600 : 200));
+  return fits.reduce<IdentityField | undefined>((best, f) => (best && up(best) < up(f) ? best : f), undefined);
+}
+
 /** What this page asks for, from its fields. The words are only hints: where something may go was decided before. */
 export function needOf(fields: IdentityField[]): Need | undefined {
   const secret = fields.filter((f) => f.kind === 'password');
@@ -36,11 +44,10 @@ export function needOf(fields: IdentityField[]): Need | undefined {
   if (secret.length > 1) return { kind: 'new' };
   if (secret.length === 1) {
     if (secret[0] === coded) return { kind: 'code', field: coded };
-    const before = fields[fields.indexOf(secret[0]) - 1];
-    return { kind: 'password', field: secret[0], user: before && before !== coded && !SEARCH.test(before.name) ? before : undefined };
+    return { kind: 'password', field: secret[0], user: userField(fields.filter((f) => f !== coded), secret[0]) };
   }
   if (coded) return { kind: 'code', field: coded };
-  const plain = fields.filter((f) => !SEARCH.test(f.name));
+  const plain = fields.filter((f) => !SEARCH.test(f.name) && !NEWS.test(f.name));
   return plain.length === 1 && NAME.test(plain[0].name) ? { kind: 'username', field: plain[0] } : undefined;
 }
 
@@ -64,7 +71,8 @@ class Attempt extends Walk {
   private agreed = new Set<string>();
   /** Each kind once in one place, so a wrong password never locks an account. */
   private filled = new Set<string>();
-  private passwordGiven = false;
+  /** Where the password went, as soon as it did. */
+  private sentFrom?: string;
   private viaPressed = false;
 
   async go(): Promise<SignInResult> {
@@ -77,8 +85,14 @@ class Attempt extends Walk {
       if (!need && !button) {
         // Only a check for robots here: many pages one sees after signing in offer to make a passkey.
         const robots = (await this.userStep()) === ROBOTS;
-        if (!robots && this.passwordGiven && this.belongs(where)) {
+        if (!robots && this.sentFrom && this.belongs(where)) {
+          const again = await this.returns(where, this.sentFrom, (now) => !['username', undefined].includes(needOf(now.fields)?.kind));
+          if (again) {
+            where = again;
+            continue;
+          }
           await this.clear();
+          if (this.login!.unconfirmed) await this.deps.vault.confirmed(this.login!.id);
           return { ok: true, as: masked(this.login?.username) };
         }
         where = await this.nothingToFill(where);
@@ -171,6 +185,9 @@ class Attempt extends Walk {
       const typed = await this.deps.vault.fill({ id: login.id, field, ref: at.ref, hides: at.kind === 'password', where, enter });
       if (typed === 'stopped') throw stop('Something else came in front or the page changed while filling in, so Chute stopped.');
     };
+    const once = `${login.id}|${need.kind}|${placeName(where)}`;
+    if ((need.kind === 'password' || (need.kind === 'code' && login.hasCode)) && this.req.given.has(once)) throw stop(`This ${need.kind} was already given to ${placeName(where)} a moment ago, and the site asks for it again. Chute does not send it twice.`, 'stop');
+    this.req.given.add(once);
     this.filled.add(`${need.kind}|${placeName(where)}`);
     if (need.kind === 'username') {
       if (!login.username) throw stop('This login has no username.');
@@ -179,7 +196,7 @@ class Attempt extends Walk {
     if (need.kind === 'password') {
       if (!login.hasPassword) throw stop('This login has no password.');
       if (need.user?.empty && login.username) await put('username', need.user, false);
-      this.passwordGiven = true;
+      this.sentFrom = addressOf(where);
       return put('password', need.field, true);
     }
     if (login.hasCode) return put('code', need.field, true);

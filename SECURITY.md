@@ -24,15 +24,17 @@ It protects against someone who gets the file, another account on the computer, 
 - Where a login may be used is decided by code, from the signature of the program and the address the browser itself reports: https only, the same registered domain, and the same frame. Text on a page or an answer of a model has no say. The vault process checks this again itself.
 - Passwords are typed by a helper of the vault process, without the clipboard, into a field that hides its text. The program, page and field are checked before the first character, the window and the field before every next one.
 - What was filled in is taken out of everything for models, voices, records and screenshots until the vault locks. A page that shows a password in another form, such as reversed or as a picture in part of the window Chute did not read, can still get past that.
-- The first sign-in on a site or in an app is always asked. A wrong password is tried once. Other programs (MCP) cannot sign in, and automations only where you chose *Always here*.
+- The first sign-in on a site or in an app is always asked. A password goes to the same site once in a task, however often the model tries, so a wrong one locks no account. Other programs (MCP) cannot sign in, and automations only where you chose *Always here*.
 - Passwords typed in a browser are then in that browser: an extension or the site itself can read them.
 
 ### Making Accounts
 
 - One account for each request, always asked, never by an automation or another program. The card shows every detail the site gets; a later page that wants more asks again. A page of another site gets nothing.
 - Details, passwords and codes go from the vault process to the page. Models see that an account was made, not for whom. What a page itself shows afterwards, such as your name, a model can see like anything else on the screen.
+- Only a box about the terms or privacy is ticked for you, as the card says. A box that is about more than that is yours.
+- An account counts as confirmed when a code or link was accepted, or the page shows that you are signed in. Otherwise Chute says that it cannot tell, and the login stays marked as not confirmed.
 - Chute does not solve or get around checks for robots. It gives them to the user.
-- The mailbox is read only while a sign-up waits for its confirmation, over TLS, without marking anything as read. A mail can only give a code, or a link to the very same site. An app password gives access to the whole mailbox, so it is kept in the vault like any other password.
+- The mailbox is read only while a sign-up waits for its confirmation, over TLS, without marking anything as read. Only mail from the site, or that names it, is opened. It can give a code, and only the site's own mail can give a link, to the very same site. An app password gives access to the whole mailbox, so it is kept in the vault like any other password.
 - On a Mac, reading a code from Messages needs Full Disk Access, which is a broad permission. Without it you type the code yourself.
 
 ## Reporting a Vulnerability

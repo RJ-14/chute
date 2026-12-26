@@ -1,9 +1,10 @@
+import { SIGN_IN_ANSWER } from '../../shared/approval';
 import { hostFrom, ItemView } from '../../shared/identity';
 import { NEEDS, PersonKey, Slot } from '../../shared/person';
 import { FocusIdentity, IdentityField } from '../os/driver';
-import { BY_PHONE, Form, isForSigningIn, MAIL_SENT, NEWS, readForm, submitOf, TERMS } from './form';
+import { AGREE, BY_PHONE, FAILED, Form, isForSigningIn, MAIL_SENT, NEWS, readForm, SIGNED_IN, submitOf, TERMS } from './form';
 import { matching } from './match';
-import { between, Control, LOOK_EVERY, placeName, ROBOTS, SETTLE_MS, shapeOf, SignInDeps, SignInRequest, SignInResult, Stop, stop, Walk } from './pages';
+import { addressOf, between, Control, LOOK_EVERY, placeName, ROBOTS, SETTLE_MS, shapeOf, SignInDeps, SignInRequest, SignInResult, Stop, stop, Walk } from './pages';
 import { masked } from './signIn';
 import type { Confirmation, FillRequest } from './serve';
 
@@ -11,8 +12,7 @@ export interface SignUpDeps extends SignInDeps {
   vault: SignInDeps['vault'] & {
     /** Which details each identity has, not what they are. */
     people(): Promise<Array<{ id: string; label: string; has: PersonKey[] }>>;
-    begin(r: { person: string; title: string; host?: string; app?: { publisher: string; id: string; name: string } }): Promise<ItemView>;
-    confirmed(id: string): Promise<void>;
+    begin(r: { person: string; title: string; host?: string; app?: { publisher: string; id: string; name: string }; handle: boolean }): Promise<ItemView>;
     confirmation(r: { id: string; host: string; since: number; from: 'mail' | 'phone'; want: 'code' | 'link' }): Promise<Confirmation>;
   };
   /** In the browser that is in front. */
@@ -28,6 +28,12 @@ const MAIL_EVERY = 5000;
 const EARLIER = 60_000;
 /** Lists to choose from: what they offer cannot be read, so a wrong choice would go unnoticed. */
 const CHOSEN = new Set<Slot>(['country', 'day', 'month', 'year']);
+
+const CHANGE_IT = 'The page wants something changed. Correct it and send it';
+
+const wordsOf = (nodes: Control[]): string => nodes.map((n) => n.name).join('\n');
+/** The same form again, also when the page has drawn it anew. */
+const formKey = (w: FocusIdentity): string => `${placeName(w)}|${w.fields.map((f) => `${f.kind}:${f.name}`).join()}`;
 
 /** Makes one account, for somebody the user keeps in the vault, on the pages in front. */
 export class SignUp {
@@ -50,8 +56,16 @@ class Attempt extends Walk {
   /** Details the user agreed to give here. */
   private shared = new Set<PersonKey>();
   private sent = new Set<string>();
+  private sentFrom = '';
   private since = 0;
+  /** A code from the mail was accepted. */
   private proven = false;
+  /** The link in the mail had its turn. */
+  private mailed = false;
+  private passwordGiven = false;
+  private hasHandle = false;
+  /** The user changed the form after it was refused, and did not say that the password is another one. */
+  private corrected = false;
 
   constructor(protected override deps: SignUpDeps, req: SignInRequest) {
     super(deps, req);
@@ -72,16 +86,17 @@ class Attempt extends Walk {
         where = await this.code(where, form.code, nodes);
         continue;
       }
-      if (this.proven && isForSigningIn(form, nodes)) return this.done();
-      if (form.slots.length + form.passwords.length > 0) {
+      if ((this.proven || this.mailed) && isForSigningIn(form, nodes)) return this.done(nodes);
+      if (this.asksMore(form)) {
         if (!this.login && isForSigningIn(form, nodes)) throw stop('This page is for signing in. Open the page for making an account first.', 'look');
-        if (this.sent.has(shapeOf(where))) {
-          where = await this.handOver(where, 'The page wants something changed. Correct it and send it');
+        if (this.sent.has(formKey(where))) {
+          where = await (form.passwords.length > 0 ? this.correct(where) : this.handOver(where, CHANGE_IT));
           continue;
         }
         if (!(await this.agreed(where, form))) return { ok: true, as: 'the user' };
         const now = await this.look();
-        if (shapeOf(now) !== shapeOf(where)) {
+        // The card showed what was on the page then. What has come since is shown first.
+        if (shapeOf(now) !== shapeOf(where) || this.unseen(readForm(now.fields)).length > 0) {
           where = now;
           continue;
         }
@@ -89,10 +104,18 @@ class Attempt extends Walk {
         continue;
       }
       if (!this.login) throw stop('There is no form for a new account on this screen.', 'look');
-      const words = nodes.map((n) => n.name).join('\n');
       if ((await this.userStep()) === ROBOTS) where = await this.handOver(where, ROBOTS);
-      else if (!this.proven && MAIL_SENT.test(words)) where = await this.link(where);
-      else return this.done();
+      else if (this.wantsMail(nodes)) where = await this.link(where);
+      else {
+        const again = await this.returns(where, this.sentFrom, (now) => {
+          const later = readForm(now.fields);
+          return this.asksMore(later) || later.money || later.code !== undefined;
+        });
+        const last = await this.clear();
+        if (again) where = again;
+        else if (this.wantsMail(last)) where = await this.link(await this.look());
+        else return this.done(last);
+      }
     }
     throw stop(`This takes more pages than expected. ${this.kept()}`, 'look');
   }
@@ -101,10 +124,30 @@ class Attempt extends Walk {
     return this.login ? 'The login is in Accounts, marked as not confirmed.' : '';
   }
 
-  private async done(): Promise<SignInResult> {
+  private wantsMail(nodes: Control[]): boolean {
+    return !this.proven && !this.mailed && MAIL_SENT.test(wordsOf(nodes));
+  }
+
+  /** A lone field for an address, after the password was given, is for a newsletter. */
+  private asksMore(form: Form): boolean {
+    return form.passwords.length > 0 || form.slots.some((s) => s.slot !== 'email' || !this.passwordGiven);
+  }
+
+  /** Only what the page shows counts: that nothing more is asked can also mean that it went wrong. */
+  private async done(nodes: Control[]): Promise<SignInResult> {
     await this.clear();
-    await this.deps.vault.confirmed(this.login!.id);
-    return { ok: true, as: masked(this.login!.username) };
+    const words = wordsOf(nodes);
+    const sure = !this.corrected && !FAILED.test(words) && !MAIL_SENT.test(words) && (this.proven || this.mailed || SIGNED_IN.test(words));
+    if (sure) await this.deps.vault.confirmed(this.login!.id);
+    return { ok: true, as: masked(this.login!.username), ...(!sure && { unsure: true }) };
+  }
+
+  /** The user corrects the form, perhaps with another password. Without hearing which one, the login is not known to be right. */
+  private async correct(where: FocusIdentity): Promise<FocusIdentity> {
+    if (++this.handedOver > 3) throw stop(`${CHANGE_IT}. ${this.kept()}`);
+    const answer = await this.ask({ step: 'correct', place: placeName(where), what: CHANGE_IT, login: this.login!.id });
+    this.corrected = answer !== SIGN_IN_ANSWER.changed;
+    return this.look();
   }
 
   /** The details were given for one site. A page of another one gets nothing. */
@@ -112,10 +155,20 @@ class Attempt extends Walk {
     if (this.login && matching([this.login], where).matches.length === 0) throw stop(`The page went on to ${placeName(where)}, which is another site, so Chute stopped. ${this.kept()}`);
   }
 
+  /** Details this form wants and no card has shown yet. */
+  private unseen(form: Form): PersonKey[] {
+    return [...new Set(form.slots.filter((s) => s.field.empty).flatMap((s) => NEEDS[s.slot]))].filter((k) => !this.shared.has(k));
+  }
+
+  private wantsHandle(form: Form): boolean {
+    return !this.hasHandle && form.slots.some((s) => s.slot === 'handle' && s.field.empty);
+  }
+
   /** The card: which identity, which details, and that the terms are accepted. False when the user does it alone. */
   private async agreed(where: FocusIdentity, form: Form): Promise<boolean> {
     const place = placeName(where);
-    const wanted = [...new Set(form.slots.filter((s) => s.field.empty).flatMap((s) => NEEDS[s.slot]))];
+    const wanted = this.unseen(form);
+    const handle = this.wantsHandle(form);
     if (!this.login) {
       const logins = await this.openVault(place);
       if (!logins) return false;
@@ -125,18 +178,19 @@ class Attempt extends Walk {
       const host = where.page ? hostFrom(where.page.frame) : undefined;
       // An address is needed for the login itself, also when the form asks for it on a later page.
       const keys = [...new Set<PersonKey>([...wanted, 'email'])];
-      const id = await this.ask({ step: 'signup', place, keys, handle: form.slots.some((s) => s.slot === 'handle'), note: here.some((l) => !l.unconfirmed) ? `You already have a login for ${place}.` : undefined });
+      const id = await this.ask({ step: 'signup', place, keys, handle, note: here.some((l) => !l.unconfirmed) ? `You already have a login for ${place}.` : undefined });
       this.person = (await this.deps.vault.people()).find((p) => p.id === id);
       if (!this.person) throw stop('No identity was chosen.');
       const { publisher, id: app, name } = where.app;
-      this.login = await this.deps.vault.begin({ person: id, title: place, ...(host ? { host } : { app: { publisher: publisher!, id: app, name } }) });
+      this.login = await this.deps.vault.begin({ person: id, title: place, ...(host ? { host } : { app: { publisher: publisher!, id: app, name } }), handle });
+      this.hasHandle = handle;
       keys.forEach((k) => this.shared.add(k));
       return true;
     }
-    const more = wanted.filter((k) => !this.shared.has(k));
-    if (more.length > 0) {
-      await this.ask({ step: 'share', place, keys: more, person: this.person! });
-      more.forEach((k) => this.shared.add(k));
+    if (wanted.length > 0 || handle) {
+      await this.ask({ step: 'share', place, keys: wanted, person: this.person!, ...(handle && { handle }) });
+      wanted.forEach((k) => this.shared.add(k));
+      this.hasHandle ||= handle;
     }
     return true;
   }
@@ -158,7 +212,10 @@ class Attempt extends Walk {
     for (const field of where.fields) {
       const slot = form.slots.find((s) => s.field === field)?.slot;
       const list = lists.has(field.name);
-      if (form.passwords.includes(field)) await this.put({ field: 'password' }, field, where);
+      if (form.passwords.includes(field)) {
+        await this.put({ field: 'password' }, field, where);
+        this.passwordGiven = true;
+      }
       else if (slot && list && CHOSEN.has(slot)) byUser.push(field.name);
       else if (slot === 'handle' && field.empty) await this.put({ field: 'held', key: 'handle' }, field, where);
       else if (slot && field.empty) {
@@ -173,8 +230,11 @@ class Attempt extends Walk {
       for (const i of answer.split(',').filter((x) => /^\d$/.test(x)).map(Number)) if (asked[i]) await this.put({ field: 'held', key: `extra-${i}` }, asked[i], where);
     }
     for (const box of (await this.deps.names()).filter((n) => n.role === 'CheckBox')) {
-      // The user accepted the terms on the card. News is only for who asks for it.
-      if (NEWS.test(box.name) ? box.checked === true : TERMS.test(box.name) && !box.checked) await this.deps.press(box);
+      // The user accepted the terms on the card, and nothing else. News is only for who asks for it.
+      const terms = TERMS.test(box.name), news = NEWS.test(box.name);
+      if (terms !== news) {
+        if (Boolean(box.checked) === news) await this.deps.press(box);
+      } else if (!box.checked && (terms || AGREE.test(box.name))) byUser.push(box.name.length > 80 ? `${box.name.slice(0, 80)}…` : box.name);
     }
     if (byUser.length > 0) await this.ask({ step: 'yours', place, what: `Choose ${byUser.map((n) => `“${n}”`).join(' and ')}` });
     if ((await this.userStep()) === ROBOTS) await this.ask({ step: 'yours', place, what: `${ROBOTS}, but do not send the form yet` });
@@ -182,12 +242,22 @@ class Attempt extends Walk {
     const now = await this.look();
     this.check(now);
     if (shapeOf(now) !== shapeOf(where)) return now;
-    this.sent.add(shapeOf(where));
     this.since = this.time() - EARLIER;
-    const button = submitOf(await this.clear());
+    const other = await this.send(now, [...form.slots.map((s) => s.field), ...form.passwords, ...form.unknown]);
+    if (other) return other;
+    this.sent.add(formKey(where));
+    this.sentFrom = addressOf(now);
+    return this.changed(now);
+  }
+
+  /** Presses the button of this form, or Return. Sends nothing, and says what is there, when something else came in front. */
+  private async send(page: FocusIdentity, fields: IdentityField[]): Promise<FocusIdentity | undefined> {
+    const button = submitOf(await this.clear(), fields);
+    const front = await this.look();
+    if (shapeOf(front) !== shapeOf(page)) return front;
     if (button) await this.deps.press(button);
     else await this.deps.enter();
-    return this.changed(now);
+    return undefined;
   }
 
   /** The next page, or the same one after a while; then something on it needs the user. */
@@ -213,8 +283,8 @@ class Attempt extends Walk {
   }
 
   private async code(where: FocusIdentity, field: IdentityField, nodes: Control[]): Promise<FocusIdentity> {
-    const words = nodes.map((n) => n.name).join('\n');
-    const key = `code|${shapeOf(where)}`;
+    const words = wordsOf(nodes);
+    const key = `code|${formKey(where)}`;
     if (this.sent.has(key)) return this.handOver(where, 'The code was not accepted. Correct it and send it');
     this.sent.add(key);
     const from = BY_PHONE.test(words) ? 'phone' as const : 'mail' as const;
@@ -226,12 +296,12 @@ class Attempt extends Walk {
     // Most pages go on by themselves after the last digit.
     let after = await this.settled(now);
     if (shapeOf(after) === shapeOf(now)) {
-      const button = submitOf(await this.clear());
-      if (button) await this.deps.press(button);
-      else await this.deps.enter();
-      after = await this.changed(now);
+      after = (await this.send(now, [field])) ?? (await this.changed(now));
     }
-    if (shapeOf(after) !== shapeOf(now)) this.proven ||= from === 'mail';
+    if (shapeOf(after) !== shapeOf(now)) {
+      this.proven ||= from === 'mail';
+      this.sentFrom = addressOf(now);
+    }
     return after;
   }
 
@@ -260,7 +330,7 @@ class Attempt extends Walk {
 
   private async link(where: FocusIdentity): Promise<FocusIdentity> {
     const found = await this.wait(where, 'mail', 'link');
-    this.proven = true;
+    this.mailed = true;
     if (found?.got !== 'link') {
       await this.ask({ step: 'yours', place: placeName(where), what: 'Open the link in the mail you got' });
       return this.look();

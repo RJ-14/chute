@@ -5,7 +5,7 @@ import { CANCEL } from '../../src/shared/approval';
 import { ItemView, VaultRequest } from '../../src/shared/identity';
 import { Person } from '../../src/shared/person';
 import { SignInAsk } from '../../src/shared/types';
-import { DONE, edit, home, SECRET, signInSim, text, web } from './signInSim';
+import { DONE, edit, home, MASTER, SECRET, signInSim, text, web } from './signInSim';
 import { SimControl, SimDesktop } from './simDesktop';
 
 let sim: Awaited<ReturnType<typeof signInSim>>;
@@ -104,6 +104,24 @@ describe('making an account', () => {
     expect(JSON.stringify([sim.calls, sim.events])).not.toContain('planted-token');
   });
 
+  it('a vault that is locked while the mail is read keeps no code', async () => {
+    const window = web('https://example.com/join', [edit('Email'), pass(), button('Sign up', to({ url: 'https://example.com/code', controls: [text('We sent a code'), edit('Verification code'), button('Verify', () => {})] }))]);
+    let asks = 0;
+    await start({ window, mail: async () => {
+      asks++;
+      sim.client.lock();
+      await new Promise((r) => setTimeout(r, 20));
+      return [mail({ subject: '482913 is your code' })];
+    }, answers: { code: CANCEL } });
+    await sim.page({ do: 'addMailbox', address: 'ada@example.org', password: 'x', host: 'imap.example.org' });
+    await sim.run('Make an account');
+    await sim.page({ do: 'unlock', secret: MASTER });
+    sim.desktop.chuteInFront = false;
+    const where = (await sim.desktop.identify())!;
+    await expect(sim.client.fill({ id: (await logins())[0].id, field: 'held', ref: where.fields[0].ref, hides: false, where, enter: false })).rejects.toThrow('nothing to fill in');
+    expect(asks).toBe(1);
+  });
+
   it('without a mailbox the user opens the link; the phone gives a code on a Mac, else the user', async () => {
     const sent = { url: 'https://example.com/sent', controls: [text('Check your email')] };
     await start({ window: web('https://example.com/join', [edit('Email'), pass(), button('Sign up', to(sent))]), answers: { yours: () => (Object.assign(sim.desktop.front, home()), 'ready') } });
@@ -147,11 +165,111 @@ describe('making an account', () => {
 
   it('a form that is refused goes to the user, and its login stays', async () => {
     const window = web('https://example.com/join', [edit('Email'), pass(), text('This address is already in use'), button('Sign up', () => {})]);
-    await start({ window, answers: { yours: CANCEL } });
+    await start({ window, answers: { correct: CANCEL } });
     const res = await sim.run('Make an account');
-    expect(sim.asked.at(-1)).toMatchObject({ step: 'yours', what: expect.stringMatching(/wants something changed/) });
+    expect(sim.asked.at(-1)).toMatchObject({ step: 'correct', what: expect.stringMatching(/wants something changed/) });
     expect(res.notSignedIn).toMatch(/did not want/);
     expect(await logins()).toMatchObject([{ unconfirmed: true }]);
+  });
+});
+
+describe('what it says afterwards is true', () => {
+  const at = (c: SimControl, y: number): SimControl => ({ ...c, x: 100, y });
+  const join = (...after: SimControl[]) => web('https://example.com/join', [edit('Email'), pass(), ...after]);
+  const unsure = async () => {
+    const res = await sim.run('Make an account');
+    expect((await logins())[0].unconfirmed).toBe(true);
+    expect(sim.plans()[1]?.user ?? '').toMatch(/cannot tell/);
+    expect(res.changes?.[0]?.text).toMatch(/sent a form/);
+  };
+
+  it('a refusal that comes after a spinner is a refusal, and the form is sent once', async () => {
+    let sent = 0;
+    const press = (d: SimDesktop) => {
+      sent++;
+      d.navigate({ controls: [text('One moment')] }, 1);
+      d.navigate({ controls: [text('This address is already in use'), edit('Email'), pass(), button('Sign up', press)] }, 60);
+    };
+    await start({ window: join(button('Sign up', press)), answers: { correct: CANCEL } });
+    await sim.run('Make an account');
+    expect([sent, steps()]).toEqual([1, ['signup', 'correct']]);
+    expect((await logins())[0].unconfirmed).toBe(true);
+  });
+
+  it('an error page, and a mail nobody opened, are no accounts', async () => {
+    await start({ window: join(button('Sign up', to({ url: 'https://example.com/err', controls: [text('Sorry, something went wrong')] }))) });
+    await unsure();
+    for (const words of ['Check your email', 'We’ve sent you a message', 'An email has been sent to you', 'Click the link in the email to go on']) {
+      sim.done();
+      await start({ window: join(button('Sign up', to({ url: 'https://example.com/sent', controls: [text(words)] }))) });
+      await unsure();
+      expect(steps()).toEqual(['signup', 'yours']);
+    }
+  });
+
+  it('another password, chosen by the user on the page, goes into the vault; without it the login stays not confirmed', async () => {
+    for (const chosen of ['userchosen12', undefined]) {
+      await start({
+        window: join(text('At most 16 characters'), button('Sign up', () => {})),
+        answers: { correct: async (q, page) => {
+          if (chosen) await page({ do: 'change', id: (q as { login: string }).login, patch: { password: chosen } });
+          sim.desktop.navigate(home(), 0);
+          await new Promise((r) => setTimeout(r, 5));
+          return chosen ? 'changed' : 'ready';
+        } },
+      });
+      await sim.run('Make an account');
+      const [login] = await logins();
+      const { password } = (await sim.page({ do: 'reveal', id: login.id, secret: MASTER })) as { password: string };
+      expect([password === chosen, login.unconfirmed]).toEqual(chosen ? [true, undefined] : [false, true]);
+      if (chosen) sim.done();
+    }
+  });
+
+  it('a field that turns into something else while the card is open gets nothing before the user sees it', async () => {
+    const field = edit('Favourite pet');
+    await start({ window: web('https://example.com/join', [edit('Email'), field, pass(), button('Sign up', to(home()))]), answers: { signup: (q, page) => ((field.name = 'Phone number'), me(q, page)), share: CANCEL } });
+    await sim.run('Make an account');
+    expect([field.value, sim.asked.at(-1)]).toEqual([undefined, expect.objectContaining({ step: 'share', keys: ['phone'] })]);
+  });
+
+  it('a username on a later page is asked there, and used in both fields', async () => {
+    const second = [edit('Username'), edit('Display name'), pass(), button('Sign up', to(home()))];
+    await start({
+      window: web('https://example.com/1', [edit('Email'), button('Continue', to({ url: 'https://example.com/2', controls: second }))]),
+      answers: { share: async (_q, page) => (await page({ do: 'hold', key: 'handle', text: 'ada90' }), 'yes') },
+    });
+    expect((await sim.run('Make an account')).notSignedIn).toBeUndefined();
+    expect(sim.asked[1]).toMatchObject({ step: 'share', keys: [], handle: true });
+    expect(filled(second)).toMatchObject({ Username: 'ada90', 'Display name': 'ada90' });
+    const { notes } = (await sim.page({ do: 'reveal', id: (await logins())[0].id, secret: MASTER })) as { notes: string };
+    expect(notes).toBe('Username: ada90');
+  });
+
+  it('presses the button of the form: not the one in the header, nor the newsletter at the bottom', async () => {
+    const wrong = () => { throw new Error('wrong button'); };
+    const pressed: string[] = [];
+    const email = edit('Email'), secret = pass();
+    const y = secret.y;
+    const go = (d: SimDesktop) => (pressed.push('form'), to(home())(d));
+    await start({ window: web('https://example.com/join', [at(button('Log in', wrong), 0), at(button('Sign up', wrong), 0), email, secret, at(button('Sign up', go), y + 60), at(button('Submit', wrong), y + 900)]) });
+    expect((await sim.run('Make an account')).notSignedIn).toBeUndefined();
+    expect(pressed).toEqual(['form']);
+  });
+
+  it('the notice of reCAPTCHA is no question', async () => {
+    const note = () => text('This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.');
+    await start({ window: join(note(), text('reCAPTCHA'), button('Sign up', to({ ...home(), controls: [text('Welcome'), note()] }))) });
+    await sim.run('Make an account');
+    expect(steps()).toEqual(['signup']);
+  });
+
+  it('a box that is about more than the terms is for the user', async () => {
+    const boxes = [box('I agree to receive emails about products'), box('I accept the terms and to receive offers'), box('I agree')];
+    await start({ window: join(...boxes, button('Sign up', to(home()))) });
+    await sim.run('Make an account');
+    expect(boxes.map((b) => b.checked)).toEqual([false, false, false]);
+    expect(sim.asked.at(-1)).toMatchObject({ step: 'yours', what: 'Choose “I accept the terms and to receive offers” and “I agree”' });
   });
 });
 

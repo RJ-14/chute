@@ -44,7 +44,7 @@ import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { VaultClient, VaultProcess } from './identity/client';
-import { SignInDeps } from './identity/pages';
+import { sameOn, SignInDeps } from './identity/pages';
 import { SignIn } from './identity/signIn';
 import { SignUp } from './identity/signUp';
 import { Person, PERSON_KEYS } from '../shared/person';
@@ -1098,7 +1098,7 @@ function createSigning(): { signIn: SignIn; signUp: SignUp } {
     identify: osDriver.identify && (() => osDriver.identify!()),
     names,
     press: async (what) => {
-      const node = (await names()).find((n) => n.role === what.role && n.name === what.name);
+      const node = sameOn(await names(), what);
       if (!node) throw new Error('The button is gone.');
       const { x, y, width, height } = node.bounds;
       const action: ComputerAction = { type: 'click', x: Math.round(x + width / 2), y: Math.round(y + height / 2), label: node.name };
@@ -1114,6 +1114,7 @@ function createSigning(): { signIn: SignIn; signUp: SignUp } {
         return identities.fill(r);
       },
       allow: async (id, where) => void (await ask({ do: 'allow', id, where })),
+      confirmed: async (id) => void (await ask({ do: 'confirmed', id })),
     },
   };
   const act = (action: ComputerAction) => aroundInput(action, () => osDriver.execute(action));
@@ -1125,7 +1126,6 @@ function createSigning(): { signIn: SignIn; signUp: SignUp } {
       ...deps.vault,
       people: async () => (await ask<Person[]>({ do: 'people' })).map((p) => ({ id: p.id, label: p.label, has: PERSON_KEYS.filter((k) => p[k]) })),
       begin: (r) => ask<ItemView>({ do: 'begin', ...r }),
-      confirmed: async (id) => void (await ask({ do: 'confirmed', id })),
       confirmation: (r) => ask<Confirmation>({ do: 'confirmation', ...r }),
     },
   });

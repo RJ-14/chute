@@ -13,7 +13,7 @@ export interface Mail {
 export type Found = { code: string } | { link: string };
 
 const NEAR = /code|pin\b|otp|passcode|verif|bevestig|einmal|contraseña de un solo uso/i;
-const CONFIRM = /verif|confirm|activat|validat|bevestig|activeer|bestätig|complete.*(sign|regist)|token=/i;
+const CONFIRM = /verif|confirm|activat|validat|bevestig|activeer|bestätig|complete.{0,40}(sign|regist)|token=/i;
 const NOT_CONFIRM = /unsubscribe|afmelden|uitschrijven|privacy|terms|preferences|not (you|me)|didn.t (sign|request|create)|niet (jij|u)|delete|cancel/i;
 
 const siteOf = (host: string): string => getDomain(host, { allowPrivateDomains: true }) ?? host.replace(/:\d+$/, '');
@@ -35,24 +35,31 @@ export function codeIn(text: string): string | undefined {
   return best.size === 1 ? [...best][0] : undefined;
 }
 
+const domainOf = (address: string): string => address.split('@').pop() ?? '';
+
+/** From the site, or by somebody who names it. */
+export function isAbout(mail: Pick<Mail, 'from' | 'fromName' | 'subject'>, host: string): boolean {
+  const brand = brandOf(host);
+  return siteOf(domainOf(mail.from)) === siteOf(host) || (brand.length >= 3 && `${mail.fromName ?? ''} ${mail.subject}`.toLowerCase().includes(brand));
+}
+
 /**
  * What confirms an account at `host`, from mail that came after `since`. A mail is somebody else's text: it can only
  * give a code, or a link to the very same site. Everything else is for the user.
  */
 export function fromMail(mails: Mail[], host: string, since: number, want: 'code' | 'link' | 'any' = 'any'): Found | undefined {
   const site = siteOf(host);
-  const brand = brandOf(host);
   for (const mail of [...mails].sort((a, b) => b.at - a.at)) {
     if (mail.at < since) continue;
-    const theirs = siteOf(mail.from.split('@').pop() ?? '') === site;
-    const named = brand.length >= 3 && `${mail.fromName ?? ''} ${mail.subject}`.toLowerCase().includes(brand);
-    if (!theirs && !named) continue;
+    if (!isAbout(mail, host)) continue;
     if (want !== 'link') {
       const code = codeIn(mail.subject) ?? codeIn(mail.text);
       if (code) return { code };
     }
-    if (want !== 'code') {
+    // Anybody can name the site. A code does nothing by itself; a link would be opened.
+    if (want !== 'code' && siteOf(domainOf(mail.from)) === site) {
       const links = mail.links.filter(({ url, words }) => {
+        if (url.length > 2000) return false;
         try {
           const u = new URL(url);
           return u.protocol === 'https:' && siteOf(u.hostname) === site && CONFIRM.test(`${words} ${u.pathname}${u.search}`) && !NOT_CONFIRM.test(`${words} ${u.pathname}`);

@@ -196,6 +196,31 @@ describe('the cards for a new account', () => {
     await waitFor(() => expect(answers.at(-1)).toBe('1'));
   });
 
+  it('a username on a later page, and another password after a refusal: into the vault, never into the answer', async () => {
+    vault.create(MASTER);
+    const person = vault.savePerson({ label: 'Work' });
+    show({ step: 'share', place: 'example.com', keys: [], person, handle: true });
+    await screen.findByLabelText('Username');
+    fireEvent.click(button('Give this too'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose a username');
+    type('Username', 'ada90');
+    enter('Username');
+    await waitFor(() => expect(answers).toEqual(['yes']));
+    expect(asked).toContainEqual({ do: 'hold', key: 'handle', text: 'ada90' });
+    cleanup();
+    const { id } = vault.add({ kind: 'login', title: 'example.com', password: 'made by Chute' });
+    show({ step: 'correct', place: 'example.com', what: 'The page wants something changed', login: id });
+    type('The other password', 'planted-other');
+    enter('The other password');
+    await waitFor(() => expect(answers.at(-1)).toBe('changed'));
+    expect(vault.item(id)).toMatchObject({ password: 'planted-other', history: [{ password: 'made by Chute' }] });
+    cleanup();
+    show({ step: 'correct', place: 'example.com', what: 'The page wants something changed', login: id });
+    fireEvent.click(button('Go on'));
+    await waitFor(() => expect(answers.at(-1)).toBe('ready'));
+    expect(vault.item(id).password).toBe('planted-other');
+  });
+
   it('Accounts: an identity and a mailbox can be added; the password stays out of the page', async () => {
     vault.create(MASTER);
     useChuteStore.setState({ vault: { status: 'open' } });

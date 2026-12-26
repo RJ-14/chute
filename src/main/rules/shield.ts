@@ -58,7 +58,11 @@ export class Shield {
   /** Password fields and whatever shows a password that was filled in. */
   private async secretSpots(): Promise<BoundingBox[]> {
     if (!this.secrets?.hasFilled) return [];
-    const [{ showed }, where] = await Promise.all([this.inner.inspectA11yTree().then((s) => this.clean(s)), this.inner.identify?.()]);
+    const [{ showed }, where] = await Promise.all([this.inner.inspectA11yTree().then((s) => {
+      // A failed look gives an empty screen, and that says nothing about what is in view.
+      if (s.error) throw new Error(s.error);
+      return this.clean(s);
+    }), this.inner.identify?.()]);
     return [...showed, ...(where?.fields.filter((f) => f.kind === 'password').map((f) => f.bounds) ?? [])];
   }
 

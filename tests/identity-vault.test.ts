@@ -47,6 +47,23 @@ describe('the vault', () => {
     expect(() => make().unlock(`${MASTER}s`)).toThrow('That is not the right password.');
   });
 
+  it('keeps what a newer Chute put in the vault', () => {
+    const v = make();
+    v.create(MASTER);
+    v.savePerson({ label: 'Personal', email: 'ada@example.org' });
+    const inside = v as unknown as { unknown: object };
+    inside.unknown = { passkeys: ['later'] };
+    v.add(noor);
+    const again = make();
+    again.unlock(MASTER);
+    again.add({ ...noor, title: 'Second' });
+    const last = make();
+    last.unlock(MASTER);
+    expect([(last as unknown as { unknown: object }).unknown, last.people().length, last.list().length]).toEqual([{ passkeys: ['later'] }, 1, 2]);
+    last.lock();
+    expect((last as unknown as { unknown: object }).unknown).toEqual({});
+  });
+
   it('gives views without secrets, and secrets only for the master password', () => {
     const v = make();
     v.create(MASTER);

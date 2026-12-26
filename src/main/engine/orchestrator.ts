@@ -81,6 +81,8 @@ const MAX_VERIFIER_VETOES = 2;
 const MAX_FAILED_STEPS = 3;
 
 const INPUT_ACTIONS = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'scroll', 'drag']);
+/** Doing these again when an automation starts over changes nothing. */
+const REPEATABLE = new Set<ComputerAction['type']>(['move', 'scroll', 'focus_window', 'open_url', 'fetch_url', 'wait', 'speak', 'annotate', 'highlight_element']);
 /** These either throw or have worked; looking at the screen again adds nothing. */
 const SELF_EVIDENT = new Set<ComputerAction['type']>([
   'open_url', 'focus_window', 'open_file', 'save_document', 'clipboard_write', 'remember', 'speak', 'annotate', 'wait',
@@ -161,6 +163,7 @@ const SIGN_IN_QUESTION: Record<SignInAsk['step'], (place: string) => string> = {
   signup: (p) => `Make an account at ${p}?`,
   share: (p) => `${p} also asks for this`,
   extra: (p) => `${p} wants to know more`,
+  correct: (p) => `${p} did not accept the form`,
 };
 
 const BUSY = 'Chute is working on a task. Try again when it is done.';
@@ -572,6 +575,10 @@ export class SessionOrchestrator {
       let needsVault = false;
       let notSignedIn: string | undefined;
       let madeAccount = false;
+      /** Which passwords went where, for all sign-ins of this task together. */
+      const given = new Set<string>();
+      /** Something was done that must not be done again. Looking and opening pages is not. */
+      let acted = false;
       const scrub = async (text: string) => (this.hooks.scrub ? this.hooks.scrub(text) : text);
       this.liveSteeringQueue = [];
       let verifierFeedback: string | undefined;
@@ -1077,6 +1084,7 @@ export class SessionOrchestrator {
               action.arguments ??
               (action as unknown as { args?: Record<string, unknown> }).args ??
               {};
+            acted = true;
             const mcpRes = await this.mcpClient.callTool(
               action.serverId,
               action.toolName,
@@ -1208,6 +1216,7 @@ export class SessionOrchestrator {
                   // Only what the user said themselves may choose a login.
                   as: action.type === 'sign_in' && typeof action.as === 'string' && action.as.trim() && said.includes(action.as.trim().toLowerCase()) ? action.as : undefined,
                   automation: Boolean(automation),
+                  given,
                   signal,
                   ask: (signIn) => this.waitForUserAnswer(
                     { id: crypto.randomUUID(), sessionId, question: SIGN_IN_QUESTION[signIn.step](signIn.place), kind: 'signin', suggestions: [], createdAt: Date.now(), signIn },
@@ -1223,15 +1232,16 @@ export class SessionOrchestrator {
               if (!result.ok) {
                 failAction(action, result.why);
                 if (result.next === 'look') return 'stop';
-                needsVault = Boolean(result.locked) && !this.undo.changes().length;
+                needsVault = Boolean(result.locked) && !acted;
                 actionFailed = false;
                 userCancelledQuestion = true;
                 lastPlanAnswer = result.why;
                 notSignedIn = result.why;
                 return 'stop';
               }
-              previousSteps.push(making ? `[An account was made as ${result.as}; the login is kept in the vault. Continue from what is on the screen; use sign_in if it asks for a login]` : `[Signed in as ${result.as}]`);
-              this.undo.did(`${making ? 'made an account' : 'signed in'} ${front ? `${isBrowser(front.processName) ? 'on' : 'to'} ${targetOf(placeOfScreen(front))}` : ''} as ${result.as}`.replace('  ', ' '), making ? 'Remove the account on the site itself' : 'Sign out on the page itself');
+              const unsure = result.ok && result.unsure;
+              previousSteps.push(unsure ? `[The form for a new account was sent as ${result.as}, but Chute cannot tell whether the account was made. Read the screen and tell the user what it says; do not say that it worked unless the screen does]` : making ? `[An account was made as ${result.as}; the login is kept in the vault. Continue from what is on the screen; use sign_in if it asks for a login]` : `[Signed in as ${result.as}]`);
+              this.undo.did(`${unsure ? 'sent a form for a new account' : making ? 'made an account' : 'signed in'} ${front ? `${isBrowser(front.processName) ? 'on' : 'to'} ${targetOf(placeOfScreen(front))}` : ''} as ${result.as}`.replace('  ', ' '), making ? 'Remove the account on the site itself' : 'Sign out on the page itself');
               madeAccount ||= making;
               // What the model planned after this was written without seeing the page.
               mcpNeedsRetry = true;
@@ -1255,6 +1265,7 @@ export class SessionOrchestrator {
                 await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
               }
               targetFocused = true;
+              acted ||= !REPEATABLE.has(action.type);
               const target = action;
               const input = () => this.osDriver.execute(target);
               await (this.hooks.aroundInput ? this.hooks.aroundInput(target, input) : input());
@@ -1276,6 +1287,7 @@ export class SessionOrchestrator {
             }
           }
           actionTypes.add(action.type);
+          acted ||= !REPEATABLE.has(action.type);
 
           const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
           const planned = action.type === 'automate';

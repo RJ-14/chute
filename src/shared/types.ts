@@ -288,7 +288,10 @@ export type SignInAsk = { place: string; note?: string } & (
   | { step: 'yours'; what: string }
   /** Which identity, and yes to these details and the terms. The answer is the id of the identity. */
   | { step: 'signup'; keys: PersonKey[]; handle: boolean }
-  | { step: 'share'; keys: PersonKey[]; person: { id: string; label: string } }
+  /** `handle`: a username is wanted too. */
+  | { step: 'share'; keys: PersonKey[]; person: { id: string; label: string }; handle?: true }
+  /** The user corrects a form with a password in it; `login` gets the password if they chose another one. */
+  | { step: 'correct'; what: string; login: string }
   /** Questions nobody here knows the answer to. The answer says which of them were filled in. */
   | { step: 'extra'; fields: Array<{ key: string; name: string }> }
 );
