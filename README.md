@@ -90,6 +90,12 @@ Switch execution methods instantaneously in the sentence “It looks at …” (
 - **Read Screen & Save to Document**: Ask Chute to visit a site, summarize what's visible, and write clean `.md`, `.txt`, or `.json` files straight to `~/Documents/Chute/` (`save_document` + `clipboard_write`).
 - **Persistent Memory**: SQLite-backed memory (`preference`, `fact`, `app-note`, `workflow`) editable in **Knowledge → Memory** and automatically injected into every session.
 
+### ⏰ Later, Again, or When Something Happens
+- **Plain sentences**: "remind me to call Tom in an hour", "ask me how I feel every day at 20:00", "shut down my computer when nothing has happened for 30 minutes", "when a file arrives in Downloads, rename it". Timers and reminders start at once and need no model.
+- **You see it first**: anything that clicks, types, opens or switches off is shown as a sentence you can change, and starts after one yes. Paying and deleting for good are asked every time.
+- **Out of your way**: automations wait until you have not touched the computer for 20 seconds, and never interrupt a task of yours. Shutdown counts down for a minute and any key or movement stops it.
+- Chute has to be running for this. New email cannot start an automation yet.
+
 ### 💬 Stylish Live Captions, Realistic TTS, Verbosity & Full History
 - Direct textual answers (e.g., analytics visits, dashboard summaries, saved file paths) appear in a frosted-glass **Live Captions** pill at the bottom of your screen.
 - Configurable natural conversation voice pipeline with **10 TTS engines** (Edge Neural v2, Groq Orpheus, Gemini TTS, ElevenLabs Flash v2.5, Cartesia Sonic 2, Deepgram Aura 2, OpenAI `gpt-4o-mini-tts`, local Kokoro-82M, local ultra-light Piper, and OS System Voices), **sentence-chunked streaming**, **live mic VAD barge-in**, **hands-free conversation mode**, and **Whisper STT** (Web Speech / Groq / OpenAI / Local).

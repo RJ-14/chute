@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CHECK_FIRST } from '../../shared/automation';
 import { ChuteOrb } from '../components/ChuteOrb';
 import { QuestionCard } from '../components/QuestionCard';
 import { Panel, PanelKeys } from '../panels/Panel';
@@ -155,11 +156,11 @@ export const HudApp: React.FC = () => {
     <div key="cards" className="chute-cards">
       {event && <EventCard key={event.id} card={event} more={said.length - 1} />}
       {proposal && !event && <AutomationCard key={proposal.id} proposal={proposal} />}
-      {notice && !busy && <NoticeCard {...notice} />}
+      {notice && !busy && !proposal && <NoticeCard {...notice} />}
       {settings.tour !== 'done' && !busy && !needsRoom && !later && <Tour edge={edge} />}
       {expandedPanel !== 'none' && <Panel filter={input} setFilter={setInput} inputRef={inputRef} onEdit={edit} keys={panelKeys} onEnterLabel={setEnterLabel} />}
       {pendingQuestion && <QuestionCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} />}
-      {expandedPanel === 'none' && !pendingQuestion && run && <RunCard showSteps={showSteps} asking={later === 'act'} />}
+      {expandedPanel === 'none' && !pendingQuestion && run && !(proposal && run.outcome?.text === CHECK_FIRST) && <RunCard showSteps={showSteps} asking={later === 'act'} />}
       {later && <AskLater what={later} />}
     </div>
   );

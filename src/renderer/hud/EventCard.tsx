@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-import { Card, momentText } from '../../shared/automation';
+import { Card, inSentence, momentText } from '../../shared/automation';
 import { useChuteStore } from '../store/useChuteStore';
 import { useSecondsLeft } from './useSecondsLeft';
 
@@ -8,7 +8,7 @@ const URGENT: Card['kind'][] = ['power', 'starting'];
 /** One at a time: what is about to happen first, then the oldest. */
 export const firstCard = (cards: Card[]): Card | undefined => URGENT.map((k) => cards.find((c) => c.kind === k)).find(Boolean) ?? cards[0];
 
-const Late: React.FC<{ card: Extract<Card, { late: boolean }> }> = ({ card }) => (card.late ? <p className="text-[13px] text-slate-400">{`This was for ${momentText(card.dueAt, new Date()).toLowerCase()}.`}</p> : null);
+const Late: React.FC<{ card: Extract<Card, { late: boolean }> }> = ({ card }) => (card.late ? <p className="text-[13px] text-slate-400">{`This was for ${inSentence(momentText(card.dueAt, new Date()))}.`}</p> : null);
 
 /** What an automation has to say or ask. */
 export const EventCard: React.FC<{ card: Card; more: number }> = ({ card, more }) => {

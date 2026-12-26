@@ -32,7 +32,7 @@ import { looksLikeMoney } from '../rules/money';
 import { isBrowser, isSite } from '../../shared/rules';
 import { UndoJournal } from './undo';
 import { ALWAYS_HERE, CANCEL, readApproval } from '../../shared/approval';
-import type { PowerAction } from '../../shared/automation';
+import { CHECK_FIRST, PowerAction } from '../../shared/automation';
 import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 
 /** What the engine needs from the part that does things later; see automation/service.ts. */
@@ -1128,7 +1128,7 @@ export class SessionOrchestrator {
                 const { id } = made.started;
                 this.undo.planned(made.sentence, () => this.hooks.automations?.remove(id));
               }
-              laterAnswer = made.started ? made.sentence : 'Check this before it starts.';
+              laterAnswer = made.started ? made.sentence : CHECK_FIRST;
               previousSteps.push(made.started ? `[Planned]: ${made.sentence}` : `[Shown to the user, who decides whether it starts]: ${made.sentence}`);
             } catch (err) {
               failAction(action, err instanceof Error ? err.message : String(err));

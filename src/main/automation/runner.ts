@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Automation, AutomationRun, Card, MINUTE, momentText, PowerAction, sentence, Step, stepText } from '../../shared/automation';
+import { Automation, AutomationRun, Card, inSentence, MINUTE, momentText, PowerAction, sentence, Step, stepText } from '../../shared/automation';
 import { AutomationBook } from './book';
 import { Missed, Scheduler } from './scheduler';
 
@@ -105,7 +105,7 @@ export class Runner {
     const text =
       kind === 'interrupted'
         ? `Chute stopped halfway ${this.name(automation)}. It was not repeated.`
-        : `${this.name(automation)} was skipped: it was for ${momentText(dueAt, this.deps.now()).toLowerCase()}.`;
+        : `${this.name(automation)} was skipped: it was for ${inSentence(momentText(dueAt, this.deps.now()))}.`;
     this.tellAbout('missed', automation, text);
   }
 

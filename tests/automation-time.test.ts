@@ -1,7 +1,7 @@
 // @vitest-environment node
 process.env.TZ = 'Europe/Amsterdam';
 import { describe, expect, it } from 'vitest';
-import { acts, Draft, holds, momentText, nextTime, readDraft, sentence, Trigger } from '../src/shared/automation';
+import { acts, Draft, holds, inSentence, momentText, nextTime, readDraft, sentence, Trigger } from '../src/shared/automation';
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min);
 const now = at(2026, 12, 26, 14, 42); // a Saturday
@@ -154,6 +154,11 @@ describe('as a sentence', () => {
     [{ trigger: { kind: 'weekly', days: [1, 2, 3, 4, 5], time: '09:00' }, steps: [{ do: 'remind', text: 'Stand up' }] }, 'Every weekday at 09:00, remind you: Stand up.'],
   ])('%#', (d, text) => {
     expect(sentence(draft(d), now)).toBe(text);
+  });
+
+  it('fits in the middle of a sentence without spoiling the month', () => {
+    expect(inSentence(momentText(at(2026, 12, 26, 20).getTime(), now))).toBe('today at 20:00');
+    expect(inSentence(momentText(at(2027, 1, 3, 9).getTime(), now))).toBe('3 January at 09:00');
   });
 
   it('knows what acts', () => {

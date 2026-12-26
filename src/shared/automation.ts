@@ -105,6 +105,9 @@ export interface AutomationState {
   cards: Card[];
 }
 
+/** What a task answers when its plan waits for a yes. */
+export const CHECK_FIRST = 'Check this before it starts.';
+
 export const MAX_STEPS = 10;
 export const MIN_EVERY = 5;
 export const MINUTE = 60_000;
@@ -379,6 +382,9 @@ export function momentText(at: number, now: Date): string {
     : `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === now.getFullYear() || Math.abs(at - now.getTime()) < 180 * 24 * 60 * MINUTE ? '' : ` ${d.getFullYear()}`}`;
   return `${day} at ${clock(d)}`;
 }
+
+/** "Today" becomes "today"; "3 January" stays. */
+export const inSentence = (said: string): string => said[0].toLowerCase() + said.slice(1);
 
 const listed = (items: string[]) => (items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
 export const minutesText = (n: number): string => (n % 60 === 0 ? (n === 60 ? '1 hour' : `${n / 60} hours`) : n === 1 ? '1 minute' : `${n} minutes`);
