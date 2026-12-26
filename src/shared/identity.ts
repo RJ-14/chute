@@ -83,3 +83,49 @@ export function hostFrom(raw: string): string | undefined {
     return undefined;
   }
 }
+
+export type CopyField = 'username' | 'password' | 'code';
+
+export interface Attention {
+  weak: boolean;
+  /** Ids of other logins with the same password. */
+  sameAs: string[];
+  /** How often it was seen in leaks; only after the user asked for that check. */
+  leaks?: number;
+}
+
+/** What Chute's own window can ask the vault. None of the answers holds a stored password, except `reveal`. */
+export type VaultRequest =
+  | { do: 'state' | 'lock' | 'list' | 'health' | 'leaks' | 'setAside' }
+  | { do: 'create' | 'unlock'; secret: string }
+  | { do: 'setMaster'; secret: string; next: string }
+  | { do: 'add'; item: ItemInput }
+  | { do: 'change'; id: string; patch: Partial<ItemInput> }
+  | { do: 'remove' | 'putBack'; id: string }
+  | { do: 'reveal'; id: string; secret: string }
+  | { do: 'copy'; id: string; field: CopyField }
+  /** Puts text on the clipboard that is not in the vault: a new password, the recovery code. */
+  | { do: 'copyText'; text: string }
+  | { do: 'generate'; kind: 'characters' | 'words'; length?: number };
+
+export interface VaultAnswers {
+  state: VaultState;
+  lock: null;
+  list: ItemView[];
+  health: Record<string, Attention>;
+  leaks: Record<string, Attention>;
+  setAside: null;
+  create: string;
+  unlock: null;
+  setMaster: string;
+  add: ItemView;
+  change: ItemView;
+  remove: null;
+  putBack: ItemView;
+  reveal: Secrets;
+  copy: null;
+  copyText: null;
+  generate: string;
+}
+
+export type VaultReply<K extends keyof VaultAnswers> = { ok: true; data: VaultAnswers[K] } | { ok: false; error: string };

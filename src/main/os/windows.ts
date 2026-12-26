@@ -27,12 +27,12 @@ export function materializeWorkerScript(script: string, dir = os.tmpdir()): stri
   return file;
 }
 
-function workerCommand(): WorkerCommand {
+export function windowsCommand(env: NodeJS.ProcessEnv = { ...process.env, CHUTE_OWN_PIDS: String(process.pid) }): WorkerCommand {
   const script = fs.readFileSync(resolveNativeAsset('windows/worker.ps1'), 'utf8');
   return {
     command: 'powershell.exe',
     args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Sta', '-ExecutionPolicy', 'Bypass', '-File', materializeWorkerScript(script)],
-    env: { ...process.env, CHUTE_OWN_PIDS: String(process.pid) },
+    env,
   };
 }
 
@@ -41,7 +41,7 @@ export class WindowsDriver implements OSDriver {
   readonly platform = 'win32' as const;
 
   // The first start compiles the C# part, which takes a few seconds on a slow machine.
-  constructor(private readonly worker = new NativeWorkerClient('Windows', workerCommand, 25_000)) {}
+  constructor(private readonly worker = new NativeWorkerClient('Windows', () => windowsCommand(), 25_000)) {}
 
   getCapabilities(): OSCapabilities {
     return {

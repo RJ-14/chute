@@ -634,6 +634,8 @@ export interface AppSettings {
   launchAtStartup: boolean;
   mcpServerEnabled: boolean;
   mcpServerPort: number;
+  /** The vault locks after this many minutes without use. */
+  vaultLockMinutes: number;
 }
 
 export type UpdateStatusKind =
