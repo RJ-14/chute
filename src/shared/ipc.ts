@@ -133,6 +133,7 @@ export const IPC_CHANNELS = {
   UPDATER_CHECK: 'chute:updater:check',
   UPDATER_DOWNLOAD: 'chute:updater:download',
   UPDATER_INSTALL: 'chute:updater:install',
+  APP_QUIT: 'chute:app:quit',
   SYSTEM_INTEGRATION_STATUS: 'chute:system:integration-status',
   SYSTEM_SET_STARTUP: 'chute:system:set-startup',
   SYSTEM_INSTALL_SHORTCUTS: 'chute:system:install-shortcuts',
@@ -307,6 +308,7 @@ export interface ChuteBridgeAPI {
   checkForUpdates: () => Promise<UpdateState>;
   downloadUpdate: () => Promise<UpdateState>;
   installUpdateNow: () => Promise<{ ok: boolean }>;
+  quitChute: () => Promise<{ ok: boolean }>;
   getSystemIntegrationStatus: () => Promise<SystemIntegrationStatus>;
   setLaunchAtStartup: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
   installSystemShortcuts: (options?: {

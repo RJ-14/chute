@@ -840,6 +840,11 @@ function registerIpcHandlers(): void {
     return updater.quitAndInstall();
   });
 
+  ipcMain.handle(IPC_CHANNELS.APP_QUIT, () => {
+    app.quit();
+    return { ok: true };
+  });
+
   ipcMain.handle(IPC_CHANNELS.SYSTEM_INTEGRATION_STATUS, async () => {
     return systemIntegration.getStatus();
   });

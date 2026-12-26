@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { ExecutionModeId, OrbStyleId, ProviderId, VerbosityLevel } from '../../shared/types';
 import { ChuteOrb, ORB_STYLES } from '../components/ChuteOrb';
@@ -46,6 +46,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Permissions, microphone and model', 'check test accessibility', ['computer', 'checks']],
   ['Speed and tokens', 'traces statistics', ['computer', 'stats']],
   ['What Chute sees', 'controls clear marks', ['computer', 'screen']],
+  ['Quit Chute', 'close exit stop shut down turn off', 'Quit Chute'],
 ];
 
 export interface Hit {
@@ -80,6 +81,40 @@ const yesNo = (name: string, on: boolean, yes: string, no: string, onChange: (on
 });
 
 const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => <h3 className="pb-1 text-[13px] font-medium text-slate-400">{children}</h3>;
+
+/** Quits at once, unless something would stop with it: that is said first. */
+const Quit: React.FC<{ found: boolean }> = ({ found }) => {
+  const busy = useChuteStore((s) => s.status === 'thinking' || s.status === 'acting');
+  const waiting = useChuteStore((s) => s.automations.some((a) => a.state === 'on'));
+  const [asked, setAsked] = useState(false);
+  const button = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (found) button.current?.focus();
+  }, [found]);
+  const stops = [busy && 'The task stops.', waiting && 'Your automations and reminders wait until you open Chute again.'].filter(Boolean).join(' ');
+  const quit = () => void window.chute?.quitChute();
+
+  if (asked && stops) {
+    return (
+      <section className="flex items-center gap-1">
+        <p role="status" className="min-w-0 flex-1 text-sm text-slate-300">{stops}</p>
+        <button type="button" className="btn-quiet" onClick={() => setAsked(false)}>
+          Stay
+        </button>
+        <button type="button" className="btn" autoFocus onClick={quit}>
+          Quit Chute
+        </button>
+      </section>
+    );
+  }
+  return (
+    <section>
+      <button ref={button} type="button" className="btn" onClick={() => (stops ? setAsked(true) : quit())}>
+        Quit Chute
+      </button>
+    </section>
+  );
+};
 
 /** The settings, to be read. Below them the ways down to everything that is more than a sentence. */
 export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void; openPhrase?: string }> = ({ hits, onHit, openPhrase }) => {
@@ -218,6 +253,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
           </button>
         ))}
       </section>
+      <Quit found={wanted === 'Quit Chute'} />
     </div>
   );
 };

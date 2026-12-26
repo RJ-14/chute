@@ -113,6 +113,7 @@ const CHANNELS = {
   UPDATER_CHECK: 'chute:updater:check',
   UPDATER_DOWNLOAD: 'chute:updater:download',
   UPDATER_INSTALL: 'chute:updater:install',
+  APP_QUIT: 'chute:app:quit',
   SYSTEM_INTEGRATION_STATUS: 'chute:system:integration-status',
   SYSTEM_SET_STARTUP: 'chute:system:set-startup',
   SYSTEM_INSTALL_SHORTCUTS: 'chute:system:install-shortcuts',
@@ -236,6 +237,7 @@ const api: ChuteBridgeAPI = {
   checkForUpdates: () => ipcRenderer.invoke(CHANNELS.UPDATER_CHECK),
   downloadUpdate: () => ipcRenderer.invoke(CHANNELS.UPDATER_DOWNLOAD),
   installUpdateNow: () => ipcRenderer.invoke(CHANNELS.UPDATER_INSTALL),
+  quitChute: () => ipcRenderer.invoke(CHANNELS.APP_QUIT),
   getSystemIntegrationStatus: () => ipcRenderer.invoke(CHANNELS.SYSTEM_INTEGRATION_STATUS),
   setLaunchAtStartup: (enabled: boolean) => ipcRenderer.invoke(CHANNELS.SYSTEM_SET_STARTUP, enabled),
   installSystemShortcuts: (options?: { createStartMenu?: boolean; createDesktop?: boolean }) =>
