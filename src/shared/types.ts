@@ -1,3 +1,4 @@
+import type { PowerAction } from './automation';
 import type { RuleSuggestion } from './rules';
 export type ExecutionModeId = 'hybrid' | 'live-stream' | 'fast-path';
 
@@ -205,7 +206,10 @@ export type ComputerAction =
       toolName: string;
       arguments?: Record<string, unknown>;
       label?: string;
-    };
+    }
+  /** Something for later; read and checked by shared/automation.ts. */
+  | { type: 'automate'; when: unknown; onlyIf?: unknown; steps: unknown; oneTime?: boolean; sendTo?: unknown }
+  | { type: 'power'; what: PowerAction };
 
 export type McpTransportType = 'stdio' | 'http';
 
@@ -752,5 +756,7 @@ export interface SessionStreamEvent {
   dryRun?: boolean;
   /** Something to say aloud right away, while the run continues. */
   speak?: string;
+  /** The automation this is a run of, in words. */
+  automation?: string;
   timestamp: number;
 }

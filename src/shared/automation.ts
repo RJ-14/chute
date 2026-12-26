@@ -98,6 +98,13 @@ export type Card =
   | { id: string; kind: 'starting' | 'power'; text: string; endsAt: number }
   | { id: string; kind: 'missed' | 'stopped' | 'needs-you' | 'paused'; text: string; automationId: string };
 
+/** All of it, as the interface shows it. */
+export interface AutomationState {
+  automations: AutomationView[];
+  proposals: Proposal[];
+  cards: Card[];
+}
+
 export const MAX_STEPS = 10;
 export const MIN_EVERY = 5;
 export const MINUTE = 60_000;
