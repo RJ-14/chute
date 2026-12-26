@@ -206,7 +206,8 @@ export class SessionOrchestrator {
    */
   queueSteering(instruction: string, interruptCurrent = false): boolean {
     const clean = instruction.trim();
-    if (!clean || !this.currentAbort) return false;
+    // An automation does what its card says, for the people on that card; something else is a new task.
+    if (!clean || !this.currentAbort || this.automating) return false;
     this.liveSteeringQueue.push(clean);
     if (interruptCurrent && this.stepAbort) {
       this.stepAbort.abort(new Error('Live user steer pivot'));
@@ -297,6 +298,11 @@ export class SessionOrchestrator {
     fs.writeFileSync(fullPath, content, 'utf8');
     this.undo.savedDocument(fullPath, before, content);
     return fullPath;
+  }
+
+  /** What is running now was set off by an automation. */
+  get automating(): boolean {
+    return Boolean(this.currentAbort) && this.currentOrigin?.kind === 'automation';
   }
 
   get busy(): boolean {
@@ -480,7 +486,7 @@ export class SessionOrchestrator {
     const { origin } = req;
     const automation = origin?.kind === 'automation' ? origin : undefined;
     // An automation never stops anything, and no program stops an automation.
-    if (this.currentAbort && (automation || (origin && this.currentOrigin?.kind === 'automation'))) {
+    if (this.currentAbort && (automation || (origin && this.automating))) {
       return { sessionId: '', interactionId: '', status: 'error', summary: BUSY, error: BUSY, ttfaMs: 0, totalMs: 0, actionsCount: 0 };
     }
     // Barge-in: abort any previous in-flight command immediately
@@ -508,6 +514,7 @@ export class SessionOrchestrator {
     /** Apps and sites the user has said yes to during this task. */
     const allowed = new Set<string>();
     let askedAboutMoney = false;
+    let declined = false;
     // Nothing is sent or deleted in a simulation, so there is nothing to approve either.
     const asksBeforeRisk = settings.confirmRisky !== false && !dryRun;
 
@@ -1353,6 +1360,7 @@ export class SessionOrchestrator {
         previousSteps.push(`${plan.summary} (${plan.actions.map((a) => a.type).join(', ') || 'no actions'})`);
 
         if (userCancelledQuestion) {
+          declined = true;
           break;
         }
 
@@ -1576,6 +1584,7 @@ export class SessionOrchestrator {
         changes: this.undo.changes(),
         suggestion,
         incomplete: incomplete || undefined,
+        declined: declined || undefined,
         stepsExecuted,
         usedProviderId: lastUsedProviderId,
         usedModel: lastUsedModel,

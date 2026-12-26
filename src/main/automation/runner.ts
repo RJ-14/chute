@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import { Automation, AutomationRun, Card, inSentence, MINUTE, momentText, PowerAction, sentence, Step, stepText } from '../../shared/automation';
 import { AutomationBook } from './book';
-import { Missed, Scheduler } from './scheduler';
+import { Missed, ON_TIME, Scheduler, STARTED_IT } from './scheduler';
 
-export type TaskEnd = { state: 'done' } | { state: 'failed'; note: string } | { state: 'stopped' } | { state: 'needs-you' };
+export type TaskEnd = { state: 'done' } | { state: 'failed'; note: string } | { state: 'stopped' } | { state: 'declined' } | { state: 'needs-you' };
 
 export interface RunnerDeps {
   now(): Date;
@@ -35,6 +35,8 @@ interface Job {
 interface Countdown {
   card: string;
   began: number;
+  /** Movements in this time are not a sign. */
+  grace: number;
   end(result: 'done' | 'stopped'): void;
 }
 
@@ -42,11 +44,12 @@ const QUIET_S = 20;
 const PATIENCE_MS = 2 * MINUTE;
 const NOTICE_MS = 10_000;
 const COUNTDOWN_MS = MINUTE;
-/** The hand that has just pressed Enter still leaves the keyboard. */
+/** The hand that has just asked for it still leaves the keyboard or mouse. */
 const GRACE_MS = 3000;
 const SNOOZE_MS = 10 * MINUTE;
 const ANSWER_MS = 10 * MINUTE;
 const LATE_MS = MINUTE;
+const AWAKE_MS = 3000;
 
 const COUNTING: Record<'shutdown' | 'restart', string> = { shutdown: 'Shutting down the computer', restart: 'Restarting the computer' };
 const DID: Record<PowerAction, string> = { shutdown: 'Shut down the computer', restart: 'Restarted the computer', sleep: 'Put the computer to sleep', lock: 'Locked the computer' };
@@ -55,11 +58,12 @@ const fleeting = (c: Card) => c.kind === 'starting' || c.kind === 'power';
 /** Does the steps, one automation at a time and only when it does not get in the way of the user. */
 export class Runner {
   private lane: Job[] = [];
-  private active?: Job & { superseded?: boolean };
+  private active?: Job & { superseded?: boolean; dropped?: boolean };
   private shown: Card[];
   private count?: Countdown;
   private answerBy?: number;
   private unanswered = false;
+  private lastTick?: number;
 
   constructor(private deps: RunnerDeps, private book: AutomationBook, private scheduler: () => Scheduler) {
     this.shown = deps.saved.read();
@@ -157,6 +161,14 @@ export class Runner {
   async tick(): Promise<void> {
     const now = this.deps.now().getTime();
     this.countDown(now);
+    const slept = this.lastTick !== undefined && now - this.lastTick > ON_TIME;
+    this.lastTick = now;
+    for (const job of [...this.lane]) {
+      const since = Math.max(job.run.stepDueAt ?? job.run.dueAt, job.notBefore ?? 0);
+      if (!this.scheduler().expired(job.a, job.run, since, slept)) continue;
+      this.drop(job.card);
+      this.lane = this.lane.filter((j) => j !== job);
+    }
     if (this.active) {
       if (this.answerBy && now >= this.answerBy) {
         this.answerBy = undefined;
@@ -167,21 +179,18 @@ export class Runner {
     }
     if (this.count) return;
     const ready = this.lane.filter((j) => (j.notBefore ?? 0) <= now);
-    const leaves = (j: Job) => {
-      const s = j.a.steps[j.run.step];
-      return s.do === 'power' && (s.what === 'shutdown' || s.what === 'restart');
-    };
-    // Behind a locked screen only that can go on, whatever is waiting before it.
-    const job = (this.deps.locked() ? ready.find(leaves) : undefined) ?? ready[0];
+    // Behind a locked screen only this can go on, whatever is waiting before it.
+    const power = (j: Job) => j.a.steps[j.run.step].do === 'power';
+    const job = (this.deps.locked() ? ready.find(power) : undefined) ?? ready[0];
     if (!job) return;
     const step = job.a.steps[job.run.step];
-    const leaving = leaves(job);
-    if (this.deps.busy() || (this.deps.locked() && !leaving)) {
+    if (this.deps.busy() || (this.deps.locked() && !power(job))) {
       this.drop(job.card);
       Object.assign(job, { since: undefined, card: undefined });
       return;
     }
-    const direct = leaving || (step.do === 'open' && /^https:/i.test(step.target));
+    // These count down first, or only open something.
+    const direct = (step.do === 'power' && (step.what === 'shutdown' || step.what === 'restart')) || (step.do === 'open' && /^https:/i.test(step.target));
     if (!direct && this.deps.idleSeconds() < QUIET_S) {
       job.since ??= now;
       if (now - job.since < PATIENCE_MS) return;
@@ -226,6 +235,7 @@ export class Runner {
       this.answerBy = undefined;
       if (end.state === 'done') this.go(job, `Done: ${step.prompt}`);
       else if (end.state === 'failed') this.finish(job, 'failed', end.note);
+      else if (end.state === 'declined') this.finish(job, 'skipped', 'You said no.');
       else if (this.unanswered || end.state === 'needs-you') {
         this.finish(job, 'needs-you', 'It had a question and got no answer.');
         this.tellAbout('needs-you', job.a, `${this.name(job.a)} had a question and stopped, because there was no answer.`);
@@ -242,7 +252,9 @@ export class Runner {
   }
 
   private go(job: Job, result: string): void {
+    if (this.active?.dropped) return this.finish({ ...job, run: { ...job.run, results: [...job.run.results, result] } }, 'skipped', 'You stopped it.');
     if (!this.next(job, result)) this.advance(job);
+    return undefined;
   }
 
   private async powerStep(job: Job, what: PowerAction): Promise<void> {
@@ -250,7 +262,7 @@ export class Runner {
     if (what === 'shutdown' || what === 'restart') {
       // Whatever happens after the countdown, this one is over.
       this.finish({ ...job, run: { ...before, results: [...before.results, DID[what]] } }, 'done');
-      if ((await this.power(what)) === 'stopped') this.book.saveRun({ ...before, state: 'skipped', stepDueAt: undefined, note: 'You stopped the countdown.' });
+      if ((await this.power(what, undefined, before.trigger === STARTED_IT ? GRACE_MS : 0)) === 'stopped') this.book.saveRun({ ...before, state: 'skipped', stepDueAt: undefined, note: 'You stopped the countdown.' });
       this.deps.changed();
       return;
     }
@@ -261,13 +273,14 @@ export class Runner {
   }
 
   /** Shutdown and restart count down first, over everything, and any sign of the user stops them. */
-  async power(what: PowerAction, signal?: AbortSignal): Promise<'done' | 'stopped'> {
+  async power(what: PowerAction, signal?: AbortSignal, grace = GRACE_MS): Promise<'done' | 'stopped'> {
+    if (signal?.aborted) return 'stopped';
     if (what === 'shutdown' || what === 'restart') {
       if (this.count) return 'stopped';
       const began = this.deps.now().getTime();
       const card = crypto.randomUUID();
       const result = await new Promise<'done' | 'stopped'>((resolve) => {
-        this.count = { card, began, end: resolve };
+        this.count = { card, began, grace, end: resolve };
         signal?.addEventListener('abort', () => resolve('stopped'), { once: true });
         this.show({ id: card, kind: 'power', text: COUNTING[what], endsAt: began + COUNTDOWN_MS });
       });
@@ -285,8 +298,8 @@ export class Runner {
     // Whole seconds, so the last touch can be up to a second earlier than this says.
     const touched = now - this.deps.idleSeconds() * 1000 - 1000;
     // Well past the end: the computer slept through it, and has just been woken.
-    const slept = now > this.count.began + COUNTDOWN_MS + GRACE_MS;
-    if (slept || touched > this.count.began + GRACE_MS) this.count.end('stopped');
+    const slept = now > this.count.began + COUNTDOWN_MS + AWAKE_MS;
+    if (slept || touched > this.count.began + this.count.grace) this.count.end('stopped');
     else if (now >= this.count.began + COUNTDOWN_MS) this.count.end('done');
   }
 
@@ -337,7 +350,7 @@ export class Runner {
     return this.book.list().find((a) => this.book.runs(a.id).some((r) => r.id === runId))?.id ?? '';
   }
 
-  /** Removed or paused by the user: nothing of it may still start. */
+  /** Removed, changed or paused by the user: nothing of it may still start. */
   forget(automationId: string): void {
     for (const job of this.lane.filter((j) => j.a.id === automationId)) {
       this.drop(job.card);
@@ -345,6 +358,7 @@ export class Runner {
     }
     this.lane = this.lane.filter((j) => j.a.id !== automationId);
     if (this.active?.a.id === automationId) {
+      this.active.dropped = true;
       if (this.count) this.count.end('stopped');
       else if (this.active.a.steps[this.active.run.step]?.do === 'task') this.deps.stopTask();
     }

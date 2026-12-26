@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { acts, Automation, AutomationRun, conditionText, holds, MINUTE, nextTime, Trigger, triggerText } from '../../shared/automation';
+import { acts, Automation, AutomationRun, conditionText, holds, MINUTE, nextTime, ON_THE_CLOCK, Trigger, triggerText } from '../../shared/automation';
 import { AutomationBook } from './book';
 
 export interface Missed {
@@ -18,12 +18,13 @@ export interface Facts {
 }
 
 /** Within this, it is simply on time. */
-const ON_TIME = MINUTE;
+export const ON_TIME = MINUTE;
 const LATE = 60 * MINUTE;
 const HOUR = 60 * MINUTE;
 const MOST_PER_HOUR = 20;
 const TOO_OFTEN = 'More than 20 times in an hour.';
 const MOST_FAILURES = 3;
+export const STARTED_IT = 'You started it';
 
 /**
  * Compares the clock with the list, once a second. A long timer would stop during sleep and not notice a changed clock.
@@ -90,6 +91,9 @@ export class Scheduler {
     const dueAt = lastBefore(a.trigger, a.nextAt!, now);
     const over = a.trigger.kind === 'once';
     const met = await this.meets(a, now);
+    // Paused, removed or changed in the meantime.
+    const still = this.book.get(a.id);
+    if (still?.state !== 'on' || still.nextAt !== a.nextAt) return;
     this.book.update(a.id, over ? { state: 'done', nextAt: undefined } : { nextAt: nextTime(a.trigger, now) });
     const run = this.newRun(a, triggerText(a.trigger, a.oneTime, new Date(dueAt)), dueAt);
     if (!met) {
@@ -102,9 +106,12 @@ export class Scheduler {
 
   /** Something happened that this automation waits for. */
   async fire(id: string, trigger: string): Promise<void> {
-    const a = this.book.get(id);
     const now = this.clock.now();
-    if (!a || a.state !== 'on' || !(await this.meets(a, now))) return;
+    const asked = this.book.get(id);
+    if (asked?.state !== 'on' || !(await this.meets(asked, now))) return;
+    // Looked up again: it may have been switched off meanwhile, or have started for the file next to this one.
+    const a = this.book.get(id);
+    if (a?.state !== 'on') return;
     if (a.oneTime) this.book.update(id, { state: 'done' });
     this.begins(a, this.newRun(a, trigger, now.getTime()));
   }
@@ -112,7 +119,13 @@ export class Scheduler {
   /** Asked for by the user, whatever the conditions say. */
   runNow(id: string): void {
     const a = this.book.get(id);
-    if (a) this.hand(a, this.store(this.newRun(a, 'You started it', this.clock.now().getTime())));
+    if (a) this.hand(a, this.store(this.newRun(a, STARTED_IT, this.clock.now().getTime())));
+  }
+
+  /** Something came that it could not take on; kept with its runs. */
+  passed(id: string, note: string): void {
+    const a = this.book.get(id);
+    if (a) this.book.saveRun({ ...this.newRun(a, note, this.clock.now().getTime()), state: 'skipped', note });
   }
 
   private async meets(a: Automation, now: Date): Promise<boolean> {
@@ -155,9 +168,23 @@ export class Scheduler {
     this.waiting.push(run);
   }
 
-  /** Gone from the list: nothing of it may still start. */
+  /** Paused, changed or removed: nothing of it may still start. */
   forget(automationId: string): void {
     this.waiting = this.waiting.filter((r) => r.automationId !== automationId);
+    for (const run of this.book.runs(automationId)) if (run.state === 'waiting') this.book.saveRun({ ...run, state: 'skipped', stepDueAt: undefined, note: 'You stopped it.' });
+  }
+
+  /**
+   * A run that had to wait for the user, the lock screen or another run. Says true when it is too late for it now.
+   * What waits for a moment on the clock is not for hours later, and nothing switches a computer off after it has slept.
+   */
+  expired(a: Automation, run: AutomationRun, since: number, slept: boolean): boolean {
+    const now = this.clock.now().getTime();
+    const late = now - since;
+    const power = a.steps.slice(run.step).some((s) => s.do === 'power');
+    if (!(power && slept && late > ON_TIME) && !(late > LATE && (power || ON_THE_CLOCK.includes(a.trigger.kind)))) return false;
+    this.skip(a, run, run.stepDueAt ?? run.dueAt, now);
+    return true;
   }
 
   /** Too long ago to still do. A computer that has just been switched on is never switched off for yesterday. */

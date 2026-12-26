@@ -56,6 +56,8 @@ import { pause, prefersReducedMotion, ROLL_MS } from '../hud/motion';
 
 export type { PanelId };
 
+const NOTHING_LATER: AutomationState = { automations: [], proposals: [], cards: [] };
+
 /** Where the bar is on its way to becoming the orb, or back. */
 export type MorphState = 'bar' | 'closing' | 'orb' | 'opening';
 
@@ -428,8 +430,9 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       api.listMcpServers ? api.listMcpServers() : Promise.resolve([]),
       api.listShortcuts ? api.listShortcuts() : Promise.resolve([]),
       api.listRules ? api.listRules() : Promise.resolve([]),
-      api.getAutomations ? api.getAutomations() : Promise.resolve({ automations: [], proposals: [], cards: [] }),
-      api.listAnswers ? api.listAnswers() : Promise.resolve([]),
+      // Whatever is wrong with these, the bar and the settings still have to work.
+      api.getAutomations ? api.getAutomations().catch(() => NOTHING_LATER) : Promise.resolve(NOTHING_LATER),
+      api.listAnswers ? api.listAnswers().catch(() => []) : Promise.resolve([]),
     ]);
     set({
       rules,

@@ -20,7 +20,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       if (isBusy(s.status)) await s.interrupt();
     } else if (s.pendingQuestion) {
       await s.answerQuestion(s.pendingQuestion.id, text);
-    } else if (isBusy(s.status)) {
+    } else if (isBusy(s.status) && !s.run?.automation) {
       await s.steerSession(text, false);
     } else {
       await s.submit(text, { spoken: true });
