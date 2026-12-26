@@ -8,6 +8,7 @@ import { LocalStore } from '../db/store';
 import { OSDriver } from '../os/driver';
 import { powerCommand } from '../system/power';
 import { AutomationBook } from './book';
+import { answersFor } from './journal';
 import { Runner, TaskEnd } from './runner';
 import { Scheduler } from './scheduler';
 import { homePath, SignalSources, Signals } from './signals';
@@ -261,6 +262,9 @@ export class AutomationService {
     return this.settled();
   }
 
+  answersFor(prompt: string): string | undefined {
+    return answersFor(prompt, this.journal());
+  }
   journal(): JournalEntry[] {
     return this.book.journal();
   }

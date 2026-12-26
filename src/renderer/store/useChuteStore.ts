@@ -46,6 +46,9 @@ import {
 } from '../audio/ttsPlayer';
 
 import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
+import { acts, AutomationState, AutomationView, Card, Draft, JournalEntry, Proposal, triggerText } from '../../shared/automation';
+import type { AutomationAction } from '../../shared/ipc';
+import { playVoiceChime } from '../audio/voicePipeline';
 import { Intent, PanelId, readIntent } from '../intent';
 import { describeAction } from '../../shared/describe';
 import { CANCEL } from '../../shared/approval';
@@ -65,6 +68,8 @@ export interface RunStep {
 /** The task being worked on, or the last one, as the bar shows it. */
 export interface RunView {
   prompt: string;
+  /** It is an automation that is working. */
+  automation?: boolean;
   app?: string;
   steps: RunStep[];
   outcome?: { ok: boolean; text: string; sessionId: string; undoable: string[]; dryRun: boolean; actionsCount: number;
@@ -110,6 +115,10 @@ interface ChuteUIState {
   rules: AppRule[];
   /** What a typed setting or rule has just changed. */
   notice: { text: string; undo?: () => void } | null;
+  automations: AutomationView[];
+  proposals: Proposal[];
+  cards: Card[];
+  answers: JournalEntry[];
   /** null: not tested yet. */
   modelWorks: boolean | null;
   morph: MorphState;
@@ -180,6 +189,15 @@ interface ChuteUIState {
   inspectA11y: () => Promise<void>;
   /** Opens a panel, or closes it when it is already open. */
   setExpandedPanel: (panel: PanelId) => void;
+  applyAutomations: (state: AutomationState) => void;
+  /** The three that can be refused say why. */
+  acceptProposal: (id: string, draft: Draft) => Promise<string | undefined>;
+  changeAutomation: (id: string, draft: Draft) => Promise<string | undefined>;
+  refuseProposal: (id: string) => Promise<void>;
+  automationAction: (id: string, action: AutomationAction) => Promise<void>;
+  answerCard: (id: string, value: string) => Promise<void>;
+  loadAnswers: () => Promise<void>;
+  removeAnswers: (ids: string[]) => Promise<void>;
   setListeningVoice: (listening: boolean) => void;
   setVoice: (patch: Partial<Pick<ChuteUIState, 'voiceTranscript' | 'voiceLevel' | 'voiceNotice'>>) => void;
   applyStreamEvent: (event: SessionStreamEvent) => void;
@@ -247,6 +265,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   mcpServerPort: 3847,
 };
 
+/** What was in the bar before an automation started working. */
+let beforeAutomation: RunView | null = null;
 let runCounter = 0;
 /** The bar rolled up by itself for a task, so it has to come back by itself too. */
 let rolledUpForRun = false;
@@ -273,7 +293,12 @@ export function advanceRun(run: RunView | null, event: SessionStreamEvent): RunV
 }
 
 /** What Enter does with this line. The name of a shortcut always runs it. */
-export function readLine(text: string, state: { settings: AppSettings; shortcuts: TaskShortcut[] }): Intent {
+export function readLine(text: string, state: { settings: AppSettings; shortcuts: TaskShortcut[]; automations?: AutomationView[] }): Intent {
+  if (/^(?:please )?(?:cancel|stop|remove|annuleer|stop|verwijder) (?:the |my |de |mijn )?(?:timer|reminder|herinnering)[.!]?$/i.test(text.trim())) {
+    const set = (state.automations ?? []).filter((a) => a.state === 'on' && a.oneTime && !acts(a));
+    if (set.length === 1) return { kind: 'cancel', id: set[0].id, label: `cancel “${set[0].sentence.replace(/\.$/, '')}”` };
+    return { kind: 'open', panel: 'automations', label: 'open Automations' };
+  }
   const said = text.trim().toLowerCase().replace(/[.!?]+$/, '');
   const shortcut = state.shortcuts.find((s) => s.name.toLowerCase() === said);
   return shortcut ? { kind: 'task', label: `run ${shortcut.name}` } : readIntent(text, state.settings);
@@ -338,6 +363,10 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   heights: {},
   rules: [],
   notice: null,
+  automations: [],
+  proposals: [],
+  cards: [],
+  answers: [],
   modelWorks: null,
   morph: 'bar',
   run: null,
@@ -375,6 +404,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       mcpServers,
       shortcuts,
       rules,
+      later,
+      answers,
     ] = await Promise.all([
       api.getSettings(),
       api.listProviders(),
@@ -395,9 +426,13 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       api.listMcpServers ? api.listMcpServers() : Promise.resolve([]),
       api.listShortcuts ? api.listShortcuts() : Promise.resolve([]),
       api.listRules ? api.listRules() : Promise.resolve([]),
+      api.getAutomations ? api.getAutomations() : Promise.resolve({ automations: [], proposals: [], cards: [] }),
+      api.listAnswers ? api.listAnswers() : Promise.resolve([]),
     ]);
     set({
       rules,
+      answers,
+      ...later,
       morph: isOrb(settings.hudLevel) ? 'orb' : 'bar',
       shortcuts,
       settings,
@@ -980,6 +1015,27 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       set({ run: null, notice: null, expandedPanel: 'none' });
       await before.updateSettings({ tour: 'new' });
     }
+    if (intent.kind === 'cancel') {
+      await before.automationAction(intent.id, 'remove');
+      set({ notice: { text: 'Cancelled.' } });
+    }
+    if (intent.kind === 'automation') {
+      const { draft } = intent;
+      const made = await window.chute?.proposeAutomation(draft);
+      if (made?.error) set({ notice: { text: made.error } });
+      if (!made?.startedId) return;
+      const id = made.startedId;
+      const when = triggerText(draft.trigger, draft.oneTime, new Date());
+      set({
+        notice: {
+          text: `I will ${draft.steps[0].do === 'ask' ? 'ask' : 'remind'} you ${when[0].toLowerCase()}${when.slice(1)}.`,
+          undo: () => {
+            set({ notice: null });
+            void get().automationAction(id, 'remove');
+          },
+        },
+      });
+    }
     if (intent.kind === 'setting') {
       const old = Object.fromEntries(Object.keys(intent.patch).map((k) => [k, before.settings[k as keyof AppSettings]])) as Partial<AppSettings>;
       await before.updateSettings(intent.patch);
@@ -1009,6 +1065,38 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
         },
       });
     }
+  },
+
+  applyAutomations: (state) => {
+    const { cards, settings } = get();
+    set(state);
+    // Heard once, when it appears.
+    const fresh = state.cards.find((c) => !cards.some((k) => k.id === c.id) && (c.kind === 'reminder' || c.kind === 'question'));
+    if (!fresh) return;
+    if (settings.voiceFeedback) {
+      void playSpeech(fresh.kind === 'reminder' ? fresh.text : fresh.kind === 'question' ? fresh.question : '', {
+        provider: settings.ttsProvider, voice: settings.ttsVoice, rate: settings.ttsRate, pitch: settings.ttsPitch, volume: settings.ttsVolume, streamSentences: false,
+      });
+    } else if (settings.voiceChimesEnabled) playVoiceChime('done');
+  },
+  acceptProposal: async (id, draft) => (await window.chute?.acceptAutomation(id, draft))?.error,
+  changeAutomation: async (id, draft) => (await window.chute?.changeAutomation(id, draft))?.error,
+  refuseProposal: async (id) => window.chute?.refuseAutomation(id),
+  automationAction: async (id, action) => window.chute?.automationAction(id, action),
+  answerCard: async (id, value) => {
+    const question = get().cards.find((c) => c.id === id)?.kind === 'question';
+    // Gone at once; the engine confirms it.
+    set((s) => ({ cards: s.cards.filter((c) => c.id !== id) }));
+    await window.chute?.answerCard(id, value);
+    if (question) await get().loadAnswers();
+  },
+  loadAnswers: async () => {
+    const answers = await window.chute?.listAnswers?.();
+    if (answers) set({ answers });
+  },
+  removeAnswers: async (ids) => {
+    const answers = await window.chute?.removeAnswers(ids);
+    if (answers) set({ answers });
   },
 
   saveRule: async (rule) => {
@@ -1200,6 +1288,22 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
         });
       }
       return;
+    }
+    if (event.automation) {
+      const { run, status } = get();
+      const own = run?.automation;
+      // The user has already gone on with something else.
+      if (!own && run && !run.outcome && (status === 'thinking' || status === 'acting') && event.pendingQuestion === undefined) return;
+      const over = event.status === 'idle' || event.status === 'error' || event.status === 'interrupted';
+      if (over) {
+        if (own) set({ run: beforeAutomation, status: 'idle', pendingQuestion: null });
+        beforeAutomation = null;
+        return;
+      }
+      if (!own) {
+        beforeAutomation = run;
+        set({ run: { prompt: event.automation, steps: [], automation: true }, notice: null });
+      }
     }
     const shouldExpandOnError =
       event.status === 'error' && get().settings.hudLevel === 'edge-pill';

@@ -25,6 +25,7 @@ export async function startAutomations(opts: { windows?: SimWindow[]; plans?: Mo
         allow: (id, name) => service.allow(id, name),
         remove: (id) => void service.remove(id),
         asking: (open) => service.asking(open),
+        answersFor: (prompt) => service.answersFor(prompt),
       },
       onSessionEvent: (e) => {
         events.push(e);

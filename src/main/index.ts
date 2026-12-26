@@ -1,5 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import {
   app,
   BrowserWindow,
@@ -8,6 +10,8 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  net,
+  powerMonitor,
   safeStorage,
   screen,
   session,
@@ -44,6 +48,9 @@ import { RuleInput } from '../shared/rules';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
 import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
+import { AutomationService } from './automation/service';
+import { AutomationState, Draft } from '../shared/automation';
+import { AutomationAction } from '../shared/ipc';
 import { computeCaptureGeometry } from './os/screenGeometry';
 import { AIProviderRegistry } from './ai/providers';
 import { LocalModelManager } from './ai/localModels';
@@ -66,6 +73,9 @@ let vault: SecretVault;
 let osDriver: OSDriver;
 let ruleBook: RuleBook;
 let shield: Shield;
+let automations: AutomationService;
+let screenLocked = false;
+let batteryHeard: ((percent: number) => void) | undefined;
 let providers: AIProviderRegistry;
 let localModels: LocalModelManager;
 let ttsService: TTSService;
@@ -430,7 +440,8 @@ function registerShortcuts(): void {
 
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.SESSION_SEND, async (_ev, req: SendCommandRequest) => {
-    const res = await orchestrator.runCommand(req);
+    automations.userStarts();
+    const res = await orchestrator.runCommand({ ...req, origin: undefined });
     void telemetry?.trackSessionCompleted({
       mode: req.mode || store.getSettings().activeMode,
       provider: res.usedProviderId,
@@ -469,6 +480,43 @@ function registerIpcHandlers(): void {
     async (_ev, req: { name: string; sessionId: string; prompt: string }) =>
       store.saveShortcut({ name: req.name, prompt: req.prompt, steps: store.stepsOfRun(req.sessionId, req.prompt) }),
   );
+
+  /** What went wrong is a sentence for the user, not an error of the program. */
+  const orError = async <T extends object>(work: () => Promise<T>): Promise<T | { error: string }> => {
+    try {
+      return await work();
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_STATE, async () => automations.state());
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_PROPOSE, (_ev, draft: Draft) => orError(async () => ({ startedId: (await automations.propose(draft, 'user')).started?.id })));
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_ACCEPT, (_ev, id: string, draft: Draft) =>
+    orError(async () => {
+      const before = store.getSettings().dryRun;
+      await automations.accept(id, draft);
+      const settings = store.getSettings();
+      if (settings.dryRun !== before) {
+        hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, settings);
+        tray?.setContextMenu(buildTrayMenu());
+      }
+      return {};
+    }),
+  );
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_REFUSE, async (_ev, id: string) => void automations.refuse(id));
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_CHANGE, (_ev, id: string, draft: Draft) => orError(async () => (await automations.change(id, draft), {})));
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_ACTION, async (_ev, id: string, action: AutomationAction) => {
+    if (action === 'run') automations.runNow(id);
+    else if (action === 'remove') automations.remove(id);
+    else automations.setState(id, action);
+  });
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_ANSWER, async (_ev, cardId: string, value: string) => void automations.answer(cardId, value));
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_JOURNAL, async () => automations.journal());
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_FORGET, async (_ev, ids: string[]) => {
+    for (const id of ids) automations.removeEntry(id);
+    return automations.journal();
+  });
+  ipcMain.on(IPC_CHANNELS.AUTOMATIONS_BATTERY, (_ev, percent: number) => batteryHeard?.(percent));
 
   ipcMain.handle(IPC_CHANNELS.RULES_LIST, async () => ruleBook.list());
   ipcMain.handle(IPC_CHANNELS.RULES_SAVE, async (_ev, rule: RuleInput) => ruleBook.save(rule));
@@ -917,6 +965,14 @@ async function bootstrap(): Promise<void> {
         if (failure) throw new Error(failure);
       },
       documentsDir: path.join(app.getPath('documents'), 'Chute'),
+      automations: {
+        propose: (raw, from) => automations.proposeRaw(raw, from),
+        remove: (id) => void automations.remove(id),
+        power: (what, signal) => automations.power(what, signal),
+        allow: (id, name) => automations.allow(id, name),
+        asking: (open) => automations.asking(open),
+        answersFor: (prompt) => automations.answersFor(prompt),
+      },
       onSessionEvent: (event) => {
         setRunActive(event.status === 'thinking' || event.status === 'acting');
         hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, event);
@@ -931,6 +987,7 @@ async function bootstrap(): Promise<void> {
     mcpClient,
     shield,
   );
+  automations = createAutomations();
   mcpServer = new ChuteMcpServer(store, osDriver, orchestrator, app.getVersion());
 
   // Ready before the first command instead of during it.
@@ -942,11 +999,61 @@ async function bootstrap(): Promise<void> {
   createSystemTray();
   registerShortcuts();
   updater.startBackgroundSchedule();
+  void automations.begin((fn) => {
+    const timer = setInterval(fn, 1000);
+    return () => clearInterval(timer);
+  });
   if (store.getSettings().mcpServerEnabled) {
     void mcpServer.start();
   }
   void mcpClient.connectEnabledServers();
   void telemetry.trackStartupAndInstallerSummary(systemIntegration.getLaunchAtStartup());
+}
+
+const POWER_EVENTS = { locked: 'lock-screen', unlocked: 'unlock-screen', woken: 'resume', plugged: 'on-ac', unplugged: 'on-battery' } as const;
+
+function createAutomations(): AutomationService {
+  powerMonitor.on('lock-screen', () => (screenLocked = true));
+  powerMonitor.on('unlock-screen', () => (screenLocked = false));
+  return new AutomationService({
+    store,
+    now: () => new Date(),
+    platform: process.platform,
+    sources: {
+      idleSeconds: () => powerMonitor.getSystemIdleTime(),
+      awake: async () => osDriver.keepsAwake?.(),
+      apps: async () => ((await osDriver.listApps?.()) ?? []).filter((name) => !ruleBook.hides({ app: name })),
+      online: () => net.isOnline(),
+      plugged: () => !powerMonitor.isOnBatteryPower(),
+      on: (event, fn) => {
+        const name = POWER_EVENTS[event] as 'resume';
+        powerMonitor.on(name, fn);
+        return () => powerMonitor.removeListener(name, fn);
+      },
+      battery: (fn) => {
+        batteryHeard = fn;
+        return () => (batteryHeard = undefined);
+      },
+    },
+    locked: () => screenLocked,
+    engine: orchestrator,
+    driver: osDriver,
+    runSystem: async (command, args) => {
+      // For trying it out without the computer going off.
+      if (!app.isPackaged && process.env.CHUTE_SYSTEM_LOG) return fs.appendFileSync(process.env.CHUTE_SYSTEM_LOG, `${[command, ...args].join(' ')}\n`);
+      await promisify(execFile)(command, args, { windowsHide: true });
+    },
+    changed: (state: AutomationState) => {
+      hudWindow?.webContents.send(IPC_CHANNELS.AUTOMATIONS_CHANGED, state);
+      overlayWindow?.webContents.send(IPC_CHANNELS.AUTOMATIONS_CHANGED, state);
+    },
+    // In view, but the keyboard stays with what the user is doing.
+    attention: () => {
+      if (!hudWindow) return;
+      if (!hudWindow.isVisible()) hudWindow.showInactive();
+      hudWindow.moveTop();
+    },
+  });
 }
 
 /** The page plays the transition and moves the window at the right moment, so it only gets told what is wanted. */
@@ -1038,6 +1145,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   hudPlacement?.dispose();
   updater?.stopBackgroundSchedule();
+  automations?.stop();
   void mcpServer?.stop();
   mcpClient?.disposeAll();
   tray?.destroy();
