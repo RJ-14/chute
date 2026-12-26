@@ -94,6 +94,16 @@ describe('the vault process', () => {
     await expect(ask({ do: 'list' })).rejects.toThrow('The vault is locked.');
   });
 
+  it('leaves the disk alone while it is locked', async () => {
+    const { ask } = client();
+    await ask({ do: 'create', secret: MASTER });
+    await ask({ do: 'lock' });
+    const spy = vi.spyOn(fs, 'readFileSync');
+    children[0].tick();
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
   it('locks by itself after sleep, before it answers anything', async () => {
     const { ask } = client();
     await ask({ do: 'create', secret: MASTER });

@@ -158,6 +158,7 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
     if (vault.isOpen && deps.now() - used >= lockAfter) lock();
   }
   deps.every(LOOK_EVERY, () => {
+    if (!vault.isOpen) return;
     expire();
     tell();
   });
