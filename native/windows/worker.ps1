@@ -60,6 +60,7 @@ public static class ChuteWorker {
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GUITHREADINFO i);
   [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+  [DllImport("user32.dll")] static extern uint MsgWaitForMultipleObjectsEx(uint n, IntPtr[] handles, uint ms, uint wake, uint flags);
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT v, int size);
@@ -517,8 +518,27 @@ public static class ChuteWorker {
     Own.Add((uint)Process.GetCurrentProcess().Id);
     var json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
     Console.Out.WriteLine("{\"ready\":true}"); Console.Out.Flush();
-    string line;
-    while ((line = Console.In.ReadLine()) != null) {
+    // Whoever copies something last owns a window that Windows sends messages to. This thread has to keep answering those:
+    // otherwise the next copy in any program waits five seconds. So another thread waits for the commands.
+    var lines = new Queue<string>();
+    var arrived = new AutoResetEvent(false);
+    var handles = new[] { arrived.SafeWaitHandle.DangerousGetHandle() };
+    var reader = new Thread(delegate() {
+      string read;
+      do { read = Console.In.ReadLine(); lock (lines) lines.Enqueue(read); arrived.Set(); } while (read != null);
+    });
+    reader.IsBackground = true;
+    reader.Start();
+    while (true) {
+      string line = null;
+      bool any;
+      lock (lines) { any = lines.Count > 0; if (any) line = lines.Dequeue(); }
+      if (!any) {
+        MsgWaitForMultipleObjectsEx(1, handles, 0xFFFFFFFF, 0x4FF, 4);  // any message, also one that already waits
+        System.Windows.Forms.Application.DoEvents();
+        continue;
+      }
+      if (line == null) break;
       if (line.Trim().Length == 0) continue;
       var reply = new Obj();
       try {

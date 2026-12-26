@@ -189,7 +189,10 @@ if (!observeOnly) {
     await board.clear();
     expect((await pasted()) === '', `still there: ${state.message}`);
     await board.copy('planted-secret');
+    // The next program that copies something must not have to wait for the one before.
+    const began = performance.now();
     await act({ type: 'clipboard_write', text: 'mine' });
+    expect(performance.now() - began < 1500, `the next copy waited ${Math.round(performance.now() - began)} ms`);
     await board.clear();
     expect((await pasted()) === 'mine', `pasted ${state.message}`);
     board.dispose();
