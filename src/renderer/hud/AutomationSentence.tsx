@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { conditionText, contentOf, daysText, Draft, MINUTE, minutesText, momentText, POWER_TEXT, PowerAction, Step, Trigger, triggerText } from '../../shared/automation';
+import { conditionText, contentOf, daysText, Draft, inSentence, MINUTE, minutesText, momentText, POWER_TEXT, PowerAction, Step, Trigger, triggerText } from '../../shared/automation';
 import { Phrase, Sentence } from '../panels/Sentence';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -152,4 +152,4 @@ export const AutomationSentence: React.FC<{ draft: Draft; onChange: (draft: Draf
   );
 };
 
-export const nextText = (nextAt: number | undefined): string | undefined => (nextAt === undefined ? undefined : nextAt - Date.now() < MINUTE ? 'in less than a minute' : momentText(nextAt, new Date()).toLowerCase());
+export const nextText = (nextAt: number | undefined): string | undefined => (nextAt === undefined ? undefined : nextAt - Date.now() < MINUTE ? 'in less than a minute' : inSentence(momentText(nextAt, new Date())));

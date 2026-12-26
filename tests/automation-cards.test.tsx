@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HudApp } from '../src/renderer/hud/HudApp';
 import { OverlayApp } from '../src/renderer/overlay/OverlayApp';
 import { useChuteStore } from '../src/renderer/store/useChuteStore';
-import { AutomationView, Card, Draft, Proposal, sentence } from '../src/shared/automation';
+import { AutomationView, Card, CHECK_FIRST, Draft, Proposal, sentence } from '../src/shared/automation';
 import { SessionStreamEvent } from '../src/shared/types';
 
 type Store = ReturnType<typeof useChuteStore.getState>;
@@ -110,6 +110,18 @@ describe('something that acts', () => {
     expect(api.acceptAutomation).toHaveBeenCalledWith('p', {
       ...draft, trigger: { kind: 'weekly', days: [1, 5], time: '10:30' }, conditions: [], sendTo: [], steps: [draft.steps[0], { do: 'open', target: 'Agenda', afterMinutes: 5 }],
     });
+  });
+
+  it('leaves no old message behind', async () => {
+    show();
+    set({ notice: { text: 'I will remind you today at 15:42.' }, run: { prompt: 'x', steps: [], outcome: { ok: true, text: CHECK_FIRST, sessionId: 's', undoable: [], dryRun: false, actionsCount: 0 } } });
+    set({ proposals: [proposal(idle)] });
+    expect(screen.queryByText('I will remind you today at 15:42.')).toBeNull();
+    expect(screen.queryByText(CHECK_FIRST)).toBeNull();
+    click('Start it');
+    await waitFor(() => expect(state()).toMatchObject({ run: null, notice: { text: 'It is on.' } }));
+    act(() => state().applyAutomations({ automations: [], proposals: [], cards: [reminder('1', 'Call Tom')] }));
+    expect(state().notice).toBeNull();
   });
 
   it('says so when it cannot start, and who asks', async () => {

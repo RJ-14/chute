@@ -1,5 +1,5 @@
 import { Ability, RuleInput } from '../shared/rules';
-import { acts, Draft, stepText, triggerText } from '../shared/automation';
+import { acts, Draft, inSentence, stepText, triggerText } from '../shared/automation';
 import type { AppSettings } from '../shared/types';
 import { readWhen } from '../shared/when';
 
@@ -92,7 +92,7 @@ export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' |
   if (draft) {
     const when = triggerText(draft.trigger, draft.oneTime, now);
     const what = draft.steps[0].do === 'remind' ? 'remind you' : stepText(draft.steps[0]);
-    return { kind: 'automation', draft, label: `${what} ${when[0].toLowerCase()}${when.slice(1)}${acts(draft) ? ', after your yes' : ''}` };
+    return { kind: 'automation', draft, label: `${what} ${inSentence(when)}${acts(draft) ? ', after your yes' : ''}` };
   }
 
   for (const [key, names, say, plural] of SWITCHES) {

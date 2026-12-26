@@ -121,6 +121,12 @@ await check('sees the window, its fields and its button', async () => {
 await timed('inspect', () => driver.inspectA11yTree());
 await timed('fingerprint', () => driver.fingerprint(), 20);
 
+await check('lists the apps, and knows whether something keeps the screen on', async () => {
+  const [apps, awake] = [await driver.listApps(), await driver.keepsAwake()];
+  console.log(`        ${apps.length} apps, screen kept on: ${awake}`);
+  expect(apps.some((a) => /electron/i.test(a)), `apps: ${apps.join(', ')}`);
+});
+
 if (!observeOnly) {
   await check('click lands on the button', async () => {
     await act({ type: 'click', ...at('Save form') });
@@ -281,6 +287,13 @@ if (exe) {
       throw new Error(`name=${state.name} clicks=${state.clicks} keys=${state.keys.slice(-12)} in Chute's own field: ${typedHere}\n        ${did}\n        answer=${res.answerText}`);
     }
     expect(/Saved Grace Hopper/.test(res.answerText), `answer=${res.answerText}`);
+  });
+  await check('a reminder comes on time and can be answered', async () => {
+    const made = await js(`window.chute.proposeAutomation({ trigger: { kind: 'once', at: Date.now() + 2000 }, conditions: [], steps: [{ do: 'remind', text: 'Water the plants' }], oneTime: true, sendTo: [] })`);
+    expect(made.startedId, JSON.stringify(made));
+    await until(() => js('document.querySelector("[aria-label=Reminder]")?.textContent.includes("Water the plants")'), 'no reminder');
+    await js('[...document.querySelectorAll("[aria-label=Reminder] button")].find((b) => b.textContent === "Done").click()');
+    await until(() => js('window.chute.getAutomations().then((s) => s.cards.length === 0 && s.automations[0].runs[0].state === "done")'), 'not finished');
   });
   await check('the model got a real screenshot', async () => {
     const access = await js('window.chute.getPermissions()');

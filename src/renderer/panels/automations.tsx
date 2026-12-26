@@ -61,7 +61,7 @@ export function automationStops(s: Store): Stop[] {
     .map((a) => ({
       id: a.id,
       title: a.sentence,
-      note: a.state === 'paused' ? 'Paused' : a.state === 'done' ? 'Over' : nextText(a.nextAt),
+      note: a.state === 'paused' ? 'Paused' : a.state === 'done' ? 'Over' : a.nextAt ? momentText(a.nextAt, new Date()) : undefined,
       problem: a.state === 'paused' && Boolean(a.reason),
       body: <Detail key={a.id} automation={a} />,
       items: a.runs.length ? a.runs.map(past) : undefined,

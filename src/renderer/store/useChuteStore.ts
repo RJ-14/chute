@@ -46,7 +46,7 @@ import {
 } from '../audio/ttsPlayer';
 
 import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
-import { acts, AutomationState, AutomationView, Card, Draft, JournalEntry, Proposal, triggerText } from '../../shared/automation';
+import { acts, AutomationState, AutomationView, Card, CHECK_FIRST, Draft, inSentence, JournalEntry, Proposal, triggerText } from '../../shared/automation';
 import type { AutomationAction } from '../../shared/ipc';
 import { playVoiceChime } from '../audio/voicePipeline';
 import { Intent, PanelId, readIntent } from '../intent';
@@ -265,6 +265,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   mcpServerPort: 3847,
 };
 
+/** The result that pointed at the proposal has done its work. */
+const answered = (s: ChuteUIState): Partial<ChuteUIState> => (s.run?.outcome?.text === CHECK_FIRST ? { run: null } : {});
 /** What was in the bar before an automation started working. */
 let beforeAutomation: RunView | null = null;
 let runCounter = 0;
@@ -1028,7 +1030,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       const when = triggerText(draft.trigger, draft.oneTime, new Date());
       set({
         notice: {
-          text: `I will ${draft.steps[0].do === 'ask' ? 'ask' : 'remind'} you ${when[0].toLowerCase()}${when.slice(1)}.`,
+          text: `I will ${draft.steps[0].do === 'ask' ? 'ask' : 'remind'} you ${inSentence(when)}.`,
           undo: () => {
             set({ notice: null });
             void get().automationAction(id, 'remove');
@@ -1072,6 +1074,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     set(state);
     // Heard once, when it appears.
     const fresh = state.cards.find((c) => !cards.some((k) => k.id === c.id) && (c.kind === 'reminder' || c.kind === 'question'));
+    if (state.cards.length > cards.length) set({ notice: null });
     if (!fresh) return;
     if (settings.voiceFeedback) {
       void playSpeech(fresh.kind === 'reminder' ? fresh.text : fresh.kind === 'question' ? fresh.question : '', {
@@ -1079,9 +1082,16 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       });
     } else if (settings.voiceChimesEnabled) playVoiceChime('done');
   },
-  acceptProposal: async (id, draft) => (await window.chute?.acceptAutomation(id, draft))?.error,
+  acceptProposal: async (id, draft) => {
+    const error = (await window.chute?.acceptAutomation(id, draft))?.error;
+    if (!error) set((s) => ({ ...answered(s), notice: { text: 'It is on.' } }));
+    return error;
+  },
   changeAutomation: async (id, draft) => (await window.chute?.changeAutomation(id, draft))?.error,
-  refuseProposal: async (id) => window.chute?.refuseAutomation(id),
+  refuseProposal: async (id) => {
+    set(answered);
+    await window.chute?.refuseAutomation(id);
+  },
   automationAction: async (id, action) => window.chute?.automationAction(id, action),
   answerCard: async (id, value) => {
     const question = get().cards.find((c) => c.id === id)?.kind === 'question';
