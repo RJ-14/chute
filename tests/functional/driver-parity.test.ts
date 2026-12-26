@@ -86,7 +86,7 @@ describe('Driver parity', () => {
       'window opened': [{ typed: 'stopped' }, 'pä$'],
       'other page': [{ typed: 'stopped' }, null],
       frame: { top: 'https://a.example/login', frame: 'https://f.example/' },
-      'nameless frame': true, 'firefox frame': true, 'fake chrome': { browser: false },
+      'filled field': [false, true], value: 'ada', 'nameless frame': true, 'firefox frame': true, 'fake chrome': { browser: false },
     });
   });
 

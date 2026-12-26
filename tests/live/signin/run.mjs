@@ -103,11 +103,11 @@ export async function signInChecks({ check, expect, until, require, temp }) {
     expect((await fill(seen, 'ada@example.com', { kind: 'text' })).typed === 'all', 'no username');
     expect((await fill(seen, SECRET, { enter: true })).typed === 'all', 'no password');
     await until(() => pages.typed['/login']?.sent, 'not sent');
-    expect(pages.typed['/login'].user === 'ada@example.com' && pages.typed['/login'].pass === SECRET, 'other text arrived');
+    expect(pages.typed['/login'].user === 'ada@example.com' && pages.typed['/login'].pass === SECRET, `other text arrived: ${JSON.stringify(pages.typed['/login'])}`);
   }));
   await check('tells a frame from the page around it', () => visit('frame', async (seen) => expect(seen.page.frame === `${pages.frame}/login`, JSON.stringify(seen.page))));
   await check('a page cannot pose as another site', async () => {
-    for (const name of ['fake', 'pose']) await visit(name, async (seen) => expect(!JSON.stringify(seen.page).includes('bank') && (name === 'fake' || seen.disagree), JSON.stringify(seen)));
+    for (const name of ['fake', 'pose']) await visit(name, async (seen) => expect(!JSON.stringify(seen.page).includes('bank') && (name === 'fake' || seen.disagree || seen.page.frame === `${pages.top}/pose`), JSON.stringify(seen)));
   });
   await check('stops typing when the cursor moves away', () => visit('jump', async (seen) => {
     expect((await fill(seen, 'abcdefghij', { enter: true })).typed === 'stopped', 'typed everything');

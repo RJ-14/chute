@@ -10,7 +10,8 @@ h = importlib.util.module_from_spec(spec)
 sys.dont_write_bytecode = True
 spec.loader.exec_module(h)
 S = types.SimpleNamespace(SHOWING=1, FOCUSED=2, SENSITIVE=3)
-h.Atspi = types.SimpleNamespace(StateType=S, CoordType=types.SimpleNamespace(SCREEN=0))
+h.Atspi = types.SimpleNamespace(StateType=S, CoordType=types.SimpleNamespace(SCREEN=0),
+                                Text=types.SimpleNamespace(get_character_count=lambda n: len(n.text), get_text=lambda n, a, b: n.text[a:b]))
 h.WAYLAND = False
 
 
@@ -32,9 +33,8 @@ class Node:
     get_child_count = lambda self: len(self.kids)
     get_child_at_index = lambda self, i: self.kids[i]
     get_extents = lambda self, _t: types.SimpleNamespace(x=0, y=0, width=9, height=9)
-    get_character_count = lambda self: len(self.text)
-    get_text = lambda self, a, b: self.text[a:b]
-    clear_cache_single = lambda self: None
+    get_text = lambda self: None  # an old method of another kind that hides the one with a range
+    clear_cache = lambda self: None  # all that Debian 12 has
 
     def grab_focus(self):
         Node.focus = self
@@ -90,4 +90,9 @@ desk(Node("document web", "", A, [Node("document web", "", A, form())]), ("firef
 out["firefox frame"] = h.identify({}).get("disagree")
 desk(Node("document web", "", A, form()), ("chrome", ""))
 out["fake chrome"] = h.identify({})["app"]
+desk(Node("document web", "", A, form()))
+page = h.look_at_fields()["fields"]
+page[0]["node"].text = "ada@example.com"
+out["filled field"] = [f["empty"] for f in h.identify({})["fields"]]
+out["value"] = h.text_value(page[0]["node"], 3)
 print(json.dumps(out))

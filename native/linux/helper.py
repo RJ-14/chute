@@ -182,8 +182,9 @@ def target():
 
 def text_value(node, limit):
     try:
-        count = node.get_character_count()
-        return node.get_text(max(0, 0), min(count, limit)) if count > 0 else ""
+        # By its interface: on the node itself, "get_text" is an older method without a range.
+        count = Atspi.Text.get_character_count(node)
+        return Atspi.Text.get_text(node, 0, min(count, limit)) if count > 0 else ""
     except Exception:  # noqa: BLE001 - not a text widget
         return ""
 
@@ -419,9 +420,18 @@ def identify(cmd):
     return result
 
 
+def look_afresh(node):
+    """What is remembered about it may be old. Before at-spi2 2.50 only everything below it can be forgotten too."""
+    getattr(node, "clear_cache_single", node.clear_cache)()
+
+
+# Without this xdotool leaves out letters such as "ä" and does not say so.
+UTF8 = {**os.environ, "LC_ALL": "C.UTF-8"}
+
+
 def type_key(*args, text=None):
     # Text goes in through the input of the program: its arguments can be read by every other program.
-    return subprocess.run(["xdotool", *args], input=text, text=True, capture_output=True, timeout=3).returncode == 0
+    return subprocess.run(["xdotool", *args], input=text, encoding="utf-8", capture_output=True, timeout=3, env=UTF8).returncode == 0
 
 
 def fill_secret(cmd):
@@ -446,7 +456,7 @@ def fill_secret(cmd):
         places = [f["node"] for f in here["fields"]] if cmd.get("moves") else [node]
 
         def has_cursor(one):
-            one.clear_cache_single()
+            look_afresh(one)
             return one.get_state_set().contains(Atspi.StateType.FOCUSED) and (one.get_role_name() == "password text") == (kind == "password")
 
         def still(nodes=places):
@@ -461,8 +471,9 @@ def fill_secret(cmd):
                 time.sleep(0.02)
         if not field["empty"]:
             type_key("key", "--clearmodifiers", "ctrl+a")
+        # A letter that is not on the keyboard gets a key first; a browser needs a moment to notice.
         for ch in text:
-            if not still() or not type_key("type", "--clearmodifiers", "--delay", "0", "--file", "-", text=ch):
+            if not still() or not type_key("type", "--clearmodifiers", "--delay", "12" if ch.isascii() else "40", "--file", "-", text=ch):
                 return stopped
             if cmd.get("moves"):
                 time.sleep(0.06)
