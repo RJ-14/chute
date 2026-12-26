@@ -149,6 +149,11 @@ describe('New Providers, Nerd Stats, Animated Orb & Interactive Questions', () =
     const { rerender } = render(<ChuteOrb status="thinking" style="chute-pilot" />);
     expect(screen.getByRole('button', { name: /Thinking/i })).toBeInTheDocument();
 
+    // At rest nothing keeps moving; while it works it does.
+    expect(screen.getByRole('button')).not.toHaveAttribute('data-rest');
+    rerender(<ChuteOrb status="idle" style="chute-pilot" />);
+    expect(screen.getByRole('button')).toHaveAttribute('data-rest');
+
     expect(ORB_STYLES.length).toBe(8);
     for (const style of ORB_STYLES) {
       rerender(<ChuteOrb status="acting" style={style.id} />);

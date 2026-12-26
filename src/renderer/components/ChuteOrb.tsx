@@ -110,6 +110,8 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
   const uid = useId().replace(/:/g, '');
   const state = resolveOrbState(status, isListeningVoice, hasQuestion);
   const meta = STATE_META[state];
+  // Moving without end costs a third of a processor core, all day. At rest it only moves under the pointer.
+  const rest = state === 'idle' ? '' : undefined;
   const floatCls = state === 'question' ? 'chute-orb-bounce' : 'chute-orb-float';
   const spinCls = state === 'thinking' ? 'chute-orb-spin-slow' : state === 'acting' ? 'chute-orb-spin-fast' : '';
 
@@ -593,7 +595,7 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
 
   if (preview) {
     return (
-      <div className="relative w-14 h-14 flex items-center justify-center">
+      <div data-rest={rest} className="relative w-14 h-14 flex items-center justify-center">
         <svg
           viewBox="0 0 100 100"
           className={`w-12 h-12 ${floatCls}`}
@@ -607,6 +609,7 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
 
   return (
     <button
+      data-rest={rest}
       type="button"
       onClick={onClick}
       title={`${meta.label} ${hint}`}
