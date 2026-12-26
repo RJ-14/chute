@@ -571,6 +571,7 @@ export class SessionOrchestrator {
       /** An automation came to a login while the vault was locked, and had changed nothing yet. */
       let needsVault = false;
       let notSignedIn: string | undefined;
+      let madeAccount = false;
       const scrub = async (text: string) => (this.hooks.scrub ? this.hooks.scrub(text) : text);
       this.liveSteeringQueue = [];
       let verifierFeedback: string | undefined;
@@ -1183,6 +1184,10 @@ export class SessionOrchestrator {
               failAction(action, 'Only the user can ask for this.');
               return 'stop';
             }
+            if (making && madeAccount) {
+              failAction(action, 'One account for each request. The user can ask for another one.');
+              return 'stop';
+            }
             if (!go) {
               failAction(action, 'Chute cannot do this here. Ask the user to do it.');
               return 'stop';
@@ -1227,6 +1232,7 @@ export class SessionOrchestrator {
               }
               previousSteps.push(making ? `[An account was made as ${result.as}; the login is kept in the vault. Continue from what is on the screen; use sign_in if it asks for a login]` : `[Signed in as ${result.as}]`);
               this.undo.did(`${making ? 'made an account' : 'signed in'} ${front ? `${isBrowser(front.processName) ? 'on' : 'to'} ${targetOf(placeOfScreen(front))}` : ''} as ${result.as}`.replace('  ', ' '), making ? 'Remove the account on the site itself' : 'Sign out on the page itself');
+              madeAccount ||= making;
               // What the model planned after this was written without seeing the page.
               mcpNeedsRetry = true;
             }

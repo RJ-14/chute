@@ -129,6 +129,13 @@ describe('making an account', () => {
 });
 
 describe('what stops it', () => {
+  it('a second account in the same task, whatever the model wants', async () => {
+    const again = web('https://example.com/join', [edit('Email'), pass(), button('Sign up', to(home()))]);
+    await start({ window: web('https://example.com/join', [edit('Email'), pass(), button('Sign up', to(home()))]), plans: [SIGN_UP, () => (Object.assign(sim.desktop.front, again), SIGN_UP), DONE] });
+    await sim.run('Make two accounts');
+    expect([steps(), (await logins()).length]).toEqual([['signup'], 1]);
+  });
+
   const form = () => [edit('Email'), pass(), button('Sign up', to(home()))];
   it.each<[string, object, RegExp | undefined]>([
     ['the user says no', { window: web('https://example.com/join', form()), answers: { signup: CANCEL } }, /did not want/],
