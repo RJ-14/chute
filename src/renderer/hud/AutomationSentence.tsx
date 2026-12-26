@@ -10,7 +10,7 @@ const local = (at: number) => {
 };
 
 /** Another wording, time or number; kept with OK. */
-const Edit: React.FC<{ name: string; type: 'text' | 'time' | 'datetime-local'; value: string; onSave: (value: string) => void }> = ({ name, type, value, onSave }) => {
+const Edit: React.FC<{ name: string; type: 'text' | 'time' | 'datetime-local'; value: string; min?: string; onSave: (value: string) => void }> = ({ name, type, value, min, onSave }) => {
   const [text, setText] = useState(value);
   return (
     <form
@@ -20,7 +20,7 @@ const Edit: React.FC<{ name: string; type: 'text' | 'time' | 'datetime-local'; v
         if (text.trim()) onSave(text.trim());
       }}
     >
-      <input type={type} autoFocus aria-label={name} className={`field ${type === 'text' ? 'min-w-0 flex-1' : ''}`} value={text} onChange={(e) => setText(e.target.value)} />
+      <input type={type} min={min} autoFocus aria-label={name} className={`field ${type === 'text' ? 'min-w-0 flex-1' : ''}`} value={text} onChange={(e) => setText(e.target.value)} />
       <button type="submit" className="btn" disabled={!text.trim()}>
         OK
       </button>
@@ -73,7 +73,7 @@ export const AutomationSentence: React.FC<{ draft: Draft; onChange: (draft: Draf
 
   const start: Array<string | Phrase> =
     t.kind === 'once'
-      ? [{ name: 'Moment', label: momentText(t.at, new Date()), body: <Edit name="Moment" type="datetime-local" value={local(t.at)} onSave={(v) => new Date(v).getTime() > Date.now() && when({ kind: 'once', at: new Date(v).getTime() })} /> }]
+      ? [{ name: 'Moment', label: momentText(t.at, new Date()), body: <Edit name="Moment" type="datetime-local" value={local(t.at)} min={local(Date.now() + MINUTE)} onSave={(v) => new Date(v).getTime() > Date.now() && when({ kind: 'once', at: new Date(v).getTime() })} /> }]
       : t.kind === 'daily'
         ? ['Every day at ', time(t.time, (v) => when({ ...t, time: v }))]
         : t.kind === 'weekly'

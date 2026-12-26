@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HudApp } from '../src/renderer/hud/HudApp';
 import { OverlayApp } from '../src/renderer/overlay/OverlayApp';
 import { useChuteStore } from '../src/renderer/store/useChuteStore';
+import { AudioClipRecorder } from '../src/renderer/audio/voicePipeline';
 import { AutomationView, Card, CHECK_FIRST, Draft, Proposal, sentence } from '../src/shared/automation';
 import { SessionStreamEvent } from '../src/shared/types';
 
@@ -19,7 +20,7 @@ const typeLine = (value: string) => {
 };
 
 const idle: Draft = { trigger: { kind: 'idle', minutes: 30 }, conditions: [], steps: [{ do: 'power', what: 'shutdown' }], oneTime: true, sendTo: [] };
-const proposal = (draft: Draft, more: Partial<Proposal> = {}): Proposal => ({ id: 'p', draft, notes: [], needsControl: false, ...more });
+const proposal = (draft: Draft, more: Partial<Proposal> = {}): Proposal => ({ id: 'p', draft, notes: [], ...more });
 const view = (d: Partial<Draft>, more: Partial<AutomationView> = {}): AutomationView => {
   const draft: Draft = { trigger: { kind: 'daily', time: '20:00' }, conditions: [], steps: [{ do: 'remind', text: 'Stretch' }], oneTime: false, sendTo: [], ...d };
   return { id: 'a', state: 'on', failures: 0, createdAt: 0, runs: [], ...draft, sentence: sentence(draft, new Date()), ...more };
@@ -70,7 +71,8 @@ describe('a timer', () => {
 describe('something that acts', () => {
   it('starts only after the yes, with what was changed on the card', async () => {
     show();
-    set({ proposals: [proposal(idle, { needsControl: true, notes: ['Another app keeps the screen on right now, so this waits for it.'] })] });
+    set({ settings: { ...state().settings, dryRun: true } });
+    set({ proposals: [proposal(idle, { notes: ['Another app keeps the screen on right now, so this waits for it.'] })] });
     const card = screen.getByRole('dialog', { name: 'Start this automation?' });
     expect(card).toHaveTextContent('When nothing has happened for 30 minutes, shut down the computer.');
     expect(card).toHaveTextContent('Another app keeps the screen on right now');
@@ -82,6 +84,21 @@ describe('something that acts', () => {
     expect(card).not.toHaveTextContent('Another app keeps the screen on right now');
     click('Start it and let Chute click and type');
     await waitFor(() => expect(api.acceptAutomation).toHaveBeenCalledWith('p', { ...idle, trigger: { kind: 'idle', minutes: 60, evenIfAwake: true } }));
+  });
+
+  it('says that Chute will click and type, also when preview was chosen after the card came', () => {
+    show();
+    set({ proposals: [proposal(idle)] });
+    expect(screen.getByRole('button', { name: 'Start it' })).toBeInTheDocument();
+    set({ settings: { ...state().settings, dryRun: true } });
+    expect(screen.getByRole('button', { name: 'Start it and let Chute click and type' })).toBeInTheDocument();
+  });
+
+  it('does not take a moment that has passed', () => {
+    show();
+    set({ proposals: [proposal({ ...idle, trigger: { kind: 'once', at: Date.now() + 3_600_000 } })] });
+    click(/^Moment: /);
+    expect(screen.getByLabelText('Moment')).toHaveAttribute('min', expect.stringMatching(/^\d{4}-\d\d-\d\dT/));
   });
 
   it('every part of the sentence can be changed', () => {
@@ -210,11 +227,46 @@ describe('while an automation works', () => {
     expect(state()).toMatchObject({ run: mine, status: 'idle' });
   });
 
+  it('what you type is a new task, not a change to the automation', async () => {
+    show();
+    Object.assign(api, { steerSession: vi.fn(async () => undefined), sendCommand: vi.fn(() => new Promise(() => {})) });
+    act(() => state().applyStreamEvent(event({ headline: 'Tidying', step: 1 })));
+    click('Do something else');
+    expect(screen.queryByRole('button', { name: 'Change now' })).toBeNull();
+    const field = screen.getByLabelText('What should Chute do?');
+    fireEvent.change(field, { target: { value: 'Open my calendar' } });
+    fireEvent.submit(field.closest('form')!);
+    await waitFor(() => expect(api.sendCommand).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Open my calendar' })));
+    expect(api.steerSession).not.toHaveBeenCalled();
+  });
+
+  it('what you say is a new task too', async () => {
+    show();
+    Object.assign(api, { steerSession: vi.fn(async () => undefined), sendCommand: vi.fn(() => new Promise(() => {})), setCaption: vi.fn(async () => undefined) });
+    vi.spyOn(AudioClipRecorder.prototype, 'recordAndTranscribe').mockResolvedValue({ outcome: 'spoken', text: 'Open my calendar' } as never);
+    act(() => state().applyStreamEvent(event({ headline: 'Tidying', step: 1 })));
+    click('Start voice input');
+    await waitFor(() => expect(api.sendCommand).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Open my calendar' })));
+    expect(api.steerSession).not.toHaveBeenCalled();
+  });
+
   it('does not touch the task you started meanwhile', () => {
     show();
     set({ status: 'thinking', run: { prompt: 'Mine', steps: [] } });
     act(() => state().applyStreamEvent(event({ status: 'interrupted' })));
     expect(state()).toMatchObject({ status: 'thinking', run: { prompt: 'Mine' } });
+  });
+});
+
+describe('starting Chute', () => {
+  it('works without the automations when those cannot be read', async () => {
+    const settings = { ...state().settings, activeMode: 'fast-path' };
+    const page: Record<string, unknown> = {
+      getSettings: async () => settings, getAutomations: async () => Promise.reject(new Error('broken')), listAnswers: async () => Promise.reject(new Error('broken')),
+    };
+    (window as unknown as { chute: unknown }).chute = new Proxy(page, { get: (t, k: string) => t[k] ?? (async () => (/^(list|get(Failover|LocalModelCatalog))/.test(k) ? [] : null)) });
+    await act(() => state().hydrate());
+    expect(state()).toMatchObject({ settings: { activeMode: 'fast-path' }, automations: [], answers: [] });
   });
 });
 

@@ -85,8 +85,6 @@ export interface Proposal {
   id: string;
   draft: Draft;
   notes: string[];
-  /** Chute still only shows what it would do. */
-  needsControl: boolean;
   fromProgram?: boolean;
   /** Set when it changes an automation that exists. */
   replaces?: string;
@@ -164,7 +162,9 @@ export function nextTime(trigger: Trigger, after: Date): number | undefined {
 export const sameApp = (running: string, wanted: string): boolean => {
   if (sameTarget(running, wanted)) return true;
   const key = (s: string) => s.toLowerCase().replace(/\.exe$/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  return Boolean(key(wanted)) && ` ${key(running)} `.includes(` ${key(wanted)} `);
+  // "Microsoft Teams" runs as ms-teams.
+  const name = key(wanted).replace(/^microsoft (?=.)/, '');
+  return Boolean(name) && ` ${key(running)} `.includes(` ${name} `);
 };
 
 export function holds(conditions: Condition[], facts: { now: Date; apps: string[]; plugged?: boolean }): boolean {
@@ -183,6 +183,9 @@ export function holds(conditions: Condition[], facts: { now: Date; apps: string[
     }
   });
 }
+
+/** Set off by the time, and not by something that happens. */
+export const ON_THE_CLOCK: Array<Trigger['kind']> = ['once', 'daily', 'weekly', 'monthly', 'every'];
 
 /** Anything besides telling and asking the user. */
 export const acts = (draft: Pick<Draft, 'steps'>): boolean => draft.steps.some((s) => s.do !== 'remind' && s.do !== 'ask');
@@ -332,7 +335,8 @@ function readStep(raw: unknown): Step {
     case 'open': {
       const target = text(raw.target, 'Opening');
       if (/^[a-z][a-z\d+.-]*:\/\//i.test(target)) {
-        if (!/^https:\/\/[^\s/]+/i.test(target)) fail('Only https addresses can be opened.');
+        if (!/^https:/i.test(target)) fail('Only https addresses can be opened.');
+        if (/\s/.test(target) || !URL.canParse(target)) fail('That is not a web address.');
       } else if (/[\\/:]/.test(target)) fail('Give an https address or the name of an app.');
       return { do: kind, target, ...after };
     }
@@ -351,6 +355,7 @@ export function readDraft(raw: unknown, now: Date): Draft {
   if (!isRaw(raw) || !isRaw(raw.when)) return fail('Say when and what: { "when": {…}, "steps": […] }.');
   only(raw, ['when', 'onlyIf', 'steps', 'oneTime', 'sendTo']);
   const trigger = readTrigger(raw.when, now);
+  if (raw.oneTime === true && ON_THE_CLOCK.includes(trigger.kind) && trigger.kind !== 'once') fail('“oneTime” does not go with a repeating time. Use “in” or “on” for one moment.');
   const list = Array.isArray(raw.steps) ? raw.steps : [];
   if (list.length === 0) fail('An automation needs at least one step.');
   if (list.length > MAX_STEPS) fail(`An automation has at most ${MAX_STEPS} steps.`);
@@ -443,6 +448,9 @@ export const POWER_TEXT: Record<PowerAction, string> = {
   shutdown: 'shut down the computer', restart: 'restart the computer', sleep: 'put the computer to sleep', lock: 'lock the computer',
 };
 
+const hostOf = (target: string) => (/^https:/i.test(target) && URL.canParse(target) ? new URL(target).host.replace(/^www\./, '') : target);
+
+/** Never throws: the whole list is shown with it. */
 export function stepText(s: StepWork): string {
   switch (s.do) {
     case 'remind':
@@ -452,7 +460,7 @@ export function stepText(s: StepWork): string {
     case 'task':
       return `do “${s.prompt}”`;
     case 'open':
-      return `open ${/^https:/i.test(s.target) ? new URL(s.target).host.replace(/^www\./, '') : s.target}`;
+      return `open ${hostOf(s.target)}`;
     case 'power':
       return POWER_TEXT[s.what];
   }

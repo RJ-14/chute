@@ -65,6 +65,8 @@ export class AutomationBook {
   }
 
   saveRun(run: AutomationRun): void {
+    // Removed while it was at work: nothing is kept of it.
+    if (!this.get(run.automationId)) return;
     this.store.putRecord('automation_runs', run, run.automationId, run.startedAt);
     const oldest = this.now().getTime() - KEEP_MS;
     const over = this.runs(run.automationId).filter((r, i) => r.id !== run.id && (i >= KEEP_RUNS || r.startedAt < oldest));

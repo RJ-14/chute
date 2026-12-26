@@ -17,6 +17,9 @@ interface JsonRpcRequest {
   params?: Record<string, unknown>;
 }
 
+/** What the user agreed to on the card of an automation is not for another program to change. */
+const NOT_YOURS = 'Chute is running an automation of the user. Only the user can change or stop it.';
+
 const CHUTE_MCP_TOOLS = [
   {
     name: 'chute_run_command',
@@ -331,12 +334,14 @@ export class ChuteMcpServer {
       }
 
       case 'chute_steer': {
+        if (this.orchestrator.automating) throw new Error(NOT_YOURS);
         const instruction = String(args.instruction || '').trim();
         const queued = this.orchestrator.queueSteering(instruction, Boolean(args.interruptCurrent));
         return ok({ ok: queued, queued });
       }
 
       case 'chute_interrupt':
+        if (this.orchestrator.automating) throw new Error(NOT_YOURS);
         return ok({ ok: this.orchestrator.interrupt() });
 
       case 'chute_inspect_ui': {

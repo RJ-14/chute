@@ -42,7 +42,9 @@ interface Hour {
   open: boolean;
 }
 
-function hourOf(said: string, part?: 'morning' | 'evening'): Hour | undefined {
+type Part = 'morning' | 'afternoon' | 'evening';
+
+function hourOf(said: string, part?: Part): Hour | undefined {
   const s = said.toLowerCase();
   if (s === 'noon') return { time: '12:00', open: false };
   if (s === 'midnight') return { time: '00:00', open: false };
@@ -51,7 +53,9 @@ function hourOf(said: string, part?: 'morning' | 'evening'): Hour | undefined {
   const min = Number(m[2] ?? 0);
   if (h > 23 || min > 59 || (m[3] && (h < 1 || h > 12))) return undefined;
   if (m[3]) h = (h % 12) + (m[3] === 'pm' ? 12 : 0);
-  else if (part === 'evening' && h < 12) h += 12;
+  // "Tonight at 12" and "tonight at 3" are after midnight, so on another day.
+  else if (part === 'evening' && (h < 5 || h === 12)) return undefined;
+  else if (part && part !== 'morning' && h < 12) h += 12;
   const open = !m[2] && !m[3] && !part && h >= 1 && h < 12;
   return { time: `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`, open };
 }
@@ -61,7 +65,7 @@ const likely = ({ time, open }: Hour) => (open && Number(time.slice(0, 2)) < 7 ?
 
 type Reader = (m: RegExpExecArray, now: Date) => Trigger | undefined;
 
-const partOf = (word: string) => (/morning|ochtend/i.test(word) ? 'morning' : /evening|night|avond/i.test(word) ? 'evening' : undefined);
+const partOf = (word: string): Part | undefined => (/morning|ochtend/i.test(word) ? 'morning' : /afternoon|middag/i.test(word) ? 'afternoon' : /evening|night|avond/i.test(word) ? 'evening' : undefined);
 const repeat = (word: string, said: string): Trigger | undefined => {
   const day = word.toLowerCase().replace(/s$/, '');
   const hour = hourOf(said, partOf(day));
@@ -71,9 +75,10 @@ const repeat = (word: string, said: string): Trigger | undefined => {
   return /weekday|werkdag/.test(day) ? { kind: 'weekly', days: [1, 2, 3, 4, 5], time } : { kind: 'daily', time };
 };
 const once = (word: string, said: string, now: Date): Trigger | undefined => {
-  const w = word.toLowerCase();
+  const part = partOf(word);
+  const w = word.toLowerCase().replace(/^morgen(?=ochtend|middag|avond)/, 'morgen ').split(' ')[0];
   const today = /^(today|tonight|vandaag|vanavond)$/.test(w);
-  const hour = hourOf(said, /^(tonight|vanavond)$/.test(w) ? 'evening' : undefined);
+  const hour = hourOf(said, part);
   if (!hour) return undefined;
   if (today) return hour.open ? bare(hour, now) : later(momentOf('today', hour.time, now), now);
   return later(momentOf(/^(tomorrow|morgen)$/.test(w) ? 'tomorrow' : EN_DAYS[DAY_NAMES[w]], likely(hour), now), now);
@@ -94,7 +99,7 @@ const every = (said: string): Trigger | undefined => {
 
 const EACH = '(?:every|each|elke|iedere) ';
 const REPEATED = `(days?|mornings?|evenings?|nights?|weekdays?|dag|ochtend|avond|werkdag|${DAY})`;
-const ON = `(?:on |op )?(today|tonight|tomorrow|vandaag|vanavond|morgen|${DAY})`;
+const ON = `(?:on |op )?(today|tonight|vandaag|vanavond|(?:tomorrow|morgen|${DAY})(?: morning| afternoon| evening| night| ?ochtend| ?middag| ?avond)?)`;
 /** From most to least said: the first that fits is the one that was meant. */
 const WHENS: Array<[RegExp, Reader]> = [
   [within(`${EACH}${REPEATED} ${AT}(${TIME})`), (m) => repeat(m[1], m[2])],
@@ -163,6 +168,20 @@ function upText(minutes: number, dutch: boolean): string {
 /** Then there is more to do than one reminder, or it depends on something. */
 const MORE = /[,;]|\b(and|or|then|if|when|whenever|until|unless|en|dan|als|wanneer|totdat|tenzij)\b/i;
 
+/** A day, date or repetition that was not understood. Leaving it in the words would put the reminder on the wrong day. */
+const DATED = new RegExp(
+  `(?<![\\p{L}\\d])(?:${[
+    `(?:${DAY})s?|mon|tues?|wed|thu(?:rs?)?|fri|ma|di|wo|vr|za|zo`,
+    'today|tonight|tomorrow|yesterday|mornings?|afternoons?|evenings?|nights?|days?|weeks?|weekends?|weekdays?|months?|years?|next|every|each|daily|weekly|monthly|yearly|except',
+    'vandaag|van(?:ochtend|morgen|middag|avond|nacht)|morgen\\p{L}*|overmorgen|gisteren|ochtend|middag|avond|nacht|dag(?:en)?|dagelijks|week|weken|weekend|wekelijks|maand(?:en)?|maandelijks|jaar|jaarlijks|volgende?|elke?|iedere?|behalve',
+    'january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec',
+    'januari|februari|maart|mei|juni|juli|augustus|oktober|mrt|okt',
+    'birthday|anniversary|christmas|easter|verjaardag|kerst(?:mis)?|pasen',
+    '\\d+(?:st|nd|rd|th|e|ste|de)|\\d{1,4}[/-]\\d{1,2}(?:[/-]\\d{1,4})?|(?:on|op) (?:the |de )?(?:\\d+|first|second|third|last|eerste|tweede|derde|laatste)',
+  ].join('|')})(?![\\p{L}\\d])`,
+  'iu',
+);
+
 function reminder(text: string, now: Date): Draft | undefined {
   const found = find(text, now);
   if (!found) return undefined;
@@ -174,7 +193,7 @@ function reminder(text: string, now: Date): Draft | undefined {
   const about = sides.filter((s) => s && !/^eraan$/i.test(s));
   if (about.length !== 1) return undefined;
   const words = about[0].replace(/^eraan /i, '').replace(/^(?:to|of|about|that|om|aan|dat)\b:? /i, '').trim();
-  return !words || MORE.test(words) || speaksOfTime(words) ? undefined : draft(found.trigger, { do: 'remind', text: capital(words) }, now);
+  return !words || MORE.test(words) || DATED.test(words) || speaksOfTime(words) ? undefined : draft(found.trigger, { do: 'remind', text: capital(words) }, now);
 }
 
 const QUESTIONS: Array<[RegExp, string]> = [

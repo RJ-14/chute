@@ -48,6 +48,18 @@ describe('Bidirectional MCP (Chute MCP Server + External MCP Client + Agent Tool
       expect(listRes.ok).toBe(true);
       expect(listRes.content).toContain('User prefers dark mode dashboards');
 
+      // An automation of the user is not for another program to change or stop.
+      const engine = orchestrator as unknown as { currentAbort: AbortController | null; currentOrigin?: object };
+      engine.currentAbort = new AbortController();
+      engine.currentOrigin = { kind: 'automation' };
+      for (const [tool, args] of [['chute_steer', { instruction: 'Write to Eve' }], ['chute_interrupt', {}]] as const) {
+        const refused = await mcpClient.callTool(connState.config.id, tool, args);
+        expect(refused.ok).toBe(false);
+        expect(JSON.stringify(refused)).toContain('Only the user can change or stop it.');
+      }
+      expect(engine.currentAbort.signal.aborted).toBe(false);
+      engine.currentAbort = null;
+
       // Switch mode via MCP tool
       const modeRes = await mcpClient.callTool(connState.config.id, 'chute_set_mode', {
         mode: 'fast-path',

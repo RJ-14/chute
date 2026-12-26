@@ -27,6 +27,7 @@ const APPS_MS = 5000;
 const AWAKE_MS = 15_000;
 const STILL_MS = 2000;
 const AGAIN_MS = MINUTE;
+const RENAME_MS = 1000;
 /** A battery that hovers around the limit counts once. */
 const REARM = 5;
 const UNFINISHED = /(^[.~])|\.(crdownload|part|partial|tmp|download|opdownload)$/i;
@@ -34,12 +35,16 @@ const UNFINISHED = /(^[.~])|\.(crdownload|part|partial|tmp|download|opdownload)$
 interface Growing {
   size: number;
   since: number;
+  /** It appeared while the automation was at work. */
+  during?: 'renamed' | 'new';
 }
 interface Folder {
   watcher?: fs.FSWatcher;
   known: Set<string>;
   growing: Map<string, Growing>;
   retryAt: number;
+  /** When a file last went away; the other half of a new name. */
+  goneAt: number;
 }
 
 export const homePath = (folder: string): string => (/^~[\\/]/.test(folder) ? path.join(os.homedir(), folder.slice(2)) : folder);
@@ -60,7 +65,7 @@ export class Signals {
   private folders = new Map<string, Folder>();
   private looking = false;
 
-  constructor(private sources: SignalSources, private book: AutomationBook, private fire: (id: string, trigger: string) => void) {
+  constructor(private sources: SignalSources, private book: AutomationBook, private fire: (id: string, trigger: string) => void, private passed: (id: string, file: string) => void = () => {}) {
     this.stops = [
       ...HEARD.map((event) =>
         sources.on(event, () => {
@@ -88,7 +93,7 @@ export class Signals {
       folder.watcher?.close();
       this.folders.delete(id);
     }
-    for (const a of files) if (!this.folders.has(a.id)) this.folders.set(a.id, this.open(homePath(a.trigger.folder)));
+    for (const a of files) if (!this.folders.has(a.id)) this.folders.set(a.id, this.open(a.id, homePath(a.trigger.folder)));
     const here = new Set(this.book.list().filter((a) => a.state === 'on').map((a) => a.id));
     for (const map of [this.idleFired, this.appOpen, this.armed]) for (const id of map.keys()) if (!here.has(id)) map.delete(id);
   }
@@ -162,16 +167,23 @@ export class Signals {
     }
   }
 
-  private open(dir: string): Folder {
-    const folder: Folder = { known: new Set(), growing: new Map(), retryAt: 0 };
+  private open(id: string, dir: string): Folder {
+    const folder: Folder = { known: new Set(), growing: new Map(), retryAt: 0, goneAt: 0 };
     try {
       folder.known = new Set(fs.readdirSync(dir));
       folder.watcher = fs.watch(dir, (_event, name) => {
         const file = name && String(name);
         if (!file || UNFINISHED.test(file)) return;
-        if (!folder.known.has(file)) folder.growing.set(file, folder.growing.get(file) ?? { size: -1, since: this.sources.now() });
-        // Removed: the next one with this name is new.
-        else if (!fs.existsSync(path.join(dir, file))) folder.known.delete(file);
+        const here = fs.existsSync(path.join(dir, file));
+        if (folder.known.has(file)) {
+          if (here) return;
+          // Removed: the next one with this name is new.
+          folder.known.delete(file);
+          folder.goneAt = Date.now();
+        } else if (here && !folder.growing.has(file)) {
+          const during = !this.sources.working(id) ? undefined : Date.now() - folder.goneAt < RENAME_MS ? 'renamed' : 'new';
+          folder.growing.set(file, { size: -1, since: this.sources.now(), during });
+        }
       });
       folder.watcher.on('error', () => {
         folder.watcher?.close();
@@ -190,7 +202,7 @@ export class Signals {
       const folder = this.folders.get(a.id);
       if (!folder) continue;
       if (!folder.watcher) {
-        if (now >= folder.retryAt) this.folders.set(a.id, this.open(dir));
+        if (now >= folder.retryAt) this.folders.set(a.id, this.open(a.id, dir));
         continue;
       }
       for (const [name, growing] of [...folder.growing]) {
@@ -208,15 +220,19 @@ export class Signals {
           continue;
         }
         if (size !== growing.size) {
-          folder.growing.set(name, { size, since: now });
+          folder.growing.set(name, { ...growing, size, since: now });
           continue;
         }
         if (now - growing.since < STILL_MS) continue;
         folder.growing.delete(name);
         folder.known.add(name);
         const wanted = a.trigger.contains?.toLowerCase();
-        // A file this automation has just renamed or saved is its own work, not a new arrival.
-        if (this.sources.working(a.id) || (wanted && !name.toLowerCase().includes(wanted))) continue;
+        if (wanted && !name.toLowerCase().includes(wanted)) continue;
+        // What appears while it works is most likely its own doing, and would start it again and again.
+        if (growing.during) {
+          if (growing.during === 'new') this.passed(a.id, name);
+          continue;
+        }
         this.fire(a.id, `${file} arrived`);
       }
     }

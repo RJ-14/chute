@@ -39,7 +39,7 @@ describe('from a sentence', () => {
     expect(res.answerText).toBe('Check this before it starts.');
     expect(s.state.automations).toEqual([]);
     const [p] = s.state.proposals;
-    expect(p).toMatchObject({ needsControl: true, draft: { sendTo: ['Noor'] } });
+    expect(p).toMatchObject({ draft: { sendTo: ['Noor'] } });
     await s.service.accept(p.id, p.draft);
     expect(s.state).toMatchObject({ proposals: [], automations: [{ state: 'on', sendTo: ['Noor'] }] });
     expect(s.store.getSettings().dryRun).toBe(false);

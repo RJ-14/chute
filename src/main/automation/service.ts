@@ -79,6 +79,10 @@ export class AutomationService {
       { ...sources, now: () => host.now().getTime(), busy: () => engine.busy, working: (id) => this.runner.working(id) },
       this.book,
       (id, trigger) => void this.scheduler.fire(id, trigger).then(() => this.changed()),
+      (id, name) => {
+        this.scheduler.passed(id, `${name} arrived while this was already working, so nothing was done with it.`);
+        this.changed();
+      },
     );
   }
 
@@ -151,7 +155,7 @@ export class AutomationService {
       return { started, sentence: said };
     }
     if (!replaces && this.proposals.length >= MOST_PROPOSALS) throw new Error(`The user still has ${MOST_PROPOSALS} proposals to look at.`);
-    const proposal: Proposal = { id: crypto.randomUUID(), draft, notes, needsControl: acts(draft) && this.host.store.getSettings().dryRun, ...(from === 'program' ? { fromProgram: true } : {}), ...(replaces ? { replaces } : {}) };
+    const proposal: Proposal = { id: crypto.randomUUID(), draft, notes, ...(from === 'program' ? { fromProgram: true } : {}), ...(replaces ? { replaces } : {}) };
     this.proposals = [...this.proposals.filter((p) => !replaces || p.replaces !== replaces), proposal];
     this.changed();
     this.host.attention();
@@ -211,7 +215,8 @@ export class AutomationService {
   private replace(id: string, { trigger, conditions, steps, oneTime, sendTo }: Draft): void {
     this.runner.forget(id);
     this.scheduler.forget(id);
-    this.book.update(id, { trigger, conditions, steps, oneTime, sendTo, state: 'on' });
+    const paused = this.book.get(id)?.state === 'paused';
+    this.book.update(id, { trigger, conditions, steps, oneTime, sendTo, state: paused ? 'paused' : 'on' });
   }
 
   setState(id: string, state: 'on' | 'paused'): AutomationState {
@@ -249,6 +254,7 @@ export class AutomationService {
       prompt, dryRun: false, origin: { kind: 'automation', automationId: automation.id, name: sentence(automation, this.host.now()), trigger, sendTo: () => this.book.get(automation.id)?.sendTo ?? [] },
     });
     if (res.status === 'interrupted') return { state: 'stopped' };
+    if (res.declined) return { state: 'declined' };
     if (res.status === 'error' || res.incomplete) return { state: 'failed', note: res.error ?? res.summary };
     return { state: 'done' };
   }

@@ -5,7 +5,7 @@ import { AutomationSentence } from './AutomationSentence';
 
 /** What will happen, in full, before anything that acts may start. */
 export const AutomationCard: React.FC<{ proposal: Proposal }> = ({ proposal }) => {
-  const { acceptProposal, refuseProposal } = useChuteStore();
+  const { acceptProposal, refuseProposal, settings } = useChuteStore();
   const [draft, setDraft] = useState(proposal.draft);
   const [problem, setProblem] = useState<string>();
   const works = draft.steps.some((s) => s.do === 'task');
@@ -28,7 +28,7 @@ export const AutomationCard: React.FC<{ proposal: Proposal }> = ({ proposal }) =
           Not now
         </button>
         <button type="button" className="btn-primary" onClick={() => void acceptProposal(proposal.id, draft).then(setProblem)}>
-          {proposal.needsControl && acts(draft) ? 'Start it and let Chute click and type' : proposal.replaces ? 'Change it' : 'Start it'}
+          {settings.dryRun && acts(draft) ? 'Start it and let Chute click and type' : proposal.replaces ? 'Change it' : 'Start it'}
         </button>
       </div>
     </section>

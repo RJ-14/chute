@@ -93,7 +93,7 @@ Switch execution methods instantaneously in the sentence “It looks at …” (
 ### ⏰ Later, Again, or When Something Happens
 - **Plain sentences**: "remind me to call Tom in an hour", "ask me how I feel every day at 20:00", "shut down my computer when nothing has happened for 30 minutes", "when a file arrives in Downloads, rename it". Timers and reminders start at once and need no model.
 - **You see it first**: anything that clicks, types, opens or switches off is shown as a sentence you can change, and starts after one yes. Paying and deleting for good are asked every time.
-- **Out of your way**: automations wait until you have not touched the computer for 20 seconds, and never interrupt a task of yours. Shutdown counts down for a minute and any key or movement stops it.
+- **Out of your way**: automations wait until you have not touched the computer for 20 seconds, and never interrupt a task of yours. Type or say something else while one is working and it stops for you. Shutdown counts down for a minute and any key or movement stops it.
 - Chute has to be running for this. New email cannot start an automation yet.
 
 ### 💬 Stylish Live Captions, Realistic TTS, Verbosity & Full History

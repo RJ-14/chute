@@ -24,6 +24,8 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
   } = useChuteStore();
   const [noting, setNoting] = useState(false);
   const busy = status === 'thinking' || status === 'acting';
+  // Then what the user says is a task of their own, which stops the automation.
+  const automation = busy && Boolean(run?.automation);
   const voice = isListeningVoice || Boolean(voiceTranscript) || Boolean(voiceNotice);
   const typing = !busy || noting;
 
@@ -38,7 +40,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
       return;
     }
     setInput('');
-    if (busy) void steerSession(text, false);
+    if (busy && !automation) void steerSession(text, false);
     else void submitLine(text);
   };
   const startTask = () => {
@@ -70,8 +72,8 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
             autoFocus={noting}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            aria-label={busy ? 'Note for Chute' : 'What should Chute do?'}
-            placeholder={busy ? 'What should Chute do differently?' : expandedPanel !== 'none' ? 'Find something, or say what to do' : 'What should I do?'}
+            aria-label={busy && !automation ? 'Note for Chute' : 'What should Chute do?'}
+            placeholder={busy && !automation ? 'What should Chute do differently?' : expandedPanel !== 'none' ? 'Find something, or say what to do' : 'What should I do?'}
             className={`block w-full bg-transparent ${hint ? 'h-7' : 'h-10'} text-[17px] text-slate-50 placeholder:text-slate-400 focus:outline-none`}
           />
           {hint && (
@@ -112,7 +114,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
           <>
             {noting ? (
               <>
-                {input.trim() && (
+                {input.trim() && !automation && (
                   <button
                     type="button"
                     className="btn-quiet"
@@ -127,7 +129,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
                   </button>
                 )}
                 <button type="submit" className="btn" disabled={!input.trim()}>
-                  Add
+                  {automation ? 'Start' : 'Add'}
                 </button>
                 <button type="button" className="btn-icon" aria-label="Close note" onClick={() => setNoting(false)}>
                   <X className="h-5 w-5" />
@@ -135,7 +137,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
               </>
             ) : (
               <button type="button" className="btn-quiet" onClick={() => setNoting(true)}>
-                Add a note
+                {automation ? 'Do something else' : 'Add a note'}
               </button>
             )}
           </>

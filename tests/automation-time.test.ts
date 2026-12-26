@@ -1,7 +1,7 @@
 // @vitest-environment node
 process.env.TZ = 'Europe/Amsterdam';
 import { describe, expect, it } from 'vitest';
-import { acts, Draft, holds, inSentence, momentText, nextTime, readDraft, sentence, Trigger } from '../src/shared/automation';
+import { acts, Draft, holds, inSentence, momentText, nextTime, readDraft, sameApp, sentence, stepText, Trigger } from '../src/shared/automation';
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min);
 const now = at(2026, 12, 26, 14, 42); // a Saturday
@@ -164,5 +164,19 @@ describe('as a sentence', () => {
   it('knows what acts', () => {
     expect(acts(draft({ steps: [{ do: 'remind', text: 'x' }, { do: 'ask', question: 'y' }] }))).toBe(false);
     expect(acts(draft({ steps: [{ do: 'remind', text: 'x' }, { do: 'open', target: 'Mail' }] }))).toBe(true);
+  });
+});
+
+describe('what goes wrong quietly', () => {
+  const at = new Date(2026, 11, 26, 14, 42);
+  it('once does not go with a repeating time', () => {
+    expect(() => readDraft({ when: { daily: '15:00' }, steps: [{ do: 'remind', text: 'x' }], oneTime: true }, at)).toThrow('“oneTime” does not go with a repeating time');
+  });
+  it('an app is found by the name of its maker too', () => {
+    expect(sameApp('ms-teams', 'Microsoft Teams')).toBe(true);
+    expect(sameApp('ms-teams', 'Microsoft')).toBe(false);
+  });
+  it('a sentence can always be made', () => {
+    expect(stepText({ do: 'open', target: 'https://my site.com' })).toBe('open https://my site.com');
   });
 });

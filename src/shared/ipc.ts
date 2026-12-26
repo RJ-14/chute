@@ -164,6 +164,8 @@ export interface SendCommandResponse {
   interactionId: string;
   status: 'completed' | 'interrupted' | 'error';
   summary: string;
+  /** The user answered no, and it stopped there. */
+  declined?: boolean;
   answerText?: string;
   ttfaMs: number;
   totalMs: number;
