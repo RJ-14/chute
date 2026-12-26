@@ -288,7 +288,7 @@ vault request { do: 'fill'; id: string; field: 'username' | 'password' | 'code';
 **Files:** Create `src/renderer/hud/SignInCard.tsx`; Modify `HudApp.tsx`, `AskLater.tsx`, `src/renderer/intent.ts`, `accounts.tsx`, `src/shared/approval.ts`, store; Test `tests/sign-in-cards.test.tsx`
 
 **Consumes:** Tasks 5, 10.
-- First time: "Sign in to Xcode as r…@icloud.com?" with *Yes*, *Always here* and *No*. With another subdomain or frame, a second line names what is different. *Always here* belongs to that login and exactly that host or app, and is a phrase on the account that can be struck out. This is never learned from repeated answers.
+- First time: "Sign in to Xcode as r…@example.com?" with *Yes*, *Always here* and *No*. With another subdomain or frame, a second line names what is different. *Always here* belongs to that login and exactly that host or app, and is a phrase on the account that can be struck out. This is never learned from repeated answers.
 - Locked: the card asks for the master password and the task goes on. No vault: "Keep your logins in Chute?" with "Make a vault", "I sign in myself" and "Not now", which is remembered. No login: add one with this site filled in, or sign in yourself.
 - A login that worked after the user typed a new password in the card offers to save it.
 - The bar recognizes a password in a task, such as "with password …" or "wachtwoord is …", and does not send it. It says "Put that in Accounts instead, so no model sees it", with "Open Accounts" and "Send anyway".
