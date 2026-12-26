@@ -885,6 +885,8 @@ export class SessionOrchestrator {
 
           const actionStart = performance.now();
           let placeNow = frontView && targetOf(placeOfScreen(frontView));
+          /** Only clicking and typing happen in the window in front. */
+          const inWindow = (a: ComputerAction) => (INPUT_ACTIONS.has(a.type) ? placeNow : undefined);
           let worked = true;
           const failAction = (failed: ComputerAction, reason: string) => {
             const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
@@ -898,7 +900,7 @@ export class SessionOrchestrator {
               action: { id: crypto.randomUUID(), action: failed, status: 'failed', durationMs, error: reason, timestamp: Date.now() },
             });
             actionFailed = true;
-            if (!PASSING.has(failed.type)) done.push({ text: describeStep(failed), ok: false, place: placeNow });
+            if (!PASSING.has(failed.type)) done.push({ text: describeStep(failed), ok: false, place: inWindow(failed) });
           };
 
           let action: ComputerAction;
@@ -1312,7 +1314,7 @@ export class SessionOrchestrator {
             }
           }
           actionTypes.add(action.type);
-          if (!PASSING.has(action.type)) done.push({ text: describeStep(action), ok: worked, place: action.type === 'open_url' || action.type === 'focus_window' ? undefined : placeNow });
+          if (!PASSING.has(action.type)) done.push({ text: describeStep(action), ok: worked, place: inWindow(action) });
           acted ||= !REPEATABLE.has(action.type);
 
           const durationMs = Math.max(1, Math.round(performance.now() - actionStart));

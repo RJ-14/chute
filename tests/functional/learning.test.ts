@@ -48,7 +48,10 @@ describe('learning by doing', () => {
   it('keeps no password that was used, and leaves talking and waiting out', async () => {
     const s = await sim([step({ type: 'type', text: 'say hunter2 now' }, { type: 'speak', text: 'Busy' }, { type: 'open_url', url: 'https://me:pw@x.test/a?token=abc&q=1' }), DONE]);
     await s.run();
-    expect(s.runs[0].done.map((d) => d.text)).toEqual(['Type “say ••• now”', 'Open https://x.test/a?q=1']);
+    expect(s.runs[0].done).toEqual([{ text: 'Type “say ••• now”', ok: true, place: 'Writer' }, { text: 'Open https://x.test/a?q=1', ok: true }]);
+    const reading = await sim([step({ type: 'fetch_url', url: 'ftp://x.test/a' }), DONE]);
+    await reading.run();
+    expect(reading.runs[0].done).toEqual([{ text: 'Read ftp://x.test/a', ok: false }]);
   });
 
   it('does not learn from what nobody saw working, from a preview, or from what ran out of steps', async () => {
