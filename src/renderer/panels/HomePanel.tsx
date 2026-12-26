@@ -39,6 +39,8 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Find more skills', 'hub community', ['skills', 'find']],
   ['Learn an app', 'import skill', ['skills', 'learn']],
   ['Memory', 'remember knows facts', ['known']],
+  ['Tasks Chute learned', 'steps workflow faster improve', ['known', 'learned']],
+  ['Learning from tasks', 'remember steps workflow improve', 'Learning'],
   ['Connected tools', 'mcp servers', ['tools']],
   ['Control Chute from other programs', 'mcp server port', ['tools', 'manage']],
   ['Updates', 'version', ['computer', 'updates']],
@@ -140,7 +142,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
 
   const providers = s.providers.filter((p) => p.id !== 'demo-instant').map((p) => ({ value: p.id, label: p.name.replace(/\s*\(.*?\)/g, '') }));
   const count = (n: number, one: string, many: string) => (n === 0 ? undefined : `${n} ${n === 1 ? one : many}`);
-  const facts = count(s.memories.length, 'thing', 'things');
+  const facts = count(s.memories.length + s.learnedTasks.length, 'thing', 'things');
   const down: Array<[PanelId, string, string | undefined]> = [
     ['did', 'What Chute did', count(s.sessions.length, 'task', 'tasks') ?? 'Nothing yet'],
     ['automations', 'Automations', automationNote(s)],
@@ -199,6 +201,8 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
               choices: [...new Set([...STEPS, settings.maxAgentSteps])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: `${n} steps` })),
               onChange: (n) => void save({ maxAgentSteps: Number(n) }),
             },
+            '. When a task worked, it ',
+            yesNo('Learning', settings.learnTasks !== false, 'remembers the steps', 'forgets the steps', (learnTasks) => void save({ learnTasks }), ['The next time it goes without the detours.']),
             '.',
           ]}
         />

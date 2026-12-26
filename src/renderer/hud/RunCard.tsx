@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { RunChange } from '../../shared/types';
 import { Glued } from '../panels/Sentence';
 import { RunStep, useChuteStore } from '../store/useChuteStore';
@@ -72,7 +72,7 @@ const MANY = 5;
 
 /** The steps of the current task and, when it is over, what came of it and what you can do with it. */
 export const RunCard: React.FC<{ showSteps: boolean; asking?: boolean }> = ({ showSteps, asking }) => {
-  const { run, undoLastRun, dismissRun, updateSettings, sendCommand, openAt, answerSuggestion } = useChuteStore();
+  const { run, learnedNews, undoLastRun, dismissRun, updateSettings, sendCommand, openAt, answerSuggestion } = useChuteStore();
   const [stepsOpen, setStepsOpen] = useState(false);
   if (!run) return null;
   const { outcome, steps } = run;
@@ -94,6 +94,12 @@ export const RunCard: React.FC<{ showSteps: boolean; asking?: boolean }> = ({ sh
         </div>
       )}
       {outcome && changes.length > 0 && (many ? <p aria-label="What changed" className="sentence">{`Made ${changes.length} changes${sameApp(changes, run.app)}.`}</p> : <Changes changes={changes} onUndo={(id) => void undoLastRun(id)} />)}
+      {outcome && learnedNews?.sessionId === outcome.sessionId && (
+        <p role="status" className="flex items-start gap-2 text-sm text-sky-300">
+          <Sparkles aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+          {learnedNews.text}
+        </p>
+      )}
       {visible && <Steps steps={steps} running={!outcome} />}
       {outcome && (outcome.dryRun || outcome.undoable.length > 0 || steps.length > 0) && (
         <div className="-ml-3 flex flex-wrap items-center gap-1">

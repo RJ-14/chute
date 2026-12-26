@@ -307,6 +307,22 @@ export interface TaskShortcut {
   lastRunAt?: number;
 }
 
+/** A task that worked, with only the steps that made it work. */
+export interface LearnedTask {
+  id: string;
+  goal: string;
+  steps: string[];
+  /** The task these steps come from. */
+  sessionId: string;
+  runs: number;
+  /** Failures in a row; see engine/learner.ts. */
+  misses: number;
+  firstMs: number;
+  lastMs: number;
+  createdAt: number;
+  lastUsedAt: number;
+}
+
 /** One thing a task changed, as part of the sentence "Chute …". */
 export interface RunChange {
   id: string;
@@ -620,6 +636,8 @@ export interface AppSettings {
   guardrailsEnabled: boolean;
   /** Ask before sending, publishing, paying or deleting. */
   confirmRisky: boolean;
+  /** Remember the steps of tasks that worked, and use them again. */
+  learnTasks: boolean;
   /** The first-run check of permissions, microphone and model has been completed or skipped. */
   setupDone: boolean;
   /** new: show the tour; news: one line on what changed; done: neither. */
@@ -789,6 +807,8 @@ export interface SessionStreamEvent {
   dryRun?: boolean;
   /** Something to say aloud right away, while the run continues. */
   speak?: string;
+  /** What Chute learned from the task of this session, or how much that helped. */
+  learned?: string;
   /** The automation this is a run of, in words. */
   automation?: string;
   timestamp: number;

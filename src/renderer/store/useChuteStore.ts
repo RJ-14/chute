@@ -32,6 +32,7 @@ import {
   StoredActionRecord,
   SystemIntegrationStatus,
   TaskShortcut,
+  LearnedTask,
   TtsProviderId,
   TtsProviderMeta,
   TtsVoiceOption,
@@ -136,6 +137,9 @@ interface ChuteUIState {
   morph: MorphState;
   run: RunView | null;
   shortcuts: TaskShortcut[];
+  learnedTasks: LearnedTask[];
+  /** The last news about learning, and the task it belongs to. */
+  learnedNews: { sessionId: string; text: string } | null;
   isListeningVoice: boolean;
   /** What Chute has heard so far; stays up briefly after it was sent. */
   voiceTranscript: { text: string; final: boolean } | null;
@@ -212,6 +216,8 @@ interface ChuteUIState {
   automationAction: (id: string, action: AutomationAction) => Promise<void>;
   answerCard: (id: string, value: string) => Promise<void>;
   loadAnswers: () => Promise<void>;
+  loadLearned: () => Promise<void>;
+  forgetLearned: (id: string) => Promise<void>;
   removeAnswers: (ids: string[]) => Promise<void>;
   setListeningVoice: (listening: boolean) => void;
   setVoice: (patch: Partial<Pick<ChuteUIState, 'voiceTranscript' | 'voiceLevel' | 'voiceNotice'>>) => void;
@@ -244,6 +250,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   dryRun: true,
   guardrailsEnabled: true,
   confirmRisky: true,
+  learnTasks: true,
   setupDone: true,
   tour: 'done',
   askedLater: [],
@@ -408,6 +415,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   morph: 'bar',
   run: null,
   shortcuts: [],
+  learnedTasks: [],
+  learnedNews: null,
   isListeningVoice: false,
   voiceTranscript: null,
   voiceLevel: 0,
@@ -491,6 +500,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       mcpServerStatus,
       mcpServers,
     });
+    void get().loadLearned().catch(() => undefined);
     if (settings.tour === 'new') void get().checkModels();
     if ('vault' in api) void ask({ do: 'state' }).then(get().applyVault, () => undefined);
   },
@@ -793,6 +803,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     const api = window.chute;
     if (!api) return;
     await api.deleteSession(sessionId);
+    void get().loadLearned();
     const sessions = await api.listSessions(40);
     set({ sessions });
   },
@@ -1165,6 +1176,14 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     const answers = await window.chute?.listAnswers?.();
     if (answers) set({ answers });
   },
+  loadLearned: async () => {
+    const learnedTasks = await window.chute?.listLearned?.();
+    if (learnedTasks) set({ learnedTasks });
+  },
+  forgetLearned: async (id) => {
+    const learnedTasks = await window.chute?.forgetLearned(id);
+    if (learnedTasks) set({ learnedTasks });
+  },
   removeAnswers: async (ids) => {
     const answers = await window.chute?.removeAnswers(ids);
     if (answers) set({ answers });
@@ -1346,6 +1365,12 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   applyStreamEvent: (event) => {
+    if (event.learned) {
+      // Comes after the task, when another one may be running.
+      set({ learnedNews: { sessionId: event.sessionId, text: event.learned } });
+      void get().loadLearned();
+      return;
+    }
     if (event.speak) {
       const { settings } = get();
       if (settings.voiceFeedback) {

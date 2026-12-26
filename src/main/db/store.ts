@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dryRun: true,
   guardrailsEnabled: true,
   confirmRisky: true,
+  learnTasks: true,
   setupDone: false,
   tour: 'new',
   askedLater: [],

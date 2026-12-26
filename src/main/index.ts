@@ -67,6 +67,7 @@ import { LocalModelManager } from './ai/localModels';
 import { TTSService } from './ai/tts';
 import { SkillManager } from './skills/manager';
 import { SessionOrchestrator } from './engine/orchestrator';
+import { Learner } from './engine/learner';
 import { TelemetryService } from './analytics/telemetry';
 import { AutoUpdaterService } from './updater/autoUpdater';
 import { SystemIntegrationService } from './system/systemIntegration';
@@ -93,6 +94,7 @@ let localModels: LocalModelManager;
 let ttsService: TTSService;
 let skillManager: SkillManager;
 let orchestrator: SessionOrchestrator;
+let learner: Learner;
 let telemetry: TelemetryService;
 let updater: AutoUpdaterService;
 let systemIntegration: SystemIntegrationService;
@@ -680,6 +682,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.HISTORY_DELETE_SESSION, async (_ev, sessionId: string) => {
     store.deleteSession(sessionId);
+    learner.forgetSession(sessionId);
     return { ok: true };
   });
 
@@ -840,6 +843,9 @@ function registerIpcHandlers(): void {
     return updater.quitAndInstall();
   });
 
+  ipcMain.handle(IPC_CHANNELS.LEARNED_LIST, () => learner.list());
+  ipcMain.handle(IPC_CHANNELS.LEARNED_FORGET, (_ev, id: string) => learner.forget(id));
+
   ipcMain.handle(IPC_CHANNELS.APP_QUIT, () => {
     app.quit();
     return { ok: true };
@@ -985,6 +991,10 @@ async function bootstrap(): Promise<void> {
   skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
   mcpClient = new McpClientManager(store);
   const { signIn, signUp } = createSigning();
+  learner = new Learner(store, (system, prompt) => {
+    const { autoFailover, activeProvider } = store.getSettings();
+    return providers.askJson(system, prompt, autoFailover, activeProvider);
+  });
   orchestrator = new SessionOrchestrator(
     store,
     osDriver,
@@ -994,6 +1004,13 @@ async function bootstrap(): Promise<void> {
       captureScreenshotWithMeta: captureScreen,
       getGeometry: (bounds) => geometryOf(displayFor(bounds)),
       aroundInput,
+      learner: {
+        recall: (prompt) => learner.recall(prompt),
+        // The user does not wait for this.
+        finished: (run) => void learner.finished(run).then((learned) => {
+          if (learned) hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, { sessionId: run.sessionId, mode: store.getSettings().activeMode, status: 'idle', learned, timestamp: Date.now() });
+        }).catch((err: unknown) => console.error('[chute] Learning:', err)),
+      },
       signIn: (req) => signIn.run(req),
       signUp: (req) => signUp.run(req),
       scrub: async (text) => (await identities.scrub([text]))[0],
