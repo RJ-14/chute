@@ -71,7 +71,7 @@ export const RecoveryCode: React.FC<{ code: string; onKept: () => void }> = ({ c
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (typed.trim().toUpperCase() === groups[which]) onKept();
+          if (typed.trim().toUpperCase().replaceAll('0', 'O').replaceAll('1', 'I') === groups[which]) onKept();
           else setProblem('That is not this group. Look at what you wrote down.');
         }}
       >

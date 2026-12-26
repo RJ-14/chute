@@ -255,6 +255,54 @@ describe('using it', () => {
   });
 });
 
+describe('moving logins', () => {
+  const pick = (name: string, text: string) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, text);
+    const pass = ask;
+    // What the main process does with the file dialog.
+    ask = (r) => pass((r.do === 'importFile' ? { do: 'readFile', path: file } : r) as VaultRequest);
+    return file;
+  };
+
+  it('shows what it found, waits for every answer, and offers to delete the file', async () => {
+    await filled(mail);
+    const file = pick('a.csv', 'name,url,username,password\nMail,https://mail.example.com,noor@example.com,planted-other\nShop,https://shop.example.org,noor,planted-new\n');
+    act(() => state().openAt('accounts', ['move']));
+    click('Choose a file');
+    expect(await screen.findByText('1 new item, 0 you already have, 1 different.')).toBeInTheDocument();
+    expect(everywhere()).not.toContain('planted');
+    expect(screen.getByRole('button', { name: 'Bring them in' })).toBeDisabled();
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Mail' })).getByRole('radio', { name: 'Take the one from the file' }));
+    click('Bring them in');
+    expect(await screen.findByText('Done: 1 added, 1 changed.')).toBeInTheDocument();
+    expect(vault.all().find((i) => i.title === 'Webmail')).toMatchObject({ password: 'planted-other', notes: 'planted-note', history: [{ password: 'planted-Pass-77' }] });
+    click('Delete the file');
+    expect(await screen.findByText('The file is deleted.')).toBeInTheDocument();
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('forgets what was read when the panel closes', async () => {
+    await filled(mail);
+    pick('a.csv', 'name,url,username,password\nShop,https://shop.example.org,noor,planted-new\n');
+    act(() => state().openAt('accounts', ['move']));
+    click('Choose a file');
+    await screen.findByText(/1 new item/);
+    click('Close panel');
+    expect(await ask({ do: 'importApply', answers: {}, archived: false })).toMatchObject({ ok: false });
+  });
+
+  it('warns before writing a file that anyone can read, and not for a backup', async () => {
+    await filled(mail);
+    act(() => state().openAt('accounts', ['move']));
+    click('Take my logins out');
+    expect(screen.queryByText(/can read all your passwords/)).toBeNull();
+    expect(screen.getByLabelText('Password for this backup')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('For'), { target: { value: 'chrome-csv' } });
+    expect(screen.getByText(/can read all your passwords/)).toBeInTheDocument();
+  });
+});
+
 describe('in the bar', () => {
   const settings = initial.settings;
   it.each(['accounts', 'passwords', 'my logins', 'wachtwoorden', 'inloggegevens', 'open the vault', 'open mijn kluis'])('"%s" opens Accounts', (t) =>

@@ -150,7 +150,17 @@ flowchart LR
 
 ---
 
-## 7. Frontend Component Architecture
+## 7. The vault (`src/main/identity/`, `src/shared/identity.ts`)
+
+The user's logins live in `identities/identities.vault`, not in SQLite and apart from the API keys in `vault.json`. `process.ts` runs in an Electron utility process and is the only code that holds the key; `VaultClient` in the main process passes messages on and remembers only whether it is open. `serve.ts` is the whole protocol: no answer holds a stored password except `reveal`, which needs the master password again. Copying goes from the vault process through its own native helper to the clipboard.
+
+- `seal.ts`: AES-256-GCM per item, bound to its number and version; scrypt (N=2^17, r=8, p=1) wraps the key once for the master password and once for the recovery code. Argon2 is not available in Electron 45.
+- `vaultFile.ts`: written whole, then swapped; three copies back. A checksum finds accidental damage, the seals find changes on purpose; either way the newest whole copy opens and the user is told its date.
+- `serve.ts`: locks after a set time without use, and at once on screen lock, sleep and quit.
+- `exchange/`: importers recognize a file by its content. The page never sees a path, and what was read stays in the vault process until the user has decided.
+- While the accounts are on the screen, Chute's window is protected from capture; on Linux Chute then takes no screenshot.
+
+## 8. Frontend Component Architecture
 
 - **`HudApp`** (Always-on-top compact floating bar, draggable, frameless):
   - `ModeSelectorPill` — 3-way segmented control (`Hybrid Turbo`, `Live Stream`, `Fast-Path`) with live latency badge

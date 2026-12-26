@@ -27,6 +27,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Speech recognition and language', 'microphone sensitivity barge-in interrupt hands-free chimes sounds transcript', ['thinking', 'voice']],
   ['Passwords and logins', 'accounts vault sign in', ['accounts']],
   ['Master password and locking', 'vault recovery code', ['accounts', 'vault']],
+  ['Import or export logins', 'backup passwords csv 1password bitwarden chrome', ['accounts', 'move']],
   ['Order of models', 'failover', ['thinking', 'order']],
   ['API keys', 'choose test model provider', ['thinking', 'keys']],
   ['Models on this computer', 'ollama local', ['thinking', 'local']],

@@ -1,12 +1,17 @@
-import { Attention, VaultAnswers, VaultRequest, VaultState } from '../../shared/identity';
+import { Attention, ExportFormat, VaultAnswers, VaultRequest, VaultState } from '../../shared/identity';
 import { codeAt, readCode } from './codes';
 import { newPassword } from './generate';
+import { Transfer } from './exchange/transfer';
 import { health, leaked } from './health';
 import { Say, sentence } from './say';
 import { IdentityVault } from './vault';
 
 /** What only the main process sends, never a page. */
-export type OwnRequest = { do: 'configure'; lockMinutes: number };
+export type OwnRequest =
+  | { do: 'configure'; lockMinutes: number }
+  | { do: 'check'; secret: string }
+  | { do: 'readFile'; path: string }
+  | { do: 'writeFile'; path: string; format: ExportFormat; password?: string };
 export type Envelope = { id: number; request: VaultRequest | OwnRequest };
 export type FromVault = { id: number; ok: true; data: unknown } | { id: number; ok: false; error: string } | { state: VaultState };
 
@@ -15,6 +20,8 @@ export interface ServeDeps {
   every: (ms: number, fn: () => void) => void;
   clipboard: { copy(text: string): Promise<void>; clear(): Promise<void>; warmUp(): void };
   fetch: typeof globalThis.fetch;
+  /** For tests. */
+  transfer?: Transfer;
 }
 
 /** Looking is not using: a screen that is merely open does not keep the vault open. */
@@ -23,6 +30,7 @@ const LOOK_EVERY = 5000;
 
 /** Answers for the vault, and locks it after a while. Knows nothing about Electron, so it can be tested as it is. */
 export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => void) => void; send: (m: FromVault) => void }, deps: ServeDeps): void {
+  const transfer = deps.transfer ?? new Transfer(vault, deps.now);
   let lockAfter = 10 * 60_000;
   let used = deps.now();
   let said = '';
@@ -35,6 +43,7 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
   };
   const lock = () => {
     vault.lock();
+    transfer.forget();
     void deps.clipboard.clear();
   };
 
@@ -82,6 +91,23 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
       case 'copyText':
         await deps.clipboard.copy(String(r.text).slice(0, 1000));
         return null;
+      case 'check':
+        vault.check(r.secret);
+        return null;
+      case 'readFile':
+        return transfer.read(r.path);
+      case 'importPassword':
+        return transfer.withPassword(r.password);
+      case 'importApply':
+        return transfer.apply(r.answers ?? {}, Boolean(r.archived));
+      case 'importCancel':
+        transfer.forget();
+        return null;
+      case 'importDelete':
+        transfer.deleteFile();
+        return null;
+      case 'writeFile':
+        return transfer.write(r.path, r.format, r.password);
       case 'generate':
         return newPassword(r.kind, r.length);
       case 'health':

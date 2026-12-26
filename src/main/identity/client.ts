@@ -11,7 +11,14 @@ export interface VaultProcess {
 
 const FROM_THE_PAGE = new Set<VaultRequest['do']>([
   'state', 'lock', 'list', 'health', 'leaks', 'setAside', 'create', 'unlock', 'setMaster', 'add', 'change', 'remove', 'putBack', 'reveal', 'copy', 'copyText', 'generate',
+  'importPassword', 'importApply', 'importCancel', 'importDelete',
 ]);
+/** Where files are; the page never sees or sends a path. */
+export interface FileDialogs {
+  open(): Promise<string | undefined>;
+  save(name: string): Promise<string | undefined>;
+}
+
 const LONGEST = 120_000;
 const GONE = 'The vault stopped and is locked again. Try once more.';
 
@@ -24,7 +31,7 @@ export class VaultClient {
   private listeners = new Set<(s: VaultState) => void>();
   private stopped = false;
 
-  constructor(private start: () => VaultProcess, private lockMinutes: () => number) {}
+  constructor(private start: () => VaultProcess, private lockMinutes: () => number, private files?: FileDialogs) {}
 
   onState(fn: (s: VaultState) => void): () => void {
     this.listeners.add(fn);
@@ -34,8 +41,24 @@ export class VaultClient {
   /** From Chute's own window. Nothing of a request is ever logged. */
   fromPage(raw: unknown): Promise<VaultReply<keyof VaultAnswers>> {
     const request = raw as VaultRequest;
+    if (request?.do === 'importFile') return this.importFile();
+    if (request?.do === 'export') return this.export(request);
     if (!request || typeof request !== 'object' || !FROM_THE_PAGE.has(request.do)) return Promise.resolve({ ok: false, error: 'The vault does not know this question.' });
     return this.ask(request);
+  }
+
+  private async importFile(): Promise<VaultReply<keyof VaultAnswers>> {
+    const path = await this.files?.open();
+    return path ? this.ask({ do: 'readFile', path }) : { ok: true, data: null };
+  }
+
+  private async export(r: Extract<VaultRequest, { do: 'export' }>): Promise<VaultReply<keyof VaultAnswers>> {
+    // Before choosing a place, not after it.
+    const right = await this.ask({ do: 'check', secret: String(r.secret) });
+    if (!right.ok) return right;
+    const day = new Date().toLocaleDateString('sv');
+    const path = await this.files?.save(r.format === 'chute' ? `chute-backup-${day}.chute` : `chute-${r.format.replace(/-(csv|json|xml)$/, '')}-${day}.${r.format === 'cxf' ? 'json' : (/(csv|json|xml)$/.exec(r.format)?.[0] ?? 'txt')}`);
+    return path ? this.ask({ do: 'writeFile', path, format: r.format, password: r.password }) : { ok: true, data: null };
   }
 
   configure(): void {

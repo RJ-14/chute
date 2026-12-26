@@ -3,6 +3,7 @@ import { hostFrom, ItemInput, ItemKind, ItemView, Secrets } from '../../shared/i
 import { useChuteStore } from '../store/useChuteStore';
 import type { Stop } from './Descent';
 import { NewMaster, Problem, RecoveryCode, SecretInput } from './VaultGate';
+import { MoveLogins } from './MoveLogins';
 import { ask, useSecret, useWork } from './vault';
 
 type Store = ReturnType<typeof useChuteStore.getState>;
@@ -42,7 +43,7 @@ export const Confirm: React.FC<{ button: string; onDone: (secret: string) => Pro
 };
 
 const Line: React.FC<{ name: string; children: React.ReactNode; action?: React.ReactNode }> = ({ name, children, action }) => (
-  <div className="flex min-h-9 items-center gap-3">
+  <div className="flex min-h-11 items-center gap-3 py-0.5">
     <dt className="w-28 shrink-0 text-[13px] text-slate-400">{name}</dt>
     <dd className="min-w-0 flex-1 break-words text-[15px]">{children}</dd>
     {action}
@@ -410,6 +411,7 @@ export function accountStops(s: Store): Stop[] {
     { id: 'add', title: 'Add a login', words: 'new', body: <Add kind="login" /> },
     { id: 'add-note', title: 'Add a note', words: 'new secure', body: <Add kind="note" /> },
     ...(logins.length ? [{ id: 'attention', title: 'Needs attention', note: wrong ? plural(wrong, 'password') : 'Nothing found', words: 'weak reused leaks', body: <Attention /> }] : []),
+    { id: 'move', title: 'Move logins', note: 'In from another manager, or out of Chute', words: 'import export backup importeren exporteren csv chrome edge firefox safari apple passwords 1password bitwarden lastpass dashlane keepass proton pass', body: <MoveLogins /> },
     { id: 'vault', title: 'The vault', note: trouble ? 'Look at this' : `Locks after ${s.settings.vaultLockMinutes} minutes`, problem: trouble, words: 'master password recovery code lock', body: <Vault /> },
   ];
 }

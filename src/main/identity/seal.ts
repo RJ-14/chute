@@ -58,4 +58,5 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 export const newRecoveryCode = (): string =>
   Array.from({ length: 8 }, () => Array.from({ length: 4 }, () => LETTERS[crypto.randomInt(32)]).join('')).join('-');
 
-export const plainCode = (code: string): string => code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+/** 0 and 1 are not in it, so whoever reads those means O and I. */
+export const plainCode = (code: string): string => code.toUpperCase().replace(/[^A-Z0-9]/g, '').replaceAll('0', 'O').replaceAll('1', 'I');
