@@ -1,5 +1,7 @@
 import { Ability, RuleInput } from '../shared/rules';
+import { acts, Draft, stepText, triggerText } from '../shared/automation';
 import type { AppSettings } from '../shared/types';
+import { readWhen } from '../shared/when';
 
 export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer';
 
@@ -8,6 +10,7 @@ export type Intent =
   | { kind: 'setting'; label: string; done: string; patch: Partial<AppSettings> }
   | { kind: 'rule'; label: string; rule: RuleInput }
   | { kind: 'open'; label: string; panel: PanelId; path?: string[] }
+  | { kind: 'automation'; label: string; draft: Draft }
   | { kind: 'tour'; label: string }
   | { kind: 'task'; label: string };
 
@@ -78,10 +81,17 @@ const BARE: typeof PLACES = [
 ];
 
 /** The whole sentence has to fit; anything more, anything else, is a task. Only ever makes rules stricter. */
-export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' | 'ttsVolume'>): Intent {
+export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' | 'ttsVolume'>, now = new Date()): Intent {
   const said = text.trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '').replace(/^(please|could you|can you|kun je|wil je) /i, '').replace(/ (please|alsjeblieft|graag)$/i, '');
   const low = said.toLowerCase();
   if (!low) return TASK;
+
+  const draft = readWhen(said, now);
+  if (draft) {
+    const when = triggerText(draft.trigger, draft.oneTime, now);
+    const what = draft.steps[0].do === 'remind' ? 'remind you' : stepText(draft.steps[0]);
+    return { kind: 'automation', draft, label: `${what} ${when[0].toLowerCase()}${when.slice(1)}${acts(draft) ? ', after your yes' : ''}` };
+  }
 
   for (const [key, names, say, plural] of SWITCHES) {
     const m = low.match(new RegExp(`^(?:(?:turn|switch) (on|off) (?:the )?(?:${names})|(?:(?:turn|switch) (?:the )?|zet (?:de )?)?(?:${names}) (on|off|aan|uit))$`));
