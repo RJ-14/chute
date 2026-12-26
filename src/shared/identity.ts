@@ -1,3 +1,4 @@
+import type { MailboxView, Person, PersonInput } from './person';
 /** What the rest of Chute may know about the vault. Nothing in a view is secret; see main/identity/vault.ts. */
 export interface Site {
   /** Lower case, punycode, without "www."; with the port only on this computer itself. */
@@ -27,6 +28,8 @@ export interface ItemInput {
   sites?: Site[];
   apps?: AppRef[];
   via?: Via;
+  /** Made during a sign-up that is not known to have worked yet. */
+  unconfirmed?: boolean;
 }
 
 export interface ItemView {
@@ -40,6 +43,7 @@ export interface ItemView {
   hasPassword: boolean;
   hasCode: boolean;
   hasNotes: boolean;
+  unconfirmed?: boolean;
   createdAt: number;
   changedAt: number;
 }
@@ -101,7 +105,12 @@ export type VaultRequest =
   | { do: 'state' | 'lock' | 'list' | 'health' | 'leaks' | 'setAside' | 'touch' | 'made' }
   | { do: 'copyMade'; id: string }
   /** A code the user reads elsewhere, for the sign-in that is asking for it; used once. */
-  | { do: 'hold'; text: string }
+  | { do: 'hold'; text: string; key?: string }
+  | { do: 'people' | 'mailboxes' }
+  | { do: 'savePerson'; id?: string; person: PersonInput }
+  | { do: 'removePerson' | 'removeMailbox'; id: string }
+  /** Tries it before keeping it. Without a host Chute looks up the server of well-known providers. */
+  | { do: 'addMailbox'; address: string; password: string; host?: string }
   | { do: 'exportLosses'; format: ExportFormat }
   | { do: 'create' | 'unlock'; secret: string }
   | { do: 'setMaster'; secret: string; next: string }
@@ -141,6 +150,12 @@ export interface VaultAnswers {
   made: Array<{ id: string; at: number }>;
   copyMade: null;
   hold: null;
+  people: Person[];
+  mailboxes: MailboxView[];
+  savePerson: Person;
+  removePerson: null;
+  removeMailbox: null;
+  addMailbox: MailboxView;
   /** What this format has no place for, in words. */
   exportLosses: string[];
   importFile: ImportPreview | null;

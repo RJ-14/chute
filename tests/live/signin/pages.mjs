@@ -21,6 +21,9 @@ export async function signInPages() {
     const pages = {
       // Goes on with the right password, stays with an empty field otherwise. The next page shows what was filled in.
       '/account': page('Account', `${form}<script>document.querySelector('form').addEventListener('submit',()=>{const p=document.querySelector('[name=pass]');tell({tries:(window.n=(window.n||0)+1)});setTimeout(()=>{if(p.value===${JSON.stringify(PASS)})location='/welcome';else p.value=''},300)})</script>`),
+      '/join': page('Join', `<form><label>First name <input name=given></label><br><label>Last name <input name=family></label><br><label>Email <input name=user type=email></label><br><label>Password <input name=pass type=password></label><br><label>Repeat password <input name=again type=password></label><br><label><input type=checkbox name=terms> I agree to the Terms</label><br><label><input type=checkbox name=news checked> Send me offers and news</label><br><button>Create account</button></form><script>document.querySelector('form').addEventListener('submit',(e)=>{const f=e.target;tell({terms:f.terms.checked,news:f.news.checked});setTimeout(()=>location='/joincode',300)})</script>`),
+      '/joincode': page('Confirm', `<p>We sent a code to your email</p><form><label>Verification code <input name=code></label><button>Verify</button></form><script>document.querySelector('form').addEventListener('submit',()=>setTimeout(()=>location='/joined',300))</script>`),
+      '/joined': page('Joined', '<h1>Welcome</h1><button>Sign out</button>'),
       '/welcome': page('Welcome', `<h1>Welcome</h1><p>Your password is ${html(PASS)}</p><button>Sign out</button>`),
       '/login': page('Login page', form),
       '/frame': page('Frame page', `<input aria-label="Outer text"><br><iframe width=500 height=250 src="${frame}/login"></iframe>`),

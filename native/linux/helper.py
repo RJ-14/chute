@@ -234,6 +234,8 @@ def inspect(cmd):
                     item = {"role": role, "name": label[:120], "bounds": box, "enabled": enabled, "focused": focused}
                     if value:
                         item["value"] = value
+                    if role == "CheckBox":
+                        item["checked"] = states.contains(Atspi.StateType.CHECKED)
                     rank = 0 if focused else 1 if role in INTERACTIVE and enabled else 2
                     found.append((rank, len(found), item))
             if depth < 30:

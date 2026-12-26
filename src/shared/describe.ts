@@ -59,6 +59,8 @@ export function describeAction(a: ComputerAction): string {
       return `Use ${a.toolName.replace(/[_-]+/g, ' ')}`;
     case 'automate':
       return 'Plan something for later';
+    case 'sign_up':
+      return 'Make an account';
     case 'sign_in':
       return 'Sign in';
     case 'power':

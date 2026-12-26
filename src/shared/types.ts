@@ -1,4 +1,5 @@
 import type { PowerAction } from './automation';
+import type { PersonKey } from './person';
 import type { RuleSuggestion } from './rules';
 export type ExecutionModeId = 'hybrid' | 'live-stream' | 'fast-path';
 
@@ -107,6 +108,8 @@ export interface A11yNode {
   value?: string;
   bounds: BoundingBox;
   focused?: boolean;
+  /** Only for check boxes. */
+  checked?: boolean;
   enabled?: boolean;
 }
 
@@ -211,7 +214,9 @@ export type ComputerAction =
   | { type: 'automate'; when: unknown; onlyIf?: unknown; steps: unknown; oneTime?: boolean; sendTo?: unknown }
   | { type: 'power'; what: PowerAction }
   /** Sign in on the screen in front. `as`: words of the user that say which login, such as "work". */
-  | { type: 'sign_in'; as?: string };
+  | { type: 'sign_in'; as?: string }
+  /** Make an account on the form in front, for an identity of the user. */
+  | { type: 'sign_up' };
 
 export type McpTransportType = 'stdio' | 'http';
 
@@ -281,6 +286,11 @@ export type SignInAsk = { place: string; note?: string } & (
   /** `host` or `app`: where the new login is for. */
   | { step: 'add'; host?: string; app?: { publisher: string; id: string; name: string } }
   | { step: 'yours'; what: string }
+  /** Which identity, and yes to these details and the terms. The answer is the id of the identity. */
+  | { step: 'signup'; keys: PersonKey[]; handle: boolean }
+  | { step: 'share'; keys: PersonKey[]; person: { id: string; label: string } }
+  /** Questions nobody here knows the answer to. The answer says which of them were filled in. */
+  | { step: 'extra'; fields: Array<{ key: string; name: string }> }
 );
 
 /** A finished task the user can run again by name. */

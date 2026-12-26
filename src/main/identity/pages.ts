@@ -1,0 +1,141 @@
+import { CANCEL, SIGN_IN_ANSWER } from '../../shared/approval';
+import { hostFrom, ItemView, VaultState } from '../../shared/identity';
+import { Place } from '../../shared/rules';
+import { SignInAsk } from '../../shared/types';
+import { FocusIdentity } from '../os/driver';
+import type { FillRequest } from './serve';
+
+export interface Control {
+  id: string;
+  role: string;
+  name: string;
+  checked?: boolean;
+  enabled?: boolean;
+}
+
+export interface SignInDeps {
+  identify?: () => Promise<FocusIdentity | null>;
+  /** Names on the screen, after the rules; only to find a "Continue with Google" button or a step for the user. */
+  names(): Promise<Control[]>;
+  press(what: Pick<Control, 'role' | 'name'>): Promise<void>;
+  rule(places: Place[]): { answer: 'yes' | 'ask' | 'never'; reason?: string };
+  vault: {
+    state(): Promise<VaultState>;
+    logins(): Promise<ItemView[]>;
+    fill(r: Omit<FillRequest, 'do'>): Promise<'all' | 'stopped'>;
+    allow(id: string, where: FocusIdentity): Promise<void>;
+  };
+  sleep?(ms: number): Promise<void>;
+  /** False once the user said "Not now" to making a vault. */
+  offersVault?(): boolean;
+}
+
+export interface SignInRequest {
+  as?: string;
+  automation: boolean;
+  signal: AbortSignal;
+  ask(question: SignInAsk): Promise<string>;
+  /** Puts the program the user was in back in front; an answer had put Chute there. */
+  bringBack(): Promise<void>;
+}
+
+export type SignInResult =
+  | { ok: true; as: string }
+  /** `look`: the model may go on and see for itself. `user`: this is up to the user. `stop`: do not try again. */
+  | { ok: false; why: string; next: 'look' | 'user' | 'stop'; locked?: boolean };
+
+export const SETTLE_MS = 8000;
+export const LOOK_EVERY = 250;
+
+const YOURS: Array<[RegExp, string]> = [
+  [/captcha|not a robot|geen robot|kein roboter|are you human|verify you are human|bent u een mens/i, 'Show that you are a person'],
+  [/\b(passkey|security key|toegangssleutel|beveiligingssleutel|passwortschlüssel)/i, 'Confirm with your passkey or security key'],
+];
+export const ROBOTS = YOURS[0][1];
+
+const addressOf = (w: FocusIdentity): string => [w.app.id, w.page?.top, w.page?.frame].join('|');
+/** Without what is in the fields, for that changes while Chute fills them in. */
+export const shapeOf = (w: FocusIdentity | null): string => (w ? `${addressOf(w)}|${w.fields.map((f) => `${f.kind}:${f.ref}`).join()}` : '');
+export const placeName = (w: FocusIdentity): string => (w.page && hostFrom(w.page.frame)) || w.app.name;
+
+export class Stop extends Error {
+  constructor(readonly result: Extract<SignInResult, { ok: false }>) {
+    super(result.why);
+  }
+}
+export const stop = (why: string, next: 'look' | 'user' | 'stop' = 'user', locked?: boolean) => new Stop({ ok: false, why, next, ...(locked && { locked }) });
+
+/** Going through the pages of a site for the user: looking, asking, and leaving to the user what is theirs. */
+export abstract class Walk {
+  protected handedOver = 0;
+
+  constructor(protected deps: SignInDeps, protected req: SignInRequest) {}
+
+  protected async begin(): Promise<FocusIdentity> {
+    if (!this.deps.identify) throw stop('On this desktop Chute cannot tell for certain where it types, so it fills in nothing. Copy the password from Accounts.');
+    return this.look();
+  }
+
+  /** Before anything else on every page, so a jump to another site starts from nothing. */
+  protected check(where: FocusIdentity): void {
+    const urls = where.page ? [where.page.top, where.page.frame] : [undefined];
+    const verdict = this.deps.rule(urls.flatMap((url) => [{ app: where.app.name, url }, { app: where.app.id, url }]));
+    if (verdict.answer === 'never') throw stop(`The user's rules do not allow this. ${verdict.reason ?? ''}`.trim(), 'stop');
+  }
+
+  protected async look(): Promise<FocusIdentity> {
+    for (let i = 0; i < 4; i++) {
+      this.alive();
+      const seen = await this.deps.identify!().catch(() => undefined);
+      if (seen) return seen;
+      if (seen === null) await this.req.bringBack();
+      await this.sleep(LOOK_EVERY);
+    }
+    throw stop('Chute cannot read this window, so it fills in nothing.');
+  }
+
+  protected async openVault(place: string): Promise<ItemView[] | undefined> {
+    const { status } = await this.deps.vault.state();
+    if (status !== 'open') {
+      if (this.req.automation) throw stop(status === 'locked' ? 'The vault is locked.' : 'There is no vault with logins.', 'user', status === 'locked');
+      if (status === 'damaged') throw stop('The vault cannot be read. Open Accounts to see what can be done.');
+      const quiet = status === 'none' && this.deps.offersVault?.() === false;
+      const answer = quiet ? SIGN_IN_ANSWER.myself : await this.ask({ step: status === 'locked' ? 'unlock' : 'vault', place });
+      if (answer === SIGN_IN_ANSWER.myself) return this.byHand(place, 'Sign in yourself').then(() => undefined);
+      if ((await this.deps.vault.state()).status !== 'open') throw stop('The vault is still locked.');
+    }
+    return this.deps.vault.logins();
+  }
+
+  protected async userStep(): Promise<string | undefined> {
+    const names = (await this.deps.names()).map((n) => n.name).join('\n');
+    return YOURS.find(([sign]) => sign.test(names))?.[1];
+  }
+
+  protected async handOver(where: FocusIdentity, what: string): Promise<FocusIdentity> {
+    if (this.req.automation || ++this.handedOver > 2) throw stop(`${what}: only you can do this step.`);
+    await this.ask({ step: 'yours', place: placeName(where), what });
+    return this.look();
+  }
+
+  protected async byHand(place: string, what: string): Promise<undefined> {
+    await this.ask({ step: 'yours', place, what });
+    return undefined;
+  }
+
+  protected async ask(question: SignInAsk): Promise<string> {
+    const answer = await this.req.ask(question);
+    this.alive();
+    if (answer === CANCEL) throw stop('The user did not want this.', 'stop');
+    await this.req.bringBack();
+    return answer;
+  }
+
+  protected alive(): void {
+    if (this.req.signal.aborted) throw new Error('Interrupted');
+  }
+
+  protected sleep(ms: number): Promise<void> {
+    return (this.deps.sleep ?? ((t) => new Promise<void>((r) => setTimeout(r, t))))(ms);
+  }
+}

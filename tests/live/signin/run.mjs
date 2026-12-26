@@ -18,7 +18,7 @@ const open = (exe, temp, name, url) =>
   ], { stdio: 'ignore' });
 
 /** The packaged app signs in: its vault, its question, its helper. `setScript` says what the model answers. */
-export async function appSignsIn({ check, expect, until, js, setScript, modelCalls, temp, driver }) {
+export async function appSignsIn({ check, expect, until, js, setScript, modelCalls, temp, driver, mailbox }) {
   const exe = CHROME.find((c) => fs.existsSync(c));
   if (!exe) return console.log('  skipped: no Chrome here');
   const pages = await signInPages();
@@ -66,6 +66,40 @@ export async function appSignsIn({ check, expect, until, js, setScript, modelCal
     expect(/not accepted/.test(res.notSignedIn ?? '') && pages.typed['/account'].tries === 1, JSON.stringify({ why: res.notSignedIn, tries: pages.typed['/account']?.tries }));
   });
   await vault({ do: 'remove', id });
+  await check('makes an account: fills in the form, terms yes and news no, and keeps the login', async () => {
+    await vault({ do: 'savePerson', person: { label: 'Test', given: 'Ada', family: 'Lovelacé', email: 'ada@example.com' } });
+    if (mailbox) await vault({ do: 'addMailbox', ...mailbox });
+    setScript((_c) => (madeCalls++ === 0 ? { summary: 'Making an account', done: false, actions: [{ type: 'sign_up' }] } : { summary: 'Made', answer: 'Your account is there.', done: true, actions: [] }));
+    let madeCalls = 0;
+    const from = modelCalls.length;
+    const browser = open(exe, temp, 'app-3', `${pages.top}/join`);
+    const card = (code) => js(`(() => { const c = document.querySelector('[aria-label="Making an account"], [aria-label="Signing in"]'); if (!c) return false; ${code} })()`);
+    try {
+      await until(async () => (await driver.identify().catch(() => null))?.fields.length >= 5, 'the page did not open', 15_000);
+      await js(`window.made = null; window.chute.sendCommand({ prompt: 'Make an account for me here', mode: 'hybrid', dryRun: false }).then((r) => (window.made = r)); true`);
+      await until(() => card(`const b = [...c.querySelectorAll('button')].find((x) => x.textContent === 'Accept and make it'); b?.click(); return Boolean(b)`), 'no card', 15_000);
+      await until(() => pages.typed['/join']?.sent, () => `not sent: ${Object.keys(pages.typed['/join'] ?? {})}`, 20_000);
+      if (mailbox) await mailbox.send(`${host} code`, 'Your code is 482913');
+      else {
+        await until(() => js(`Boolean(document.querySelector('[aria-label="Signing in"] input'))`), 'no question for the code', 15_000);
+        await js(`window.chute.vault({ do: 'hold', text: '482913' })`);
+        await js(`(() => { const i = document.querySelector('[aria-label="Signing in"] input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '482913'); i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+        await js(`document.querySelector('[aria-label="Signing in"] form').requestSubmit(); true`);
+      }
+      const res = await until(() => js('window.made'), 'the task did not end', 40_000);
+      const { given, family, user, pass, again, terms, news } = pages.typed['/join'];
+      expect(given === 'Ada' && family === 'Lovelacé' && user === 'ada@example.com' && pass?.length === 20 && pass === again, JSON.stringify({ given, family, user, length: pass?.length, same: pass === again }));
+      expect(terms === true && news === false, `terms ${terms}, news ${news}`);
+      expect(pages.typed['/joincode']?.code === '482913', JSON.stringify([pages.typed['/joincode'], res.notSignedIn]));
+      expect(res.answerText === 'Your account is there.', JSON.stringify(res).slice(0, 500));
+      const kept = (await vault({ do: 'list' })).find((i) => i.sites[0]?.host === host);
+      expect(kept && !kept.unconfirmed && kept.username === 'ada@example.com', JSON.stringify(kept));
+      const said = JSON.stringify([modelCalls.slice(from).map((c) => c.user), res]);
+      for (const secret of [pass, JSON.stringify(pass).slice(1, -1), 'Lovelac', 'ada@example.com', '482913']) expect(!said.includes(secret), 'a detail was sent to the model');
+    } finally {
+      browser.kill();
+    }
+  });
   pages.close();
 }
 

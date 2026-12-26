@@ -52,6 +52,7 @@ Action types:
 { "type": "mcp_call", "serverId": "id", "toolName": "name", "arguments": {} }
 { "type": "automate", "when": { "daily": "20:00" }, "steps": [{ "do": "ask", "question": "How do you feel?" }] }
 { "type": "sign_in" }  (signs in on the login screen in front; the result arrives next step. "as": "work" only when the user said which account)
+{ "type": "sign_up" }  (makes one account on the sign-up form in front, only when the user asked for an account; the result arrives next step)
 { "type": "power", "what": "shutdown" }  (or "restart", "sleep", "lock"; now, with a countdown)
 
 Later, repeated, or when something happens on the computer: use one "automate" action and finish. Do not wait, do not do it now, and never use the system's own task scheduler.
@@ -83,6 +84,7 @@ ${
 - Before other things that are hard to undo (overwriting, changing account settings), use ask_user with "done": false, unless the user's goal already asked for exactly that.`
       : `- Before anything hard to undo or visible to others (send, post, buy, delete, overwrite), use ask_user with "done": false, unless the user's goal already asked for exactly that.`
   }
+- A new account: only when the user asks for one, and one for each request. Open the site's sign-up page (prefer the form with an email address), then use one "sign_up" action with "done": false. Chute fills in the whole form, confirms by mail or phone, and asks the user. Do not fill in the form yourself.
 - Login, 2FA or password screens: use one "sign_in" action with "done": false, then continue from what you see. Chute asks the user what it needs and fills it in. Never type or ask for a password or code yourself, and do not type the username first.
 
 Browser and tools:

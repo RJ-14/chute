@@ -30,7 +30,7 @@ beforeEach(() => {
   let toVault: (m: Envelope) => void = () => {};
   const waiting = new Map<number, (r: unknown) => void>();
   let id = 0;
-  serve(vault, { on: (fn) => (toVault = fn), send: (m: FromVault) => 'id' in m && waiting.get(m.id)!(m) }, { now: Date.now, every: () => {}, clipboard: { copy: async () => {}, clear: async () => {}, warmUp: () => {} }, fetch: (async () => new Response('')) as never });
+  serve(vault, { on: (fn) => (toVault = fn), send: (m: FromVault) => 'id' in m && waiting.get(m.id)!(m) }, { now: Date.now, every: () => {}, clipboard: { copy: async () => {}, clear: async () => {}, warmUp: () => {} }, fetch: (async () => new Response('')) as never, mail: { recent: async () => [], check: async () => {} } });
   useChuteStore.setState(initial, true);
   useChuteStore.setState((s) => ({ hydrate: async () => undefined, settings: { ...s.settings, tour: 'done', dryRun: false, voiceFeedback: false, voiceChimesEnabled: false } }));
   const own: Record<string, unknown> = {
@@ -149,6 +149,74 @@ describe('what is secret goes to the vault only', () => {
     fireEvent.submit(bar.closest('form')!);
     expect([sent, steered]).toEqual([[], []]);
     expect(everywhere()).not.toContain('planted master');
+  });
+});
+
+describe('the cards for a new account', () => {
+  const about = { step: 'signup' as const, place: 'example.com', keys: ['given' as const, 'email' as const, 'phone' as const], handle: true };
+
+  it('shows exactly what the site gets, asks what is missing, and keeps it for next time', async () => {
+    vault.create(MASTER);
+    const { id } = vault.savePerson({ label: 'Personal', given: 'Ada', email: 'ada@example.org', city: 'Amsterdam' });
+    show(about, 'Make an account at example.com?');
+    expect(await screen.findByLabelText('What the site gets')).toHaveTextContent('First nameAdaEmailada@example.org');
+    expect(screen.queryByText('Amsterdam')).toBeNull();
+    type('Phone number', '+31612345678');
+    fireEvent.click(button('Accept and make it'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose a username');
+    type('Username', 'ada90');
+    enter('Username');
+    await waitFor(() => expect(answers).toEqual([id]));
+    expect(vault.people()[0]).toMatchObject({ phone: '+31612345678', city: 'Amsterdam' });
+    expect(asked).toContainEqual({ do: 'hold', key: 'handle', text: 'ada90' });
+  });
+
+  it('makes the first identity on the spot, and needs an address', async () => {
+    vault.create(MASTER);
+    show({ ...about, handle: false });
+    await screen.findByLabelText('Email');
+    fireEvent.click(button('Accept and make it'));
+    expect(screen.getByRole('alert')).toHaveTextContent('email address');
+    type('Email', 'ada@example.org');
+    enter('Email');
+    await waitFor(() => expect(answers).toEqual([vault.people()[0].id]));
+  });
+
+  it('asks again for more details, and other questions may stay empty', async () => {
+    vault.create(MASTER);
+    const person = vault.savePerson({ label: 'Work', birthday: '1990-02-05' });
+    show({ step: 'share', place: 'example.com', keys: ['birthday'], person });
+    expect(await screen.findByText('1990-02-05')).toBeInTheDocument();
+    fireEvent.click(button('Give this too'));
+    await waitFor(() => expect(answers).toEqual(['yes']));
+    cleanup();
+    show({ step: 'extra', place: 'example.com', fields: [{ key: 'extra-0', name: 'Colour' }, { key: 'extra-1', name: 'Pet' }] });
+    type('Pet', 'Cat');
+    enter('Pet');
+    await waitFor(() => expect(answers.at(-1)).toBe('1'));
+  });
+
+  it('Accounts: an identity and a mailbox can be added; the password stays out of the page', async () => {
+    vault.create(MASTER);
+    useChuteStore.setState({ vault: { status: 'open' } });
+    render(<HudApp />);
+    act(() => state().openAt('accounts', ['people']));
+    type('Call it', 'Personal');
+    type('Email', 'not an address');
+    enter('Email');
+    expect(await screen.findByRole('alert')).toHaveTextContent('not an email address');
+    type('Email', 'ada@example.org');
+    enter('Email');
+    expect(await screen.findByRole('button', { name: 'Change Personal' })).toBeInTheDocument();
+    act(() => state().openAt('accounts', ['mailboxes']));
+    type('Email address', 'ada@unknown.example');
+    type('App password', 'planted-app-pass');
+    enter('App password');
+    expect(await screen.findByLabelText('Mail server')).toBeInTheDocument();
+    type('Mail server', 'imap.unknown.example');
+    enter('App password');
+    expect(await screen.findByRole('button', { name: 'Remove ada@unknown.example' })).toBeInTheDocument();
+    expect(everywhere()).not.toContain('planted-app-pass');
   });
 });
 

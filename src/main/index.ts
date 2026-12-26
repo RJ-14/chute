@@ -44,7 +44,11 @@ import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { VaultClient, VaultProcess } from './identity/client';
+import { SignInDeps } from './identity/pages';
 import { SignIn } from './identity/signIn';
+import { SignUp } from './identity/signUp';
+import { Person, PERSON_KEYS } from '../shared/person';
+import type { Confirmation } from './identity/serve';
 import { setOutgoingFilter } from './ai/wire';
 import type { ItemView } from '../shared/identity';
 import { createOSDriver, OSDriver } from './os/driver';
@@ -975,7 +979,7 @@ async function bootstrap(): Promise<void> {
   });
   skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
   mcpClient = new McpClientManager(store);
-  const signIn = createSignIn();
+  const { signIn, signUp } = createSigning();
   orchestrator = new SessionOrchestrator(
     store,
     osDriver,
@@ -986,6 +990,7 @@ async function bootstrap(): Promise<void> {
       getGeometry: (bounds) => geometryOf(displayFor(bounds)),
       aroundInput,
       signIn: (req) => signIn.run(req),
+      signUp: (req) => signUp.run(req),
       scrub: async (text) => (await identities.scrub([text]))[0],
       speak: (text) => {
         hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, {
@@ -1079,7 +1084,7 @@ function createVaultClient(dir: string): VaultClient {
   return client;
 }
 
-function createSignIn(): SignIn {
+function createSigning(): { signIn: SignIn; signUp: SignUp } {
   const ask = async <T>(request: Parameters<VaultClient['ask']>[0]): Promise<T> => {
     const reply = await identities.ask(request);
     if (!reply.ok) throw new Error(reply.error);
@@ -1089,11 +1094,11 @@ function createSignIn(): SignIn {
   const focusAway = () => {
     if (hudWindow?.isFocused()) hudWindow.blur();
   };
-  return new SignIn({
+  const deps: SignInDeps = {
     identify: osDriver.identify && (() => osDriver.identify!()),
     names,
-    press: async (id) => {
-      const node = (await names()).find((n) => n.id === id);
+    press: async (what) => {
+      const node = (await names()).find((n) => n.role === what.role && n.name === what.name);
       if (!node) throw new Error('The button is gone.');
       const { x, y, width, height } = node.bounds;
       const action: ComputerAction = { type: 'click', x: Math.round(x + width / 2), y: Math.round(y + height / 2), label: node.name };
@@ -1110,7 +1115,21 @@ function createSignIn(): SignIn {
       },
       allow: async (id, where) => void (await ask({ do: 'allow', id, where })),
     },
+  };
+  const act = (action: ComputerAction) => aroundInput(action, () => osDriver.execute(action));
+  const signUp = new SignUp({
+    ...deps,
+    open: (url, browser) => act({ type: 'open_url', url, browser }),
+    enter: () => act({ type: 'hotkey', keys: ['return'] }),
+    vault: {
+      ...deps.vault,
+      people: async () => (await ask<Person[]>({ do: 'people' })).map((p) => ({ id: p.id, label: p.label, has: PERSON_KEYS.filter((k) => p[k]) })),
+      begin: (r) => ask<ItemView>({ do: 'begin', ...r }),
+      confirmed: async (id) => void (await ask({ do: 'confirmed', id })),
+      confirmation: (r) => ask<Confirmation>({ do: 'confirmation', ...r }),
+    },
   });
+  return { signIn: new SignIn(deps), signUp };
 }
 
 const POWER_EVENTS = { locked: 'lock-screen', unlocked: 'unlock-screen', woken: 'resume', plugged: 'on-ac', unplugged: 'on-battery' } as const;

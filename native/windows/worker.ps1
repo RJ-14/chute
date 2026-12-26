@@ -192,7 +192,7 @@ public static class ChuteWorker {
     c.Add(AutomationElement.NameProperty); c.Add(AutomationElement.ControlTypeProperty);
     c.Add(AutomationElement.BoundingRectangleProperty); c.Add(AutomationElement.IsEnabledProperty);
     c.Add(AutomationElement.HasKeyboardFocusProperty); c.Add(AutomationElement.IsOffscreenProperty);
-    c.Add(AutomationElement.IsPasswordProperty); c.Add(ValuePattern.ValueProperty);
+    c.Add(AutomationElement.IsPasswordProperty); c.Add(ValuePattern.ValueProperty); c.Add(TogglePattern.ToggleStateProperty);
     return c;
   }
   static string RoleOf(AutomationElement e) {
@@ -262,6 +262,7 @@ public static class ChuteWorker {
                 { "enabled", info.IsEnabled }, { "focused", info.HasKeyboardFocus }
               };
               if (value.Length > 0) node["value"] = Cut(value, 80);
+              if (role == "CheckBox") { object on = e.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true); if (on is ToggleState) node["checked"] = (ToggleState)on == ToggleState.On; }
               found.Add(new Found { Node = node, Order = found.Count, Rank = info.HasKeyboardFocus ? 0 : acts && info.IsEnabled ? 1 : 2 });
             }
             queue.Enqueue(new Step(e, item.Depth + 1, item.InPage || role == "Document"));

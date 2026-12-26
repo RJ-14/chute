@@ -54,6 +54,8 @@ export interface OrchestratorHooks {
   automations?: AutomationPort;
   /** Signs in on the screen in front; see identity/signIn.ts. */
   signIn?: (req: SignInRequest) => Promise<SignInResult>;
+  /** Makes an account on the form in front; see identity/signUp.ts. */
+  signUp?: (req: SignInRequest) => Promise<SignInResult>;
   /** Takes used passwords out of text from a page or tool before it is kept. */
   scrub?: (text: string) => Promise<string>;
   onSessionEvent?: (event: SessionStreamEvent) => void;
@@ -156,6 +158,9 @@ const SIGN_IN_QUESTION: Record<SignInAsk['step'], (place: string) => string> = {
   add: (p) => `No login for ${p} yet`,
   code: (p) => `${p} asks for a code`,
   yours: () => 'This step is yours',
+  signup: (p) => `Make an account at ${p}?`,
+  share: (p) => `${p} also asks for this`,
+  extra: (p) => `${p} wants to know more`,
 };
 
 const BUSY = 'Chute is working on a task. Try again when it is done.';
@@ -371,7 +376,7 @@ export class SessionOrchestrator {
    */
   async performExternal(raw: ComputerAction): Promise<void> {
     if (this.currentAbort) throw new Error(BUSY);
-    if (raw.type === 'automate' || raw.type === 'power' || raw.type === 'sign_in') throw new Error('Only the user can ask for this.');
+    if (raw.type === 'automate' || raw.type === 'power' || raw.type === 'sign_in' || raw.type === 'sign_up') throw new Error('Only the user can ask for this.');
     const guard = new AbortController();
     this.currentAbort = guard;
     this.currentOrigin = { kind: 'program' };
@@ -1171,16 +1176,18 @@ export class SessionOrchestrator {
               if (signal.aborted) throw new Error('Interrupted');
               if (ended === 'stopped') laterAnswer = 'Stopped. The computer stays on.';
             }
-          } else if (action.type === 'sign_in') {
+          } else if (action.type === 'sign_in' || action.type === 'sign_up') {
+            const making = action.type === 'sign_up';
+            const go = making ? this.hooks.signUp : this.hooks.signIn;
             if (origin && !automation) {
               failAction(action, 'Only the user can ask for this.');
               return 'stop';
             }
-            if (!this.hooks.signIn) {
-              failAction(action, 'Chute cannot sign in here. Ask the user to do it.');
+            if (!go) {
+              failAction(action, 'Chute cannot do this here. Ask the user to do it.');
               return 'stop';
             }
-            if (dryRun) previousSteps.push('[Preview]: Chute would sign in here.');
+            if (dryRun) previousSteps.push(`[Preview]: Chute would ${making ? 'make an account' : 'sign in'} here.`);
             else {
               const said = `${req.prompt} ${liveSteering.join(' ')}`.toLowerCase();
               const back = async () => {
@@ -1192,9 +1199,9 @@ export class SessionOrchestrator {
               screenMoved = true;
               let result: SignInResult;
               try {
-                result = await this.hooks.signIn({
+                result = await go({
                   // Only what the user said themselves may choose a login.
-                  as: typeof action.as === 'string' && action.as.trim() && said.includes(action.as.trim().toLowerCase()) ? action.as : undefined,
+                  as: action.type === 'sign_in' && typeof action.as === 'string' && action.as.trim() && said.includes(action.as.trim().toLowerCase()) ? action.as : undefined,
                   automation: Boolean(automation),
                   signal,
                   ask: (signIn) => this.waitForUserAnswer(
@@ -1218,8 +1225,8 @@ export class SessionOrchestrator {
                 notSignedIn = result.why;
                 return 'stop';
               }
-              previousSteps.push(`[Signed in as ${result.as}]`);
-              this.undo.did(`signed in ${front ? `${isBrowser(front.processName) ? 'on' : 'to'} ${targetOf(placeOfScreen(front))}` : ''} as ${result.as}`.replace('  ', ' '), 'Sign out on the page itself');
+              previousSteps.push(making ? `[An account was made as ${result.as}; the login is kept in the vault. Continue from what is on the screen; use sign_in if it asks for a login]` : `[Signed in as ${result.as}]`);
+              this.undo.did(`${making ? 'made an account' : 'signed in'} ${front ? `${isBrowser(front.processName) ? 'on' : 'to'} ${targetOf(placeOfScreen(front))}` : ''} as ${result.as}`.replace('  ', ' '), making ? 'Remove the account on the site itself' : 'Sign out on the page itself');
               // What the model planned after this was written without seeing the page.
               mcpNeedsRetry = true;
             }
@@ -1290,7 +1297,7 @@ export class SessionOrchestrator {
             action: rec,
           });
           // Whatever comes after a question was planned without knowing the answer.
-          return askedUserThisStep || (action.type === 'sign_in' && !dryRun) ? 'stop' : 'next';
+          return askedUserThisStep || ((action.type === 'sign_in' || action.type === 'sign_up') && !dryRun) ? 'stop' : 'next';
         };
 
         const handed: ComputerAction[] = [];

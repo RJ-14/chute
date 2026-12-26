@@ -1,12 +1,17 @@
 import type { FocusIdentity } from '../os/driver';
-import { Attention, ExportFormat, hostFrom, ItemView, VaultAnswers, VaultRequest, VaultState } from '../../shared/identity';
+import { MailboxView, Slot } from '../../shared/person';
+import { AppRef, Attention, ExportFormat, hostFrom, ItemView, VaultAnswers, VaultRequest, VaultState } from '../../shared/identity';
 import { codeAt, readCode } from './codes';
 import { newPassword } from './generate';
 import { losses } from './exchange';
 import { Transfer } from './exchange/transfer';
 import { health, leaked } from './health';
 import { Say, sentence } from './say';
+import { fromMail, fromTexts } from './confirm';
+import { valueFor } from './form';
+import { Mailbox, mailHost, recentMail, tryMailbox } from './mail';
 import { matching } from './match';
+import { recentTexts } from './texts';
 import { Scrubber } from './scrub';
 import { TypeInto } from './typer';
 import { IdentityVault, viewOf } from './vault';
@@ -20,12 +25,21 @@ export type OwnRequest =
   | FillRequest
   /** "Always here": this login, for exactly the site or app that is in front. */
   | { do: 'allow'; id: string; where: FocusIdentity }
-  | { do: 'scrub'; texts: string[] };
+  | { do: 'scrub'; texts: string[] }
+  /** A login for a new account, with a new password, kept before anything is sent. */
+  | { do: 'begin'; person: string; title: string; host?: string; app?: AppRef }
+  | { do: 'confirmed'; id: string }
+  /** Looks once for what confirms the account. A code is kept here, as if the user had typed it. */
+  | { do: 'confirmation'; id: string; host: string; since: number; from: 'mail' | 'phone'; want: 'code' | 'link' };
+export type Confirmation = { got: 'code' } | { got: 'link'; url: string } | { got: 'nothing' | 'no way' };
 export interface FillRequest {
   do: 'fill';
   id: string;
-  /** `held`: what the user typed for this. */
-  field: 'username' | 'password' | 'code' | 'held';
+  /** `held`: what the user typed for this. `person`: a detail of the identity this login is being made for. */
+  field: 'username' | 'password' | 'code' | 'held' | 'person';
+  /** Which held text. */
+  key?: string;
+  person?: { id: string; slot: Slot; name: string };
   ref: string;
   /** The field hides what is typed in it. */
   hides: boolean;
@@ -47,10 +61,12 @@ export interface ServeDeps {
   ticks?: () => number;
   /** For tests. */
   transfer?: Transfer;
+  mail?: { recent: typeof recentMail; check: typeof tryMailbox };
+  texts?: (since: number) => ReturnType<typeof recentTexts>;
 }
 
 /** Looking is not using: a screen that is merely open does not keep the vault open. */
-const LOOKING = new Set<string>(['state', 'list', 'health', 'configure', 'made', 'exportLosses']);
+const LOOKING = new Set<string>(['people', 'mailboxes', 'state', 'list', 'health', 'configure', 'made', 'exportLosses']);
 const LOOK_EVERY = 5000;
 const HELD_FOR = 2 * 60_000;
 
@@ -64,7 +80,8 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
   const leaks = new Map<string, { password: string; count: number }>();
   let said = '';
   const scrubber = new Scrubber();
-  let held: { text: string; at: number } | undefined;
+  const held = new Map<string, { text: string; at: number }>();
+  const mail = deps.mail ?? { recent: recentMail, check: tryMailbox };
 
   const tell = () => {
     const state = vault.state();
@@ -78,7 +95,7 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
     transfer.forget();
     leaks.clear();
     scrubber.forget();
-    held = undefined;
+    held.clear();
     return deps.clipboard.clear().catch(() => undefined);
   };
 
@@ -99,8 +116,13 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
     if (r.field === 'password' && !r.hides) throw new Say('A password only goes into a password field.');
     let text = r.field === 'username' ? item.username : r.field === 'password' ? item.password : undefined;
     if (r.field === 'held') {
-      text = held && deps.now() - held.at < HELD_FOR ? held.text : undefined;
-      held = undefined;
+      const kept = held.get(r.key ?? '');
+      text = kept && deps.now() - kept.at < HELD_FOR ? kept.text : undefined;
+      held.delete(r.key ?? '');
+    }
+    if (r.field === 'person') {
+      const person = vault.people().find((p) => p.id === r.person?.id);
+      text = person && r.person && valueFor(r.person.slot, person, r.person.name);
     }
     if (r.field === 'code' && item.code) {
       const settings = readCode(item.code);
@@ -110,9 +132,45 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
       text = codeAt(settings, deps.now()).code;
     }
     if (!text) throw new Say('There is nothing to fill in.');
-    if (r.field !== 'username') scrubber.remember(text);
-    return deps.typeInto({ text, ref: r.ref, where: r.where, password: r.hides, enter: r.enter, moves: r.field === 'code' || r.field === 'held' });
+    const secret = r.field === 'password' || r.field === 'code' || (r.field === 'held' && !r.key);
+    if (secret) scrubber.remember(text);
+    return deps.typeInto({ text, ref: r.ref, where: r.where, password: r.hides, enter: r.enter, moves: r.field === 'code' || (r.field === 'held' && !r.key) });
   }
+
+  async function confirmation(r: Extract<OwnRequest, { do: 'confirmation' }>): Promise<Confirmation> {
+    if (r.from === 'phone') {
+      const texts = await (deps.texts ?? recentTexts)(r.since);
+      if (!texts) return { got: 'no way' };
+      const code = fromTexts(texts, r.host, r.since);
+      if (!code) return { got: 'nothing' };
+      held.set('', { text: code, at: deps.now() });
+      return { got: 'code' };
+    }
+    const { username = '' } = vault.item(r.id);
+    const box = vault.mailboxes().find((b) => b.address.toLowerCase() === username.toLowerCase());
+    if (!box) return { got: 'no way' };
+    const found = fromMail(await mail.recent(box, r.since), r.host, r.since, r.want);
+    if (!found) return { got: 'nothing' };
+    if ('link' in found) {
+      // What makes the link work is as good as a code.
+      for (const value of new URL(found.link).searchParams.values()) if (value.length >= 12) scrubber.remember(value);
+      return { got: 'link', url: found.link };
+    }
+    held.set('', { text: found.code, at: deps.now() });
+    return { got: 'code' };
+  }
+
+  function begin(r: Extract<OwnRequest, { do: 'begin' }>): ItemView {
+    const person = vault.people().find((p) => p.id === r.person);
+    if (!person) throw new Say('This identity no longer exists.');
+    const handle = held.get('handle')?.text;
+    return vault.add({
+      kind: 'login', title: r.title, username: person.email ?? handle, password: newPassword('characters'), unconfirmed: true,
+      ...(handle && person.email && { notes: `Username: ${handle}` }), ...(r.host && { sites: [{ host: r.host }] }), ...(r.app && { apps: [r.app] }),
+    });
+  }
+
+  const boxView = ({ id, address, host }: Mailbox): MailboxView => ({ id, address, host });
 
   function allow(id: string, where: FocusIdentity): ItemView {
     const item = vault.item(id);
@@ -125,7 +183,7 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
     return vault.change(id, { apps: [...(item.apps ?? []).filter((a) => a.publisher !== publisher || a.id !== app), { publisher: publisher!, id: app, name, always: true }] });
   }
 
-  async function answer(r: VaultRequest | OwnRequest): Promise<VaultAnswers[keyof VaultAnswers] | string[]> {
+  async function answer(r: VaultRequest | OwnRequest): Promise<VaultAnswers[keyof VaultAnswers] | string[] | Confirmation> {
     switch (r.do) {
       case 'state':
         return vault.state();
@@ -187,8 +245,36 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
       case 'touch':
         return null;
       case 'hold':
-        held = { text: String(r.text).trim().slice(0, 100), at: deps.now() };
+        held.set(r.key ?? '', { text: String(r.text).trim().slice(0, 200), at: deps.now() });
         return null;
+      case 'people':
+        return vault.people();
+      case 'savePerson':
+        return vault.savePerson(r.person, r.id);
+      case 'removePerson':
+        vault.removePerson(r.id);
+        return null;
+      case 'mailboxes':
+        return vault.mailboxes().map(boxView);
+      case 'addMailbox': {
+        const address = String(r.address).trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) throw new Say('That is not an email address.');
+        const host = r.host?.trim().toLowerCase() || mailHost(address);
+        if (!host) throw new Say('Chute does not know the mail server of this address. Look it up at your provider under “IMAP” and fill it in.');
+        // Providers show app passwords in groups.
+        const box = { address, host, password: /^([a-z]{4}[ -]){3}[a-z]{4}$/i.test(r.password.trim()) ? r.password.trim().replace(/ /g, '') : r.password };
+        await mail.check(box);
+        return boxView(vault.addMailbox(box));
+      }
+      case 'removeMailbox':
+        vault.removeMailbox(r.id);
+        return null;
+      case 'begin':
+        return begin(r);
+      case 'confirmed':
+        return vault.change(r.id, { unconfirmed: undefined });
+      case 'confirmation':
+        return confirmation(r);
       case 'fill':
         return fill(r);
       case 'allow':
@@ -208,7 +294,7 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
         return null;
       }
       case 'exportLosses':
-        return losses(r.format, vault.all());
+        return [...losses(r.format, vault.all()), ...(vault.people().length ? ['your identities'] : []), ...(vault.mailboxes().length ? ['your mailboxes'] : [])];
       case 'health':
         return attention();
       case 'leaks': {

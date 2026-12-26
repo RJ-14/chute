@@ -24,6 +24,7 @@ export interface SimControl {
   onEnter?: (d: SimDesktop, value: string) => void;
   /** The field hides what is typed. */
   password?: boolean;
+  checked?: boolean;
   /** After each character. */
   onInput?: (d: SimDesktop, value: string) => void;
 }
@@ -92,6 +93,7 @@ export class SimDesktop implements OSDriver {
       bounds: { x: c.x, y: c.y, width: c.width ?? 100, height: c.height ?? 30 },
       value: c.password ? undefined : c.value,
       enabled: c.enabled !== false,
+      ...(c.role === 'CheckBox' && { checked: Boolean(c.checked) }),
       focused: this.focused === c,
     };
   }
@@ -129,7 +131,7 @@ export class SimDesktop implements OSDriver {
       app: { name: app, id: app.toLowerCase(), publisher: publisher ?? (url ? 'Google LLC' : undefined), browser: url !== undefined },
       ...(url && { page: { top: url, frame: frame ?? url } }),
       ...(disagree && { disagree }),
-      fields: controls.filter((c) => c.role === 'Edit').map((c): IdentityField => ({
+      fields: controls.filter((c) => c.role === 'Edit' || c.role === 'ComboBox').map((c): IdentityField => ({
         ref: c.id, kind: c.password ? 'password' : 'text', name: c.name, empty: !c.value, focused: this.focused === c, bounds: { x: c.x, y: c.y, width: c.width ?? 100, height: c.height ?? 30 },
       })),
     };
@@ -178,6 +180,7 @@ export class SimDesktop implements OSDriver {
           return;
         }
         this.focused = hit;
+        if (hit.role === 'CheckBox') hit.checked = !hit.checked;
         hit.onClick?.(this);
         return;
       }
