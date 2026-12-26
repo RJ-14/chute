@@ -80,6 +80,8 @@ export const ItemForm: React.FC<{ kind: ItemKind; item?: ItemView; secrets?: Sec
   const [password, setPassword] = useState('');
   const [sites, setSites] = useState((item?.sites ?? []).map((s) => s.host).join(', '));
   const [code, setCode] = useState('');
+  // They hide after a while; whoever is still writing keeps the note.
+  const [sawNote] = useState(Boolean(secrets));
   const [notes, setNotes] = useState(secrets?.notes ?? '');
   const { busy, problem, run, setProblem } = useWork();
   const save = () => {
@@ -93,7 +95,7 @@ export const ItemForm: React.FC<{ kind: ItemKind; item?: ItemView; secrets?: Sec
       ...(kind === 'login' && { username, sites: written.map((s) => known.get(hostFrom(s)!) ?? { host: hostFrom(s)! }) }),
       ...(password && { password }),
       ...(code && { code }),
-      ...((!item || secrets || notes) && { notes }),
+      ...((!item || sawNote || notes) && { notes }),
     };
     if (!input.title) return setProblem('Give it a name.');
     void run(async () => onDone(await (item ? ask({ do: 'change', id: item.id, patch: input }) : ask({ do: 'add', item: input }))));
@@ -136,7 +138,7 @@ export const ItemForm: React.FC<{ kind: ItemKind; item?: ItemView; secrets?: Sec
           </div>
         </>
       )}
-      {item?.hasNotes && !secrets ? (
+      {item?.hasNotes && !sawNote ? (
         <p className="text-[13px] text-slate-400">The note stays as it is. To change it, choose Show first.</p>
       ) : (
         <Label text="Note">
@@ -283,7 +285,8 @@ const Attention: React.FC = () => {
   const wrong = accounts.filter((a) => attention[a.id]);
   const why = (id: string) => {
     const w = attention[id];
-    return [w.leaks && 'Leaked', w.weak && 'Easy to guess', w.sameAs.length > 0 && 'Used more than once'].filter(Boolean).join(', ');
+    const text = [w.leaks && 'leaked', w.weak && 'easy to guess', w.sameAs.length > 0 && 'used more than once'].filter(Boolean).join(', ');
+    return text[0].toUpperCase() + text.slice(1);
   };
   return (
     <div className="space-y-3">

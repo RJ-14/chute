@@ -156,6 +156,16 @@ describe('the vault', () => {
     expect(() => make().unlock(MASTER)).toThrow('changed by something else');
   });
 
+  it('uses a whole copy when the settings of the newest file were changed', () => {
+    const v = make();
+    v.create(MASTER);
+    v.add(noor);
+    edit((f) => (f.recovery.r = 1));
+    const again = make();
+    again.unlock(MASTER);
+    expect(again.state().restoredFrom).toBeDefined();
+  });
+
   it('keeps old passwords with their date, and only when they change', () => {
     const v = make();
     v.create(MASTER);

@@ -1,6 +1,6 @@
 # Vault and Sign-in Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Part 3 of the approved design: Chute keeps passwords in its own vault, moves them in from and out to other managers, and signs in to websites and apps without a model ever seeing a password.
 
@@ -69,6 +69,8 @@ Each is built as the first option unless the user says otherwise.
 
 # Delivery 1: the vault
 
+> **Built on 2026-12-26, different from the plan:** one master password shows all secrets of one login at once (`reveal(id, master)`); word passwords have 7 words from a list of 1,079; the vault process clears the clipboard, not the helper; "always sign in here" is dropped when importing, also from a backup; everything except Chute's own backup is marked experimental, because there were no real exports yet; a setting `vaultCodeKept` remembers that the recovery code still has to be written down.
+
 ### Task 1: Keeping secrets
 
 **Files:** Create `src/shared/identity.ts`, `src/main/identity/{seal,vaultFile,vault}.ts`; Test `tests/identity-vault.test.ts`
@@ -103,11 +105,11 @@ class IdentityVault { constructor(dir: string, now: () => number)
 - After 5 wrong attempts: a wait of 30 seconds, doubling up to 15 minutes, kept in the vault process.
 - `passwordProblem` refuses fewer than 15 characters, repeated or running sequences, and a list in the code of common long passwords. It counts characters, not bytes, and normalizes to NFKC so é typed on Mac and Windows is the same.
 
-- [ ] **Step 1: Write the tests:** `opens with the master password and with the recovery code, not with anything else`; `two swapped items do not open`; `an older item put back is refused`; `no name, website or password is readable in the file` (search the bytes for planted values); `stops halfway a save: the previous version opens` (rename made to fail); `a damaged file restores the newest version and says its date`; `create refuses when an unreadable vault exists`; `weaker stored parameters are refused`; `history keeps the old password`; `é in both forms unlocks`; the refusals of `passwordProblem` by message; after `lock()`, `list` and `use` throw "The vault is locked."
-- [ ] **Step 2: Run** `bash .superpowers/sdd/t.sh tests/identity-vault.test.ts`. Expected: FAIL, module not found.
-- [ ] **Step 3: Implement.** Tests pass `N: 2 ** 10` through an internal parameter that the vault process never sets.
-- [ ] **Step 4: Run again.** Expected: PASS.
-- [ ] **Step 5: Commit** `feat: an encrypted vault for logins`
+- [x] **Step 1: Write the tests:** `opens with the master password and with the recovery code, not with anything else`; `two swapped items do not open`; `an older item put back is refused`; `no name, website or password is readable in the file` (search the bytes for planted values); `stops halfway a save: the previous version opens` (rename made to fail); `a damaged file restores the newest version and says its date`; `create refuses when an unreadable vault exists`; `weaker stored parameters are refused`; `history keeps the old password`; `é in both forms unlocks`; the refusals of `passwordProblem` by message; after `lock()`, `list` and `use` throw "The vault is locked."
+- [x] **Step 2: Run** `bash .superpowers/sdd/t.sh tests/identity-vault.test.ts`. Expected: FAIL, module not found.
+- [x] **Step 3: Implement.** Tests pass `N: 2 ** 10` through an internal parameter that the vault process never sets.
+- [x] **Step 4: Run again.** Expected: PASS.
+- [x] **Step 5: Commit** `feat: an encrypted vault for logins`
 
 ### Task 2: Codes, new passwords and weak spots
 
@@ -123,9 +125,9 @@ leaked(password: string, fetch: typeof globalThis.fetch): Promise<number>
 ```
 - TOTP with SHA-1, SHA-256 and SHA-512, 6 to 8 digits. Random choices use `crypto.randomInt`. The word list has 2,048 words without look-alikes and ships in the code.
 - `leaked` sends five characters of the SHA-1 hash with `Add-Padding: true` and nothing else. It only runs when the user presses "Check for leaks".
-- [ ] **Step 1: Tests:** the RFC 6238 test values for all three hashes; a secret with spaces and small letters; 10,000 generated passwords have the right length and all four kinds of characters; the request of `leaked` holds five characters and no name or website.
-- [ ] **Step 2: Fail. Step 3: Implement. Step 4: Pass.**
-- [ ] **Step 5: Commit** `feat: one-time codes, new passwords and a check for weak ones`
+- [x] **Step 1: Tests:** the RFC 6238 test values for all three hashes; a secret with spaces and small letters; 10,000 generated passwords have the right length and all four kinds of characters; the request of `leaked` holds five characters and no name or website.
+- [x] **Step 2: Fail. Step 3: Implement. Step 4: Pass.**
+- [x] **Step 5: Commit** `feat: one-time codes, new passwords and a check for weak ones`
 
 ### Task 3: The vault gets its own process
 
@@ -142,10 +144,10 @@ class VaultClient { call<T>(r: VaultRequest): Promise<T>; onState(fn: (s: VaultS
 - Locking: the vault process counts the time itself, from the last use, so a hung main process cannot keep it open. The main process sends `lock` on `suspend`, `lock-screen` and quit. If the process stops, the state becomes `locked` and it is started again.
 - The vault process starts its own helper when the vault opens, not at the first sign-in: on Windows its start takes a few seconds. It gets the process numbers of all of Chute, so it never sees Chute's own window as the target.
 - Accepted IPC senders: only the bar's own page, checked in main by `event.senderFrame`.
-- [ ] **Step 1: Tests:** each request through `serve`; 10 minutes with a fake clock locks, use at 9 minutes starts again; `the protocol has no answer with a password except reveal` (call every request with a planted password, search the answers); a crash gives `locked` and the next call works; another page's request is refused.
-- [ ] **Step 2: Fail. Step 3: Implement. Step 4: Pass.**
-- [ ] **Step 5: Run the real app** in a separate profile: make, lock and unlock a vault, also from the packaged folder, because a process file inside `app.asar` behaves differently.
-- [ ] **Step 6: Commit** `feat: the vault runs in its own process and locks itself`
+- [x] **Step 1: Tests:** each request through `serve`; 10 minutes with a fake clock locks, use at 9 minutes starts again; `the protocol has no answer with a password except reveal` (call every request with a planted password, search the answers); a crash gives `locked` and the next call works; another page's request is refused.
+- [x] **Step 2: Fail. Step 3: Implement. Step 4: Pass.**
+- [x] **Step 5: Run the real app** in a separate profile: make, lock and unlock a vault, also from the packaged folder, because a process file inside `app.asar` behaves differently.
+- [x] **Step 6: Commit** `feat: the vault runs in its own process and locks itself`
 
 ### Task 4: API keys keep working after Electron 45
 
@@ -153,9 +155,9 @@ class VaultClient { call<T>(r: VaultRequest): Promise<T>; onState(fn: (s: VaultS
 
 **Produces:** `SecretVault.load(): Promise<void>`, called once before the providers are made; `setSecret` and `deleteSecret` keep their signatures and save in the background, one save at a time; `flush(): Promise<void>` at quit.
 - Uses `isAsyncEncryptionAvailable`, `encryptStringAsync` and `decryptStringAsync`; values from the old calls are read as they are. An entry that cannot be read is kept in the file, not dropped as now, so a temporarily locked keychain does not delete keys.
-- [ ] **Step 1: Tests:** an old file is read and written back; two quick changes both end up in the file; an unreadable entry is still there after another key is saved.
-- [ ] **Step 2: Fail. Step 3: Implement. Step 4: Pass**, and start the real app once with a copy of a `vault.json` made by the current version.
-- [ ] **Step 5: Commit** `refactor: API keys use Electron's new encryption calls`
+- [x] **Step 1: Tests:** an old file is read and written back; two quick changes both end up in the file; an unreadable entry is still there after another key is saved.
+- [x] **Step 2: Fail. Step 3: Implement. Step 4: Pass**, and start the real app once with a copy of a `vault.json` made by the current version.
+- [x] **Step 5: Commit** `refactor: API keys use Electron's new encryption calls`
 
 ### Task 5: The accounts screen
 
@@ -168,9 +170,9 @@ class VaultClient { call<T>(r: VaultRequest): Promise<T>; onState(fn: (s: VaultS
 - Secrets live in the component that shows them, never in the store. Closing the panel, rolling up, locking or 30 seconds hides them. Fields have `autocomplete="off"`, no spelling check, and voice input is off while one has focus.
 - While the accounts screen or the vault card is open, Chute's window is excluded from every capture on Windows and Mac. On Linux Chute takes no screenshot during that time.
 - "accounts", "passwords", "logins", "wachtwoorden", "inloggegevens" and "lock the vault" / "vergrendel de kluis" work in the bar.
-- [ ] **Step 1: Tests:** making a vault with the keyboard only; the vault is not usable before the code step; show asks for the master password; after closing the panel no password is in the page or the store; each command in the bar; the clipboard is cleared only when unchanged; the screen is protected while open.
-- [ ] **Step 2: Fail. Step 3: Implement. Step 4: Pass**, and look at the real app at both sizes, with a long title and 500 logins.
-- [ ] **Step 5: Commit** `feat: accounts, with a vault you make in a minute`
+- [x] **Step 1: Tests:** making a vault with the keyboard only; the vault is not usable before the code step; show asks for the master password; after closing the panel no password is in the page or the store; each command in the bar; the clipboard is cleared only when unchanged; the screen is protected while open.
+- [x] **Step 2: Fail. Step 3: Implement. Step 4: Pass**, and look at the real app at both sizes, with a long title and 500 logins.
+- [x] **Step 5: Commit** `feat: accounts, with a vault you make in a minute`
 
 ### Task 6: In from and out to other managers
 
@@ -192,9 +194,9 @@ write(format: Format, items: ItemInput[], password?: string): Buffer
 - Bitwarden, password-protected: PBKDF2 as in their published source, checked against a real test export before it loses "experimental"; Argon2id gives the sentence of decision C.
 - The encrypted backup is a vault file with its own password, so Chute's own code and tests cover it.
 - After an import: "Delete the unprotected file?" says that a copy may stay in a backup or cloud folder. Export suggests the encrypted backup; every other format says anyone can read the file. Exports get rights for this user only, and are never written over an existing file.
-- [ ] **Step 1: Tests:** a made-up export of every format, read and written back without loss; a real one from decision E where available; a changed password is "different"; nothing is overwritten without an answer; a zip that unpacks to 1 GB, a DTD and a cut-off file are refused with a sentence; no value of an import appears in an answer to the main process.
-- [ ] **Step 2: Fail. Step 3: Implement. Step 4: Pass.**
-- [ ] **Step 5: Commit** `feat: bring logins from another manager, or take them along`
+- [x] **Step 1: Tests:** a made-up export of every format, read and written back without loss; a real one from decision E where available; a changed password is "different"; nothing is overwritten without an answer; a zip that unpacks to 1 GB, a DTD and a cut-off file are refused with a sentence; no value of an import appears in an answer to the main process.
+- [x] **Step 2: Fail. Step 3: Implement. Step 4: Pass.**
+- [x] **Step 5: Commit** `feat: bring logins from another manager, or take them along`
 - [ ] **Step 6: Finish delivery 1:** Task 12's checks that apply, `SECURITY.md` (preview, what is protected and what is not), one review of the whole branch, pull request on the user's word.
 
 ---

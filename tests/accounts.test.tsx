@@ -210,11 +210,28 @@ describe('using it', () => {
     expect(vault.all()[0]).toMatchObject({ notes: 'planted-note', password: 'planted-Pass-77' });
   });
 
+  it('lets you take your time over a note, and also empty it', async () => {
+    await filled(mail);
+    act(() => state().openAt('accounts', ['logins', state().accounts[0].id]));
+    click('Show');
+    fill('Master password', MASTER);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    send('Master password');
+    await screen.findByText('planted-note');
+    click('Change');
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByLabelText('Note')).toHaveValue('planted-note');
+    fill('Note', '');
+    click('Save');
+    await waitFor(() => expect(state().accounts[0].hasNotes).toBe(false));
+    expect(vault.all()[0].password).toBe('planted-Pass-77');
+  });
+
   it('names weak and reused passwords, and asks about leaks only on request', async () => {
     await filled({ ...mail, password: 'Summer2024!' }, { ...mail, title: 'Shop', password: 'Summer2024!' }, { ...mail, title: 'Fine', password: 'k7RwQz#pTn4+Yb2=VcXa' });
     typeLine('accounts');
     fireEvent.click(screen.getByText('Needs attention'));
-    expect(screen.getAllByText('Easy to guess, Used more than once')).toHaveLength(2);
+    expect(screen.getAllByText('Easy to guess, used more than once')).toHaveLength(2);
     expect(screen.queryByText('Fine')).toBeNull();
     expect(asked.some((r) => r.do === 'leaks')).toBe(false);
     click('Check for leaks');

@@ -103,7 +103,7 @@ export class IdentityVault {
     if (found.length === 0) throw new Say(this.files.exists ? 'The vault cannot be read.' : 'There is no vault yet.');
     // Damage on purpose passes the checksum but not the seals; then an older copy may still be whole.
     let whole: Error | undefined;
-    for (const { file, current } of found) {
+    for (const { file, current } of found.filter(({ file: f }) => sound(f.master, this.params) && sound(f.recovery, this.params))) {
       const key = this.attempt(file, secret);
       try {
         this.items = this.read(file, key);
@@ -256,7 +256,6 @@ export class IdentityVault {
   private attempt(file: VaultFile, secret: string): Buffer {
     const left = this.waitUntil - this.now();
     if (left > 0) throw new Say(`Too many attempts. Try again in ${left > 60_000 ? `${Math.ceil(left / 60_000)} minutes` : `${Math.ceil(left / 1000)} seconds`}.`);
-    if (!sound(file.master, this.params) || !sound(file.recovery, this.params)) throw new Say('The vault has been changed by something else and cannot be read.');
     const code = plainCode(secret);
     // Only something that looks like the code is tried as one, so a wrong password costs one calculation.
     const tries = code.length === 32 ? [() => unwrap(file.recovery, code), () => unwrap(file.master, secret)] : [() => unwrap(file.master, secret)];
