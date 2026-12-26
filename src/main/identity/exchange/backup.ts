@@ -1,5 +1,6 @@
 import { open, seal, newKey, plainCode, SCRYPT, ScryptParams, sound, unwrap, wrap, Wrapped } from '../seal';
 import { Say } from '../say';
+import type { Contents } from '../vault';
 import { decode } from '../vaultFile';
 import { NeedsPassword } from './bitwarden';
 import { collected, Collected, Incoming } from './common';
@@ -51,7 +52,7 @@ export function readVaultFile(text: string, password?: string, params: ScryptPar
   const code = plainCode(password);
   const key = code.length === 32 ? keyOf(file.recovery, code, params) : keyOf(file.master, password, params);
   try {
-    const contents = JSON.parse(open(key, file.contents, `contents:${file.savedAt}`).toString()) as Array<[string, number]>;
+    const { items: contents } = JSON.parse(open(key, file.contents, `contents:${file.savedAt}`).toString()) as Contents;
     return { ...collected(), items: contents.map(([id, version]) => JSON.parse(open(key, file.items[id], `${id}:${version}`).toString()) as Incoming).map(whole) };
   } catch {
     throw new Say('This file is damaged.');

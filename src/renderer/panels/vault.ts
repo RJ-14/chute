@@ -8,6 +8,11 @@ export async function ask<R extends VaultRequest>(request: R): Promise<VaultAnsw
   return reply.data;
 }
 
+/** Back to the secret field after a wrong password, so what is typed next goes there and nowhere else. */
+export const backTo = (form: HTMLElement) => (ok: boolean): void => {
+  if (!ok) form.querySelector<HTMLElement>('[data-secret]')?.focus();
+};
+
 const HIDE_AFTER = 30_000;
 
 /** Something secret on the screen: gone after half a minute, and with whatever shows it. Never in the store. */

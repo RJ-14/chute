@@ -11,5 +11,5 @@ const clipboard = new SecretClipboard();
 serve(
   new IdentityVault(dir),
   { on: (fn) => parentPort.on('message', (e) => fn(e.data as Envelope)), send: (m: FromVault) => parentPort.postMessage(m) },
-  { now: Date.now, every: (ms, fn) => void setInterval(fn, ms), clipboard, fetch: globalThis.fetch },
+  { now: Date.now, ticks: () => performance.now(), every: (ms, fn) => void setInterval(fn, ms), clipboard, fetch: globalThis.fetch },
 );

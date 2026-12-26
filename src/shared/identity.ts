@@ -67,7 +67,8 @@ export interface VaultState {
   waitUntil?: number;
 }
 
-const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
+/** Without a name, only the port tells two devices or programs apart. */
+const NUMBER = /^(localhost|\d+(\.\d+){3}|\[.+\])$/;
 
 /** The host a login belongs to, from whatever the user or another manager wrote down. */
 export function hostFrom(raw: string): string | undefined {
@@ -76,9 +77,9 @@ export function hostFrom(raw: string): string | undefined {
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
-    if (LOCAL.test(url.hostname)) return url.host;
+    if (NUMBER.test(url.hostname)) return url.host;
     const host = url.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\.(?=.+\.)/, '');
-    return host.includes('.') || host.startsWith('[') ? host : undefined;
+    return host.includes('.') ? host : undefined;
   } catch {
     return undefined;
   }
@@ -96,7 +97,10 @@ export interface Attention {
 
 /** What Chute's own window can ask the vault. None of the answers holds a stored password, except `reveal`. */
 export type VaultRequest =
-  | { do: 'state' | 'lock' | 'list' | 'health' | 'leaks' | 'setAside' }
+  /** `touch`: the user is writing something, which is using the vault. `made`: passwords Chute made that are in no login. */
+  | { do: 'state' | 'lock' | 'list' | 'health' | 'leaks' | 'setAside' | 'touch' | 'made' }
+  | { do: 'copyMade'; id: string }
+  | { do: 'exportLosses'; format: ExportFormat }
   | { do: 'create' | 'unlock'; secret: string }
   | { do: 'setMaster'; secret: string; next: string }
   | { do: 'add'; item: ItemInput }
@@ -131,6 +135,11 @@ export interface VaultAnswers {
   copy: null;
   copyText: null;
   generate: string;
+  touch: null;
+  made: Array<{ id: string; at: number }>;
+  copyMade: null;
+  /** What this format has no place for, in words. */
+  exportLosses: string[];
   importFile: ImportPreview | null;
   importPassword: ImportPreview;
   importCancel: null;
@@ -176,6 +185,4 @@ export interface ImportDone {
 export interface ExportDone {
   name: string;
   count: number;
-  /** Items this format has no place for. */
-  left: number;
 }

@@ -129,6 +129,8 @@ interface ChuteUIState {
   /** What is in the vault, without anything secret. Empty while it is locked. */
   accounts: ItemView[];
   attention: Record<string, Attention>;
+  /** Passwords Chute made that are in no login yet; only when. */
+  made: Array<{ id: string; at: number }>;
   /** null: not tested yet. */
   modelWorks: boolean | null;
   morph: MorphState;
@@ -278,6 +280,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   mcpServerPort: 3847,
   vaultLockMinutes: 10,
   vaultCodeKept: true,
+  vaultRestoredFrom: null,
 };
 
 /** The result that pointed at the proposal has done its work. */
@@ -331,6 +334,9 @@ export function usableModels(s: Pick<ChuteUIState, 'providers' | 'failoverChain'
   const single = s.providers.find((p) => p.id === s.settings.activeProvider);
   return single && usable(single.id) ? [{ providerId: single.id, model: single.model, label: single.name }] : [];
 }
+
+/** The master password or the recovery code is being asked for or shown: nothing typed now may end up in a task. */
+export const vaultWaits = (s: Pick<ChuteUIState, 'expandedPanel' | 'vault' | 'vaultStep'>): boolean => s.expandedPanel === 'accounts' && (s.vault.status !== 'open' || s.vaultStep);
 
 export const useChuteStore = create<ChuteUIState>((set, get) => ({
   settings: FALLBACK_SETTINGS,
@@ -388,6 +394,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   vaultStep: false,
   accounts: [],
   attention: {},
+  made: [],
   modelWorks: null,
   morph: 'bar',
   run: null,
@@ -1095,19 +1102,18 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
 
   applyVault: (vault) => {
-    set(vault.status === 'open' ? { vault } : { vault, accounts: [], attention: {}, heights: { ...get().heights, accounts: [] } });
+    set(vault.status === 'open' ? { vault } : { vault, accounts: [], attention: {}, made: [], heights: { ...get().heights, accounts: [] } });
     if (vault.status === 'open') void get().refreshAccounts();
+    // Kept until the user has looked: the next save makes the vault forget it.
+    if (vault.restoredFrom && vault.restoredFrom !== get().settings.vaultRestoredFrom) void get().updateSettings({ vaultRestoredFrom: vault.restoredFrom });
   },
 
   setVaultStep: (vaultStep) => set({ vaultStep }),
 
   refreshAccounts: async () => {
     try {
-      const [accounts, attention] = await Promise.all([ask({ do: 'list' }), ask({ do: 'health' })]);
-      // Leaks were asked for by the user; a refresh does not ask again.
-      const leaks = get().attention;
-      const kept = Object.fromEntries(Object.entries(attention).map(([id, a]) => [id, { ...a, leaks: leaks[id]?.leaks }]));
-      if (get().vault.status === 'open') set({ accounts, attention: kept });
+      const [accounts, attention, made] = await Promise.all([ask({ do: 'list' }), ask({ do: 'health' }), ask({ do: 'made' })]);
+      if (get().vault.status === 'open') set({ accounts, attention, made });
     } catch {
       // Locked in the meantime; its own message follows.
     }

@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ExportDone, ExportFormat, ImportAnswer, ImportDone, ImportPreview, ItemInput } from '../../../shared/identity';
+import { ExportDone, ExportFormat, ImportAnswer, ImportDone, ImportPreview } from '../../../shared/identity';
 import { Say } from '../say';
 import { ScryptParams } from '../seal';
-import { IdentityVault } from '../vault';
+import { Change, IdentityVault } from '../vault';
 import { Compared, compare } from './compare';
 import { Collected, NeedsPassword, read, write } from './index';
 
@@ -53,20 +53,22 @@ export class Transfer {
     const { found } = this;
     if (!found) throw new Say('Choose the file again.');
     const add = archived ? compare(found.archived, this.vault.all()).filter((c) => c.is !== 'same').map((c) => c.item) : [];
-    const changes: Array<{ id: string; patch: Partial<ItemInput> }> = [];
+    const changes: Change[] = [];
     found.list.forEach((c, i) => {
       if (c.is === 'new') add.push(c.item);
+      // Another website for a login the user has replaces nothing.
+      if (c.is === 'same' && c.mine && c.sites.length) changes.push({ id: c.mine.id, patch: {}, addSites: c.sites });
       if (c.is !== 'different') return;
       // Without an answer nothing of the user's changes.
       if (answers[i] === 'both') add.push(c.item);
       if (answers[i] === 'theirs') {
         const { password, code, notes } = c.item;
         const { fields } = c;
-        changes.push({ id: c.mine.id, patch: { ...(fields.includes('password') && { password }), ...(fields.includes('one-time codes') && { code }), ...(fields.includes('note') && { notes }) } });
+        changes.push({ id: c.mine.id, patch: { ...(fields.includes('password') && { password }), ...(fields.includes('one-time codes') && { code }), ...(fields.includes('note') && { notes }) }, addSites: c.sites });
       }
     });
     this.vault.merge(add, changes);
-    const done = { added: add.length, changed: changes.length, canDelete: this.open };
+    const done = { added: add.length, changed: new Set(changes.map((c) => c.id)).size, canDelete: this.open };
     this.found = undefined;
     return done;
   }
@@ -86,7 +88,7 @@ export class Transfer {
 
   write(file: string, format: ExportFormat, password?: string): ExportDone {
     const items = this.vault.all();
-    const { text, left } = write(format, items, this.now(), password, this.params);
+    const { text, count } = write(format, items, this.now(), password, this.params);
     try {
       // Never over something that is already there.
       fs.writeFileSync(file, text, { mode: 0o600, flag: 'wx' });
@@ -94,6 +96,6 @@ export class Transfer {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new Say('There already is a file with that name. Choose another name.');
       throw err;
     }
-    return { name: path.basename(file), count: items.length - left, left };
+    return { name: path.basename(file), count };
   }
 }

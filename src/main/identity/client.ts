@@ -10,7 +10,7 @@ export interface VaultProcess {
 }
 
 const FROM_THE_PAGE = new Set<VaultRequest['do']>([
-  'state', 'lock', 'list', 'health', 'leaks', 'setAside', 'create', 'unlock', 'setMaster', 'add', 'change', 'remove', 'putBack', 'reveal', 'copy', 'copyText', 'generate',
+  'state', 'lock', 'list', 'health', 'leaks', 'setAside', 'create', 'unlock', 'setMaster', 'add', 'change', 'remove', 'putBack', 'reveal', 'copy', 'copyText', 'generate', 'touch', 'made', 'copyMade', 'exportLosses',
   'importPassword', 'importApply', 'importCancel', 'importDelete',
 ]);
 /** Where files are; the page never sees or sends a path. */
@@ -89,7 +89,7 @@ export class VaultClient {
   async stop(): Promise<void> {
     const { child } = this;
     if (!child || this.stopped) return;
-    await Promise.race([this.ask({ do: 'lock' }), new Promise((r) => setTimeout(r, 1000))]);
+    await Promise.race([this.ask({ do: 'lock' }), new Promise((r) => setTimeout(r, 2500))]);
     this.stopped = true;
     child.kill();
   }

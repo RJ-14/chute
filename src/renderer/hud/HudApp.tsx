@@ -54,7 +54,10 @@ export const HudApp: React.FC = () => {
       window.chute?.onSettingsUpdated?.((s) => {
         applySettings(s);
         // Opened with the shortcut or from the menu: ready to type.
-        setTimeout(() => inputRef.current?.focus(), 50);
+        setTimeout(() => {
+          // Not away from something being written, and never away from a password.
+          if (!document.querySelector('[data-secret]') && !document.activeElement?.matches('.chute-panel input, .chute-panel textarea')) inputRef.current?.focus();
+        }, 50);
       }),
     ];
     return () => off.forEach((fn) => fn?.());

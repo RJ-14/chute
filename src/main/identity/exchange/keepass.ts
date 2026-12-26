@@ -61,6 +61,8 @@ export function readKeePass(xml: string): Collected {
         return v;
       };
       const [title, username, password, url, notes] = ['Title', 'UserName', 'Password', 'URL', 'Notes'].map(take);
+      const files = all(entry, 'Binary').map((b) => kid(b, 'Key')?.text || 'a file');
+      if (files.length) to.skipped.push({ title: title || 'Without a name', why: `Chute does not keep attachments: ${files.join(', ')}.` });
       const code = take('otp') || take('TimeOtp-Secret-Base32');
       collect(to, { title, username, password, notes, code, addresses: [url, ...[...values.keys()].filter((k) => /^KP2A_URL/.test(k)).map(take)].filter(Boolean), extra: [...values] });
     }

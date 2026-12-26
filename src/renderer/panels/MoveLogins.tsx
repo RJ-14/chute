@@ -3,7 +3,7 @@ import { ExportFormat, FileFormat, ImportAnswer, ImportDone, ImportPreview } fro
 import { passwordProblem } from '../../shared/master';
 import { useChuteStore } from '../store/useChuteStore';
 import { Problem, SecretInput } from './VaultGate';
-import { ask, useWork } from './vault';
+import { ask, backTo, useWork } from './vault';
 
 const NAMES: Record<FileFormat, string> = {
   chute: 'Chute backup', 'bitwarden-json': 'Bitwarden', 'bitwarden-csv': 'Bitwarden (CSV)', 'keepass-xml': 'KeePass', cxf: 'FIDO exchange format', 'chrome-csv': 'Chrome, Edge or Brave',
@@ -92,7 +92,16 @@ const Export: React.FC<{ onDone: (text: string) => void; onCancel: () => void }>
   const [format, setFormat] = useState<ExportFormat>('chute');
   const [secret, setSecret] = useState('');
   const [password, setPassword] = useState('');
+  const [losses, setLosses] = useState<string[]>([]);
   const { busy, problem, run } = useWork();
+  useEffect(() => {
+    let here = true;
+    setLosses([]);
+    void ask({ do: 'exportLosses', format }).then((l) => here && setLosses(l), () => undefined);
+    return () => {
+      here = false;
+    };
+  }, [format]);
   const backup = format === 'chute';
   const weak = password ? passwordProblem(password) : undefined;
   const readable = !backup && !(format === 'bitwarden-json' && password);
@@ -101,11 +110,17 @@ const Export: React.FC<{ onDone: (text: string) => void; onCancel: () => void }>
       className="max-w-xl space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
+        const form = e.currentTarget;
+        if (busy) return;
         void run(async () => {
           const done = await ask({ do: 'export', format, secret, password: password || undefined });
           if (!done) return;
-          onDone(`Saved ${plural(done.count, 'item')} in ${done.name}.${done.left ? ` ${plural(done.left, 'note')} had no place in this format.` : ''}${readable ? ' Anyone who gets this file can read your passwords, so delete it after use.' : ''}`);
-        }).then((ok) => ok || setSecret(''));
+          onDone(`Saved ${plural(done.count, 'item')} in ${done.name}.${losses.length ? ` Not in it: ${losses.join(', ')}.` : ''}${readable ? ' Anyone who gets this file can read your passwords, so delete it after use.' : ''}`);
+        }).then((ok) => {
+          if (ok) return;
+          setSecret('');
+          [...form.querySelectorAll<HTMLElement>('[data-secret]')].at(-1)?.focus();
+        });
       }}
     >
       <label className="block space-y-1">
@@ -126,11 +141,12 @@ const Export: React.FC<{ onDone: (text: string) => void; onCancel: () => void }>
           hint={weak ?? (backup ? 'You need it to open the backup. It may be your master password.' : 'With one, only Bitwarden and Chute can read the file.')}
         />
       )}
+      {losses.length > 0 && <p className="text-[15px] text-amber-300">{`This format has no place for ${losses.join(', ')}. ${losses.length > 1 ? 'Those' : 'That'} will not be in the file; an encrypted backup has everything.`}</p>}
       {readable && <p className="text-[15px] text-amber-300">Anyone who gets this file can read all your passwords. Keep it out of cloud folders, and delete it after use.</p>}
       <SecretInput label="Master password of the vault" value={secret} onChange={setSecret} />
       <Problem>{problem}</Problem>
       <div className="flex gap-1">
-        <button type="submit" className="btn-primary" disabled={busy || !secret || (backup && !password) || Boolean(weak)}>
+        <button type="submit" className="btn-primary" disabled={!secret || (backup && !password) || Boolean(weak)}>
           {busy ? 'One moment' : 'Choose where to save it'}
         </button>
         <button type="button" className="btn-quiet" onClick={onCancel}>
@@ -185,14 +201,14 @@ export const MoveLogins: React.FC = () => {
           e.preventDefault();
           const given = password;
           setPassword('');
-          void run(async () => take(await ask({ do: 'importPassword', password: given })));
+          void run(async () => take(await ask({ do: 'importPassword', password: given }))).then(backTo(e.currentTarget));
         }}
       >
         <p className="text-[17px]">{`${step.name} has a password.`}</p>
         <SecretInput label="Password of the file" value={password} onChange={setPassword} autoFocus hint="For a vault file of Chute: its master password or recovery code." />
         <Problem>{problem}</Problem>
         <div className="flex gap-1">
-          <button type="submit" className="btn-primary" disabled={!password || busy}>
+          <button type="submit" className="btn-primary" disabled={!password && !busy}>
             {busy ? 'Opening' : 'Open'}
           </button>
           <button type="button" className="btn-quiet" onClick={() => restart()}>

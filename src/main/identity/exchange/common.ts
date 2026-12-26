@@ -60,5 +60,5 @@ export function collect(to: Collected, raw: Raw, archived = false): void {
 }
 
 /** For managers that want an address. */
-export const addressOf = (site?: Site): string => (site ? `${/^(localhost|127\.|\[::1\])/.test(site.host) ? 'http' : 'https'}://${site.host}` : '');
+export const addressOf = (site?: Site): string => (site ? `${/^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[)/.test(site.host) ? 'http' : 'https'}://${site.host}` : '');
 export { text };

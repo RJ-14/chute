@@ -70,6 +70,8 @@ Each is built as the first option unless the user says otherwise.
 # Delivery 1: the vault
 
 > **Built on 2026-12-26, different from the plan:** one master password shows all secrets of one login at once (`reveal(id, master)`); word passwords have 7 words from a list of 1,079; the vault process clears the clipboard, not the helper; "always sign in here" is dropped when importing, also from a backup; everything except Chute's own backup is marked experimental, because there were no real exports yet; a setting `vaultCodeKept` remembers that the recovery code still has to be written down.
+>
+> **Added after an independent review (`tests/identity-review.test.ts`):** waiting for a file that is held, keeping passwords Chute made, naming what an export leaves out, a second Escape before leaving a form, and a bar that starts no task while the vault asks for its password.
 
 ### Task 1: Keeping secrets
 

@@ -4,7 +4,7 @@ import { ScryptParams, SCRYPT } from '../seal';
 import { isBackup, readBackup, readVaultFile, writeBackup } from './backup';
 import { isBitwarden, readBitwarden, writeBitwarden } from './bitwarden';
 import { Collected, Incoming } from './common';
-import { isCsv, readCsv, writeCsv } from './csv';
+import { csvHas, csvTakesNotes, isCsv, readCsv, writeCsv } from './csv';
 import { isCxf, readCxf, writeCxf } from './cxf';
 import { readKeePass, writeKeePass } from './keepass';
 import { readOnePux } from './onepux';
@@ -46,15 +46,34 @@ function recognize(file: Buffer, password: string | undefined, params: ScryptPar
   return readCsv(text);
 }
 
-/** `left`: what this format has no place for. */
-export function write(format: ExportFormat, items: Incoming[], now: number, password?: string, params: ScryptParams = SCRYPT): { text: string; left: number } {
+const plural = (n: number, one: string): string => `${n} ${one.replace('*', n === 1 ? '' : 's')}`;
+
+/** What a format has no place for, in words, so the user knows before the old place is gone. */
+export function losses(format: ExportFormat, items: Incoming[]): string[] {
+  const logins = items.filter((i) => i.kind === 'login');
+  const count = (kept: boolean, which: (i: Incoming) => unknown, one: string): string[] => {
+    const n = kept ? 0 : logins.filter(which).length;
+    return n ? [plural(n, one).replace(/^(\d+) the (.+)$/, 'the $2').replace('#', String(n))] : [];
+  };
+  const csv = isCsv(format) ? format : undefined;
+  const notes = items.length - logins.length;
+  return [
+    ...count(!csv || csvHas(csv, 'code'), (i) => i.code, 'key* for one-time codes'),
+    ...count(!csv || csvHas(csv, 'notes'), (i) => i.notes, 'note* with a login'),
+    ...count(!csv || csvHas(csv, 'title'), (i) => i.title !== i.sites?.[0]?.host, 'the names of # login*'),
+    ...count(format === 'chute' || format === 'bitwarden-json', (i) => i.history?.length, 'the old passwords of # login*'),
+    ...(csv && notes && !csvTakesNotes(csv) ? [plural(notes, 'separate note*')] : []),
+  ];
+}
+
+export function write(format: ExportFormat, items: Incoming[], now: number, password?: string, params: ScryptParams = SCRYPT): { text: string; count: number } {
   if (format === 'chute') {
     if (!password) throw new Say('A backup needs a password.');
-    return { text: writeBackup(items, password, params), left: 0 };
+    return { text: writeBackup(items, password, params), count: items.length };
   }
-  if (format === 'bitwarden-json') return { text: writeBitwarden(items, password), left: 0 };
-  if (format === 'keepass-xml') return { text: writeKeePass(items), left: 0 };
-  if (format === 'cxf') return { text: writeCxf(items, now), left: 0 };
+  if (format === 'bitwarden-json') return { text: writeBitwarden(items, password), count: items.length };
+  if (format === 'keepass-xml') return { text: writeKeePass(items), count: items.length };
+  if (format === 'cxf') return { text: writeCxf(items, now), count: items.length };
   if (isCsv(format)) return writeCsv(format, items);
   throw new Say('Chute cannot write this kind of file.');
 }

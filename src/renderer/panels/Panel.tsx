@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { readLine, useChuteStore } from '../store/useChuteStore';
+import { readLine, useChuteStore, vaultWaits } from '../store/useChuteStore';
 import { Descent, follow } from './Descent';
 import { findSetting, Hit, HomePanel } from './HomePanel';
 import { useSubject } from './subjects';
@@ -26,7 +26,7 @@ interface PanelProps {
 export const Panel: React.FC<PanelProps> = ({ filter, setFilter, inputRef, onEdit, keys, onEnterLabel }) => {
   const s = useChuteStore();
   const { expandedPanel: panel, setHeight, openAt } = s;
-  const shut = panel === 'accounts' && (s.vault.status !== 'open' || s.vaultStep);
+  const shut = vaultWaits(s);
   const subject = useSubject(panel, onEdit);
   const { title, empty } = subject;
   const stops = shut ? [] : subject.stops;
@@ -109,8 +109,8 @@ export const Panel: React.FC<PanelProps> = ({ filter, setFilter, inputRef, onEdi
       } else if (e.key === 'ArrowLeft' && !(bar && filter) && !isHome) {
         e.preventDefault();
         if (!back()) openAt('home');
-      } else if (!bar && e.key.length === 1 && e.key !== ' ') {
-        // Typing always goes to the bar.
+      } else if (!bar && e.key.length === 1 && e.key !== ' ' && !root.current?.querySelector('[data-secret]')) {
+        // Typing always goes to the bar, unless it may be a password.
         inputRef.current?.focus();
       }
     };

@@ -6,6 +6,8 @@ export const CLEAR_AFTER = 30_000;
 
 /** Copies something secret: marked so clipboard histories skip it where the system can, and gone after half a minute. */
 export class SecretClipboard {
+  private turn = 0;
+  private placing: Promise<unknown> = Promise.resolve();
   private pending?: { clear: () => Promise<unknown>; timer: NodeJS.Timeout };
 
   constructor(
@@ -21,14 +23,21 @@ export class SecretClipboard {
   }
 
   async copy(text: string): Promise<void> {
+    const turn = ++this.turn;
     clearTimeout(this.pending?.timer);
     this.pending = undefined;
-    const clear = this.platform === 'linux' ? await this.copyOnLinux(text) : await this.copyByHelper(text);
+    const placed = this.platform === 'linux' ? this.copyOnLinux(text) : this.copyByHelper(text);
+    this.placing = placed.then((undo) => (turn === this.turn ? undefined : undo().catch(() => undefined)), () => undefined);
+    const clear = await placed;
+    // Locked, or something else copied, while this was on its way.
+    if (turn !== this.turn) return void (await this.placing);
     this.pending = { clear, timer: setTimeout(() => void this.clear(), CLEAR_AFTER) };
   }
 
   /** Only when it is still what was copied here. */
   async clear(): Promise<void> {
+    this.turn++;
+    await this.placing;
     const { pending } = this;
     this.pending = undefined;
     clearTimeout(pending?.timer);

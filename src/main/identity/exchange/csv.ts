@@ -58,7 +58,7 @@ export type CsvFormat = (typeof SHEETS)[number]['id'];
 const GUESS: Array<[RegExp, Field]> = [
   [/^(title|name|naam|titel|account|item)$/, 'title'], [/^(url|uri|website|web ?site|site|address|login ?url)$/, 'address'],
   [/^(user ?name|user|login|e-?mail|login ?name|gebruikersnaam)$/, 'username'], [/^(password|pass|wachtwoord|passwort)$/, 'password'],
-  [/^(totp|otp|otp ?auth|2fa|one-time password)$/, 'code'], [/^(notes?|comments?|extra|notities)$/, 'notes'],
+  [/^(totp|otp|otp ?auth|otpsecret|otpurl|2fa|one-time password)$/, 'code'], [/^(notes?|comments?|extra|notities)$/, 'notes'], [/^archived ?date$/, 'archived'],
 ];
 const NOTE = /^(note|notes|securenote|secure note)$/i;
 const OTHER = /^(card|credit ?card|identity|alias|ssh|sshkey|custom|wifi|passkey)/i;
@@ -88,7 +88,7 @@ export function readCsv(raw: string): Collected & { format: CsvFormat | 'other-c
     collect(
       to,
       { kind: note ? 'note' : undefined, title: one('title'), username, password: one('password'), code: one('code'), notes: one('notes'), addresses: note ? [] : splitAddresses(one('address')), extra: also },
-      /^(true|1|yes)$/i.test(one('archived')),
+      Boolean(one('archived')) && !/^(false|0|no)$/i.test(one('archived')),
     );
   }
   return { ...to, format: sheet?.id ?? 'other-csv' };
@@ -99,12 +99,18 @@ const splitAddresses = (cell: string): string[] => cell.split(/[\r\n]+|,(?=\s*[a
 
 export const isCsv = (format: string): format is CsvFormat => SHEETS.some((s) => s.id === format);
 
-export function writeCsv(format: CsvFormat, items: ItemInput[]): { text: string; left: number } {
+/** Whether a format has a column for this. */
+export const csvHas = (format: CsvFormat, field: Field): boolean => Object.values((SHEETS.find((s) => s.id === format) as Sheet).columns).includes(field);
+/** Without a place for notes, a note would arrive as an empty login. */
+export const csvTakesNotes = (format: CsvFormat): boolean => format === 'lastpass-csv' || (csvHas(format, 'notes') && csvHas(format, 'kind'));
+
+export function writeCsv(format: CsvFormat, items: ItemInput[]): { text: string; count: number } {
   const sheet: Sheet = SHEETS.find((s) => s.id === format)!;
   const columns = Object.entries(sheet.columns);
   const has = (f: Field) => columns.some(([, v]) => v === f);
-  // Without a place for notes, a note would arrive as an empty login.
-  const fit = items.filter((i) => i.kind === 'login' || (has('notes') && (has('kind') || format === 'lastpass-csv')));
+  const fit = items.filter((i) => i.kind === 'login' || csvTakesNotes(format));
+  // One address in a row, so a login for two websites becomes two rows.
+  const lines = fit.flatMap((i) => (has('kind') || (i.sites?.length ?? 0) < 2 ? [i] : i.sites!.map((s) => ({ ...i, sites: [s] }))));
   const cell = (i: ItemInput, f: Field | null): string => {
     switch (f) {
       case 'title': return i.title;
@@ -118,5 +124,5 @@ export function writeCsv(format: CsvFormat, items: ItemInput[]): { text: string;
       default: return '';
     }
   };
-  return { text: toCsv([columns.map(([name]) => name), ...fit.map((i) => columns.map(([, f]) => cell(i, f)))]), left: items.length - fit.length };
+  return { text: toCsv([columns.map(([name]) => name), ...lines.map((i) => columns.map(([, f]) => cell(i, f)))]), count: fit.length };
 }
