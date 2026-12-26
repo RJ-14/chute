@@ -1,3 +1,5 @@
+import { sameTarget } from './rules';
+
 export type SystemMoment = 'locked' | 'unlocked' | 'woken' | 'started' | 'online' | 'plugged' | 'unplugged';
 export type PowerAction = 'shutdown' | 'restart' | 'sleep' | 'lock';
 
@@ -150,6 +152,7 @@ export function nextTime(trigger: Trigger, after: Date): number | undefined {
 }
 
 export const sameApp = (running: string, wanted: string): boolean => {
+  if (sameTarget(running, wanted)) return true;
   const key = (s: string) => s.toLowerCase().replace(/\.exe$/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   return Boolean(key(wanted)) && ` ${key(running)} `.includes(` ${key(wanted)} `);
 };

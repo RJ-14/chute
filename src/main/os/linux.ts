@@ -96,6 +96,14 @@ export class LinuxDriver implements OSDriver {
     return this.worker.send<ScreenWindow[]>({ op: 'windows' }, 1000);
   }
 
+  async listApps(): Promise<string[]> {
+    return this.worker.send<string[]>({ op: 'apps' }, 2000);
+  }
+
+  async keepsAwake(): Promise<boolean | undefined> {
+    return (await this.worker.send<boolean | null>({ op: 'awake' }, 3000)) ?? undefined;
+  }
+
   async fingerprint(): Promise<ScreenFingerprint> {
     return this.worker.send<ScreenFingerprint>({ op: 'fingerprint' }, 1000);
   }

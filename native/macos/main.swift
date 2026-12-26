@@ -6,6 +6,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
+import IOKit.pwr_mgt
 import ScreenCaptureKit
 
 struct HelperError: Error { let message: String }
@@ -570,6 +571,21 @@ func imageHash(_ image: CGImage) -> String {
     return px.map { String($0 >> 4, radix: 16) }.joined()
 }
 
+// MARK: - What is going on
+
+func appsJSON() -> [String] {
+    NSWorkspace.shared.runningApplications
+        .filter { $0.activationPolicy == .regular && !ownPids.contains($0.processIdentifier) }
+        .compactMap { $0.localizedName }
+}
+
+/// Whether some program keeps the screen on, as a video does; nil when the system does not tell.
+func keepsAwake() -> Any? {
+    var status: Unmanaged<CFDictionary>?
+    guard IOPMCopyAssertionsStatus(&status) == kIOReturnSuccess, let levels = status?.takeRetainedValue() as? [String: Any] else { return nil }
+    return ((levels["PreventUserIdleDisplaySleep"] as? NSNumber)?.intValue ?? 0) > 0
+}
+
 // MARK: - Dispatch
 
 func handle(_ c: JSON) async throws -> Any? {
@@ -582,6 +598,8 @@ func handle(_ c: JSON) async throws -> Any? {
     case "inspect": return try inspect(c)
     case "fingerprint": return fingerprint()
     case "windows": return try allWindowsJSON()
+    case "apps": return appsJSON()
+    case "awake": return keepsAwake()
     case "move": try requireAccessibility(); try postMouse(.mouseMoved, try point(c)); return nil
     case "click": try click(c); return nil
     case "type": try typeText(c); return nil
