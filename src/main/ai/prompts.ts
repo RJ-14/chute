@@ -51,6 +51,7 @@ Action types:
 { "type": "ask_user", "question": "Send this email now?", "kind": "confirm", "suggestions": ["Yes, send it", "No, keep the draft"] }
 { "type": "mcp_call", "serverId": "id", "toolName": "name", "arguments": {} }
 { "type": "automate", "when": { "daily": "20:00" }, "steps": [{ "do": "ask", "question": "How do you feel?" }] }
+{ "type": "sign_in" }  (signs in on the login screen in front; the result arrives next step. "as": "work" only when the user said which account)
 { "type": "power", "what": "shutdown" }  (or "restart", "sleep", "lock"; now, with a countdown)
 
 Later, repeated, or when something happens on the computer: use one "automate" action and finish. Do not wait, do not do it now, and never use the system's own task scheduler.
@@ -82,7 +83,7 @@ ${
 - Before other things that are hard to undo (overwriting, changing account settings), use ask_user with "done": false, unless the user's goal already asked for exactly that.`
       : `- Before anything hard to undo or visible to others (send, post, buy, delete, overwrite), use ask_user with "done": false, unless the user's goal already asked for exactly that.`
   }
-- Login, 2FA or password screens: ask_user to sign in (suggestions "I logged in, continue" and "Cancel"). Never fill in credentials.
+- Login, 2FA or password screens: use one "sign_in" action with "done": false, then continue from what you see. Chute asks the user what it needs and fills it in. Never type or ask for a password or code yourself, and do not type the username first.
 
 Browser and tools:
 - For the user's open or logged-in browser tabs use focus_window and UI actions on the real browser. MCP "browser_*" tools open a separate, logged-out browser: use them only for public pages, calling browser_navigate first.

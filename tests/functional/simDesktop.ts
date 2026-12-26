@@ -3,7 +3,10 @@ import { LocalStore } from '../../src/main/db/store';
 import { SecretVault } from '../../src/main/security/vault';
 import { AIProviderRegistry } from '../../src/main/ai/providers';
 import { SessionOrchestrator, OrchestratorHooks } from '../../src/main/engine/orchestrator';
-import { OSDriver, ScreenFingerprint } from '../../src/main/os/driver';
+import { expecting, FocusIdentity, IdentityField, OSDriver, ScreenFingerprint } from '../../src/main/os/driver';
+import { TypeRequest } from '../../src/main/identity/typer';
+import { RuleBook } from '../../src/main/rules/ruleBook';
+import { Shield, UsedSecrets } from '../../src/main/rules/shield';
 import { normalizeHotkey } from '../../src/main/os/keys';
 import { A11yNode, A11ySnapshot, AppSettings, ComputerAction, OSPlatform, ScreenGeometry } from '../../src/shared/types';
 
@@ -19,12 +22,20 @@ export interface SimControl {
   enabled?: boolean;
   onClick?: (d: SimDesktop) => void;
   onEnter?: (d: SimDesktop, value: string) => void;
+  /** The field hides what is typed. */
+  password?: boolean;
+  /** After each character. */
+  onInput?: (d: SimDesktop, value: string) => void;
 }
 
 export interface SimWindow {
   app: string;
   title: string;
   url?: string;
+  /** Address of the frame the fields are in. */
+  frame?: string;
+  publisher?: string;
+  disagree?: boolean;
   controls: SimControl[];
 }
 
@@ -79,7 +90,7 @@ export class SimDesktop implements OSDriver {
       role: c.role,
       name: c.name,
       bounds: { x: c.x, y: c.y, width: c.width ?? 100, height: c.height ?? 30 },
-      value: c.value,
+      value: c.password ? undefined : c.value,
       enabled: c.enabled !== false,
       focused: this.focused === c,
     };
@@ -111,6 +122,44 @@ export class SimDesktop implements OSDriver {
     };
   }
 
+  async identify(): Promise<FocusIdentity | null> {
+    if (this.chuteInFront) return null;
+    const { app, url, frame, publisher, disagree, controls } = this.front;
+    return {
+      app: { name: app, id: app.toLowerCase(), publisher: publisher ?? (url ? 'Google LLC' : undefined), browser: url !== undefined },
+      ...(url && { page: { top: url, frame: frame ?? url } }),
+      ...(disagree && { disagree }),
+      fields: controls.filter((c) => c.role === 'Edit').map((c): IdentityField => ({
+        ref: c.id, kind: c.password ? 'password' : 'text', name: c.name, empty: !c.value, focused: this.focused === c, bounds: { x: c.x, y: c.y, width: c.width ?? 100, height: c.height ?? 30 },
+      })),
+    };
+  }
+
+  /** What the native helpers do with `fill_secret`. */
+  readonly typedSecrets: Array<{ into: string; text: string }> = [];
+  async typeInto(r: TypeRequest): Promise<'all' | 'stopped'> {
+    const right = async () => {
+      const now = await this.identify();
+      return now && !now.disagree && JSON.stringify(expecting(now)) === JSON.stringify(expecting(r.where));
+    };
+    const field = this.front.controls.find((c) => c.id === r.ref);
+    if (!(await right()) || !field || Boolean(field.password) !== r.password) return 'stopped';
+    this.focused = field;
+    if (field.value) field.value = '';
+    for (const ch of r.text) {
+      const at = this.focused as SimControl | undefined;
+      if (!at || (!r.moves && at !== field) || this.chuteInFront) return 'stopped';
+      at.value = (at.value ?? '') + ch;
+      at.onInput?.(this, at.value);
+    }
+    this.typedSecrets.push({ into: `${this.front.url ?? this.front.app}#${field.name}`, text: r.text });
+    if (r.enter) {
+      if (!(await right())) return 'stopped';
+      (this.focused ?? field).onEnter?.(this, field.value ?? '');
+    }
+    return 'all';
+  }
+
   async execute(action: ComputerAction): Promise<void> {
     if (this.accessibilityDenied) throw new Error('Accessibility permission is missing. Allow Chute in System Settings.');
     this.beforeAction?.(action);
@@ -137,6 +186,7 @@ export class SimDesktop implements OSDriver {
           this.missed.push(action);
           return;
         }
+        if (this.focused.password) throw new Error('This is a password field. Never type a password: use sign_in');
         this.focused.value = (this.focused.value ?? '') + action.text;
         if (action.pressEnter) this.focused.onEnter?.(this, this.focused.value);
         return;
@@ -207,6 +257,7 @@ export async function startSim(opts: {
   settings?: Partial<AppSettings>;
   hooks?: Partial<OrchestratorHooks>;
   geometry?: ScreenGeometry;
+  secrets?: UsedSecrets;
 }) {
   const store = new LocalStore(null);
   await store.init();
@@ -247,6 +298,6 @@ export async function startSim(opts: {
     captureScreenshotWithMeta: async () => ({ base64: 'c2NyZWVu', geometry }),
     getGeometry: () => geometry,
     ...opts.hooks,
-  });
+  }, undefined, undefined, new Shield(opts.desktop, new RuleBook(store), opts.secrets));
   return { store, vault, orchestrator, providers, calls, fetchFn, plans: () => calls.filter((c) => !c.isVerifier) };
 }

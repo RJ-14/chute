@@ -136,6 +136,8 @@ export class LinuxDriver implements OSDriver {
   }
 
   private async typeText(text: string, pressEnter?: boolean): Promise<void> {
+    const where = await this.identify?.().catch(() => null);
+    if (where?.fields?.some((f) => f.focused && f.kind === 'password')) throw new Error('This is a password field. Never type a password: use sign_in');
     if (text.length > 60 || /[^\x20-\x7e]/.test(text)) {
       const saved = await this.readClipboard();
       await this.setClipboard(text);

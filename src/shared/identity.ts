@@ -100,6 +100,8 @@ export type VaultRequest =
   /** `touch`: the user is writing something, which is using the vault. `made`: passwords Chute made that are in no login. */
   | { do: 'state' | 'lock' | 'list' | 'health' | 'leaks' | 'setAside' | 'touch' | 'made' }
   | { do: 'copyMade'; id: string }
+  /** A code the user reads elsewhere, for the sign-in that is asking for it; used once. */
+  | { do: 'hold'; text: string }
   | { do: 'exportLosses'; format: ExportFormat }
   | { do: 'create' | 'unlock'; secret: string }
   | { do: 'setMaster'; secret: string; next: string }
@@ -138,6 +140,7 @@ export interface VaultAnswers {
   touch: null;
   made: Array<{ id: string; at: number }>;
   copyMade: null;
+  hold: null;
   /** What this format has no place for, in words. */
   exportLosses: string[];
   importFile: ImportPreview | null;

@@ -442,16 +442,20 @@ def fill_secret(cmd):
             return stopped
         node, window = field["node"], str(int(here["window"], 16))
 
-        def still():
-            if run("xdotool", "getactivewindow") != window:
-                return False
-            node.clear_cache_single()
-            return node.get_state_set().contains(Atspi.StateType.FOCUSED) and (node.get_role_name() == "password text") == (kind == "password")
+        # Boxes for one digit each move the cursor themselves; then any field of this page will do.
+        places = [f["node"] for f in here["fields"]] if cmd.get("moves") else [node]
 
-        if not still():
+        def has_cursor(one):
+            one.clear_cache_single()
+            return one.get_state_set().contains(Atspi.StateType.FOCUSED) and (one.get_role_name() == "password text") == (kind == "password")
+
+        def still(nodes=places):
+            return run("xdotool", "getactivewindow") == window and any(has_cursor(n) for n in nodes)
+
+        if not still([node]):
             node.grab_focus()
             end = time.monotonic() + 0.8
-            while not still():
+            while not still([node]):
                 if time.monotonic() > end:
                     return stopped
                 time.sleep(0.02)
@@ -460,6 +464,8 @@ def fill_secret(cmd):
         for ch in text:
             if not still() or not type_key("type", "--clearmodifiers", "--delay", "0", "--file", "-", text=ch):
                 return stopped
+            if cmd.get("moves"):
+                time.sleep(0.06)
         if cmd.get("enter"):
             time.sleep(0.03)
             after = identify_here()

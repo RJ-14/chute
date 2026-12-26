@@ -393,6 +393,9 @@ public static class ChuteWorker {
   }
 
   static void TypeText(Obj c) {
+    bool hides = false;
+    try { hides = AutomationElement.FocusedElement.Current.IsPassword; } catch { }
+    if (hides) throw new Exception("This is a password field. Never type a password: use sign_in");
     string text = Str(c, "text").Replace("\r\n", "\n");
     // Long, multi-line or non-ASCII text is pasted: typing it key by key is slow and newlines would submit forms.
     if (text.Length > 24 || text.Any(ch => ch < ' ' || ch > '~')) {
@@ -595,11 +598,11 @@ public static class ChuteWorker {
     return res;
   }
 
-  static bool Still(Where w, string reference, bool password) {
+  static bool Still(Where w, HashSet<string> places, bool password) {
     if (GetForegroundWindow() != w.H) return false;
     try {
       var f = AutomationElement.FocusedElement;
-      return f != null && RefOf(f) == reference && f.Current.IsPassword == password && GetForegroundWindow() == w.H;
+      return f != null && places.Contains(RefOf(f)) && f.Current.IsPassword == password && GetForegroundWindow() == w.H;
     } catch { return false; }
   }
 
@@ -617,21 +620,27 @@ public static class ChuteWorker {
     if (!right(w)) return stopped;
     var field = w.Fields.FirstOrDefault(f => f.Ref == reference);
     if (field == null || field.Password != password) return stopped;
-    if (!Still(w, reference, password)) {
+    // Boxes for one digit each move the cursor themselves; then any field of this page will do.
+    object m;
+    bool moves = c.TryGetValue("moves", out m) && m is bool && (bool)m;
+    var only = new HashSet<string> { reference };
+    var places = moves ? new HashSet<string>(w.Fields.Select(f => f.Ref)) : only;
+    if (!Still(w, only, password)) {
       try { field.Node.SetFocus(); } catch { return stopped; }
       var clock = Stopwatch.StartNew();
-      while (!Still(w, reference, password)) { if (clock.ElapsedMilliseconds > 800) return stopped; Thread.Sleep(15); }
+      while (!Still(w, only, password)) { if (clock.ElapsedMilliseconds > 800) return stopped; Thread.Sleep(15); }
     }
     if (!field.Empty) Press(new[] { "ctrl" }, "a", 10);
     for (int i = 0; i < text.Length; i++) {
-      if (!Still(w, reference, password)) return stopped;
+      if (!Still(w, places, password)) return stopped;
       if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length) { Send(Char(text[i], false), Char(text[i], true), Char(text[i + 1], false), Char(text[i + 1], true)); i++; }
       else Send(Char(text[i], false), Char(text[i], true));
+      if (moves) Thread.Sleep(60);
     }
     if (enter) {
       Thread.Sleep(30);
       var after = Here();
-      if (!right(after) || after.H != w.H || !Still(w, reference, password)) return stopped;
+      if (!right(after) || after.H != w.H || !Still(w, places, password)) return stopped;
       Press(new string[0], "return", 10);
     }
     return new Obj { { "typed", "all" } };

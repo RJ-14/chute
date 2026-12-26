@@ -403,6 +403,9 @@ func pressKeys(_ mods: [String], _ key: String, holdMs: Double = 0) throws {
 
 func typeText(_ c: JSON) throws {
     try requireAccessibility()
+    if let pid = frontPid(), let now = element(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute), (attr(now, kAXSubroleAttribute) as? String) == "AXSecureTextField" {
+        throw HelperError(message: "This is a password field. Never type a password: use sign_in")
+    }
     let text = str(c, "text").replacingOccurrences(of: "\r\n", with: "\n")
     if text.count > 60 || text.contains("\n") {
         // Paste long text, then put the user's clipboard back (every representation, not only plain text).
@@ -601,21 +604,24 @@ func fillSecret(_ c: JSON) throws -> JSON {
     guard let place = right(try placeInFront()), let field = place.fields.first(where: { $0.ref == ref }), field.password == password else { return stopped }
     let app = AXUIElementCreateApplication(place.pid)
     AXUIElementSetMessagingTimeout(app, 0.5)
-    func still() -> Bool {
-        guard frontPid() == place.pid, let now = element(app, kAXFocusedUIElementAttribute), CFEqual(now, field.el) else { return false }
+    // Boxes for one digit each move the cursor themselves; then any field of this page will do.
+    let moves = (c["moves"] as? Bool) == true
+    let places = moves ? place.fields.map { $0.el } : [field.el]
+    func still(_ among: [AXUIElement]) -> Bool {
+        guard frontPid() == place.pid, let now = element(app, kAXFocusedUIElementAttribute), among.contains(where: { CFEqual(now, $0) }) else { return false }
         return ((attr(now, kAXSubroleAttribute) as? String) == "AXSecureTextField") == password
     }
-    if !still() {
+    if !still([field.el]) {
         AXUIElementSetAttributeValue(field.el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         let end = CFAbsoluteTimeGetCurrent() + 0.8
-        while !still() {
+        while !still([field.el]) {
             if CFAbsoluteTimeGetCurrent() > end { return stopped }
             usleep(15_000)
         }
     }
     if !field.empty { try pressKeys(["meta"], "a") }
     for ch in text {
-        guard still() else { return stopped }
+        guard still(places) else { return stopped }
         let units = Array(String(ch).utf16)
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { return stopped }
@@ -623,11 +629,11 @@ func fillSecret(_ c: JSON) throws -> JSON {
             e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             e.post(tap: .cghidEventTap)
         }
-        usleep(4_000)
+        usleep(moves ? 60_000 : 4_000)
     }
     if (c["enter"] as? Bool) == true {
         usleep(30_000)
-        guard let after = right(try placeInFront()), after.pid == place.pid, still() else { return stopped }
+        guard let after = right(try placeInFront()), after.pid == place.pid, still(places) else { return stopped }
         try pressKeys([], "return")
     }
     return ["typed": "all"]

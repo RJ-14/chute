@@ -14,6 +14,7 @@ import {
   ReasoningStepRecord,
   ScreenGeometry,
   SessionStreamEvent,
+  SignInAsk,
   UndoResult,
 } from '../../shared/types';
 import { EXECUTION_MODES } from '../../shared/modes';
@@ -33,6 +34,7 @@ import { isBrowser, isSite } from '../../shared/rules';
 import { UndoJournal } from './undo';
 import { ALWAYS_HERE, CANCEL, readApproval } from '../../shared/approval';
 import { CHECK_FIRST, PowerAction } from '../../shared/automation';
+import type { SignInRequest, SignInResult } from '../identity/signIn';
 import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 
 /** What the engine needs from the part that does things later; see automation/service.ts. */
@@ -50,6 +52,10 @@ export interface AutomationPort {
 
 export interface OrchestratorHooks {
   automations?: AutomationPort;
+  /** Signs in on the screen in front; see identity/signIn.ts. */
+  signIn?: (req: SignInRequest) => Promise<SignInResult>;
+  /** Takes used passwords out of text from a page or tool before it is kept. */
+  scrub?: (text: string) => Promise<string>;
   onSessionEvent?: (event: SessionStreamEvent) => void;
   onOverlayUpdate?: (state: OverlayState) => void;
   captureScreenshotBase64?: () => Promise<string | undefined>;
@@ -141,6 +147,16 @@ function reportOf({ risk, place, recipient }: Verdict): [text: string, why: stri
       return [`deleted something ${where}`, `If it can come back, it is in the bin of ${target}`];
   }
 }
+
+const SIGN_IN_QUESTION: Record<SignInAsk['step'], (place: string) => string> = {
+  allow: (p) => `Sign in to ${p}?`,
+  choose: (p) => `Which login for ${p}?`,
+  unlock: (p) => `Open the vault to sign in to ${p}`,
+  vault: () => 'Keep your logins in Chute?',
+  add: (p) => `No login for ${p} yet`,
+  code: (p) => `${p} asks for a code`,
+  yours: () => 'This step is yours',
+};
 
 const BUSY = 'Chute is working on a task. Try again when it is done.';
 const EXTERNAL_ANSWER_MS = 2 * 60 * 1000;
@@ -355,7 +371,7 @@ export class SessionOrchestrator {
    */
   async performExternal(raw: ComputerAction): Promise<void> {
     if (this.currentAbort) throw new Error(BUSY);
-    if (raw.type === 'automate' || raw.type === 'power') throw new Error('Only the user can ask for this.');
+    if (raw.type === 'automate' || raw.type === 'power' || raw.type === 'sign_in') throw new Error('Only the user can ask for this.');
     const guard = new AbortController();
     this.currentAbort = guard;
     this.currentOrigin = { kind: 'program' };
@@ -432,7 +448,7 @@ export class SessionOrchestrator {
           signal.removeEventListener('abort', onAbort);
           emit({
             status: 'thinking',
-            message: question.kind === 'approval' ? 'Continuing...' : `Answered: "${ans}"`,
+            message: question.kind === 'approval' || question.kind === 'signin' ? 'Continuing...' : `Answered: "${ans}"`,
             pendingQuestion: null,
           });
           resolve(ans);
@@ -547,6 +563,10 @@ export class SessionOrchestrator {
       /** What was planned or switched off: Chute knows better than the model how that ended. */
       let laterAnswer: string | undefined;
       const savedFiles: string[] = [];
+      /** An automation came to a login while the vault was locked, and had changed nothing yet. */
+      let needsVault = false;
+      let notSignedIn: string | undefined;
+      const scrub = async (text: string) => (this.hooks.scrub ? this.hooks.scrub(text) : text);
       this.liveSteeringQueue = [];
       let verifierFeedback: string | undefined;
       let verified = false;
@@ -986,7 +1006,7 @@ export class SessionOrchestrator {
             }
           } else if (action.type === 'fetch_url') {
             try {
-              const extracted = await this.fetchReadableUrl(action.url);
+              const extracted = await scrub(await this.fetchReadableUrl(action.url));
               previousSteps.push(`[Fetched ${action.url}]:\n${extracted}`);
               mcpNeedsRetry = true; // Continue to next step so the LLM summarizes the fetched text
             } catch (fetchErr) {
@@ -1056,7 +1076,7 @@ export class SessionOrchestrator {
               action.toolName,
               mcpArgs,
             );
-            const snippet = (mcpRes.content || mcpRes.error || '').slice(0, 3500);
+            const snippet = (await scrub(mcpRes.content || mcpRes.error || '')).slice(0, 3500);
             if (!mcpRes.ok) {
               const toolDef = this.mcpClient
                 .getAllTools()
@@ -1151,6 +1171,58 @@ export class SessionOrchestrator {
               if (signal.aborted) throw new Error('Interrupted');
               if (ended === 'stopped') laterAnswer = 'Stopped. The computer stays on.';
             }
+          } else if (action.type === 'sign_in') {
+            if (origin && !automation) {
+              failAction(action, 'Only the user can ask for this.');
+              return 'stop';
+            }
+            if (!this.hooks.signIn) {
+              failAction(action, 'Chute cannot sign in here. Ask the user to do it.');
+              return 'stop';
+            }
+            if (dryRun) previousSteps.push('[Preview]: Chute would sign in here.');
+            else {
+              const said = `${req.prompt} ${liveSteering.join(' ')}`.toLowerCase();
+              const back = async () => {
+                if (front) await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
+              };
+              if (!targetFocused) await back();
+              targetFocused = true;
+              // On the next page the window has another title.
+              screenMoved = true;
+              let result: SignInResult;
+              try {
+                result = await this.hooks.signIn({
+                  // Only what the user said themselves may choose a login.
+                  as: typeof action.as === 'string' && action.as.trim() && said.includes(action.as.trim().toLowerCase()) ? action.as : undefined,
+                  automation: Boolean(automation),
+                  signal,
+                  ask: (signIn) => this.waitForUserAnswer(
+                    { id: crypto.randomUUID(), sessionId, question: SIGN_IN_QUESTION[signIn.step](signIn.place), kind: 'signin', suggestions: [], createdAt: Date.now(), signIn },
+                    signal, emit, pushOverlay,
+                  ),
+                  bringBack: back,
+                });
+              } catch (err) {
+                if (signal.aborted) throw err;
+                result = { ok: false, why: err instanceof Error ? err.message : String(err), next: 'user' };
+              }
+              if (signal.aborted) throw new Error('Interrupted');
+              if (!result.ok) {
+                failAction(action, result.why);
+                if (result.next === 'look') return 'stop';
+                needsVault = Boolean(result.locked) && !this.undo.changes().length;
+                actionFailed = false;
+                userCancelledQuestion = true;
+                lastPlanAnswer = result.why;
+                notSignedIn = result.why;
+                return 'stop';
+              }
+              previousSteps.push(`[Signed in as ${result.as}]`);
+              this.undo.did(`signed in ${front ? `${isBrowser(front.processName) ? 'on' : 'to'} ${targetOf(placeOfScreen(front))}` : ''} as ${result.as}`.replace('  ', ' '), 'Sign out on the page itself');
+              // What the model planned after this was written without seeing the page.
+              mcpNeedsRetry = true;
+            }
           } else if (action.type === 'speak') {
             if (!dryRun) this.hooks.speak?.(action.text);
           } else if (
@@ -1218,7 +1290,7 @@ export class SessionOrchestrator {
             action: rec,
           });
           // Whatever comes after a question was planned without knowing the answer.
-          return askedUserThisStep ? 'stop' : 'next';
+          return askedUserThisStep || (action.type === 'sign_in' && !dryRun) ? 'stop' : 'next';
         };
 
         const handed: ComputerAction[] = [];
@@ -1585,6 +1657,8 @@ export class SessionOrchestrator {
         suggestion,
         incomplete: incomplete || undefined,
         declined: declined || undefined,
+        needsVault: needsVault || undefined,
+        notSignedIn,
         stepsExecuted,
         usedProviderId: lastUsedProviderId,
         usedModel: lastUsedModel,

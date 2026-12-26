@@ -44,6 +44,9 @@ import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { VaultClient, VaultProcess } from './identity/client';
+import { SignIn } from './identity/signIn';
+import { setOutgoingFilter } from './ai/wire';
+import type { ItemView } from '../shared/identity';
 import { createOSDriver, OSDriver } from './os/driver';
 import { createStaleGrantCleaner } from './system/macPermissions';
 import { RuleBook } from './rules/ruleBook';
@@ -935,7 +938,8 @@ async function bootstrap(): Promise<void> {
   await vault.load();
   identities = createVaultClient(path.join(userData, 'identities'));
   ruleBook = new RuleBook(store);
-  shield = new Shield(createOSDriver(), ruleBook);
+  shield = new Shield(createOSDriver(), ruleBook, identities);
+  setOutgoingFilter(async (text) => (await identities.scrub([text]))[0]);
   osDriver = shield.driver;
   providers = new AIProviderRegistry(vault, store);
   localModels = new LocalModelManager(store, providers);
@@ -971,6 +975,7 @@ async function bootstrap(): Promise<void> {
   });
   skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
   mcpClient = new McpClientManager(store);
+  const signIn = createSignIn();
   orchestrator = new SessionOrchestrator(
     store,
     osDriver,
@@ -980,6 +985,8 @@ async function bootstrap(): Promise<void> {
       captureScreenshotWithMeta: captureScreen,
       getGeometry: (bounds) => geometryOf(displayFor(bounds)),
       aroundInput,
+      signIn: (req) => signIn.run(req),
+      scrub: async (text) => (await identities.scrub([text]))[0],
       speak: (text) => {
         hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, {
           sessionId: 'system',
@@ -1061,10 +1068,48 @@ function createVaultClient(dir: string): VaultClient {
       },
     },
   );
-  client.onState((state) => hudWindow?.webContents.send(IPC_CHANNELS.VAULT_CHANGED, state));
+  let open = false;
+  client.onState((state) => {
+    hudWindow?.webContents.send(IPC_CHANNELS.VAULT_CHANGED, state);
+    if (state.status === 'open' && !open) automations?.vaultOpened();
+    open = state.status === 'open';
+  });
   powerMonitor.on('lock-screen', () => client.lock());
   powerMonitor.on('suspend', () => client.lock());
   return client;
+}
+
+function createSignIn(): SignIn {
+  const ask = async <T>(request: Parameters<VaultClient['ask']>[0]): Promise<T> => {
+    const reply = await identities.ask(request);
+    if (!reply.ok) throw new Error(reply.error);
+    return reply.data as T;
+  };
+  const names = async () => (await osDriver.inspectA11yTree()).nodes;
+  const focusAway = () => {
+    if (hudWindow?.isFocused()) hudWindow.blur();
+  };
+  return new SignIn({
+    identify: osDriver.identify && (() => osDriver.identify!()),
+    names,
+    press: async (id) => {
+      const node = (await names()).find((n) => n.id === id);
+      if (!node) throw new Error('The button is gone.');
+      const { x, y, width, height } = node.bounds;
+      const action: ComputerAction = { type: 'click', x: Math.round(x + width / 2), y: Math.round(y + height / 2), label: node.name };
+      await aroundInput(action, () => osDriver.execute(action));
+    },
+    rule: (places) => ruleBook.signInAt(places),
+    vault: {
+      state: () => ask({ do: 'state' }),
+      logins: () => ask<ItemView[]>({ do: 'list' }),
+      fill: async (r) => {
+        focusAway();
+        return identities.fill(r);
+      },
+      allow: async (id, where) => void (await ask({ do: 'allow', id, where })),
+    },
+  });
 }
 
 const POWER_EVENTS = { locked: 'lock-screen', unlocked: 'unlock-screen', woken: 'resume', plugged: 'on-ac', unplugged: 'on-battery' } as const;

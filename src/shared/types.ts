@@ -209,7 +209,9 @@ export type ComputerAction =
     }
   /** Something for later; read and checked by shared/automation.ts. */
   | { type: 'automate'; when: unknown; onlyIf?: unknown; steps: unknown; oneTime?: boolean; sendTo?: unknown }
-  | { type: 'power'; what: PowerAction };
+  | { type: 'power'; what: PowerAction }
+  /** Sign in on the screen in front. `as`: words of the user that say which login, such as "work". */
+  | { type: 'sign_in'; as?: string };
 
 export type McpTransportType = 'stdio' | 'http';
 
@@ -258,7 +260,7 @@ export interface AgentQuestion {
   question: string;
   context?: string;
   /** 'approval': Chute wants to send, publish, pay or delete something and waits for a yes. */
-  kind: 'confirm' | 'choice' | 'input' | 'approval';
+  kind: 'confirm' | 'choice' | 'input' | 'approval' | 'signin';
   suggestions: string[];
   createdAt: number;
   approval?: {
@@ -268,7 +270,18 @@ export interface AgentQuestion {
     /** The text that is about to go out; the user can change it. */
     draft?: string;
   };
+  signIn?: SignInAsk;
 }
+
+/** One question of a sign-in. The answer is one of the words in SIGN_IN_ANSWER or the id of a login, never anything secret. */
+export type SignInAsk = { place: string; note?: string } & (
+  | { step: 'allow'; as: string }
+  | { step: 'choose'; options: Array<{ id: string; title: string; username?: string }> }
+  | { step: 'unlock' | 'vault' | 'code' }
+  /** `host` or `app`: where the new login is for. */
+  | { step: 'add'; host?: string; app?: { publisher: string; id: string; name: string } }
+  | { step: 'yours'; what: string }
+);
 
 /** A finished task the user can run again by name. */
 export interface TaskShortcut {

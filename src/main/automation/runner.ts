@@ -3,7 +3,7 @@ import { Automation, AutomationRun, Card, inSentence, MINUTE, momentText, PowerA
 import { AutomationBook } from './book';
 import { Missed, ON_TIME, Scheduler, STARTED_IT } from './scheduler';
 
-export type TaskEnd = { state: 'done' } | { state: 'failed'; note: string } | { state: 'stopped' } | { state: 'declined' } | { state: 'needs-you' };
+export type TaskEnd = { state: 'done' } | { state: 'failed'; note: string } | { state: 'stopped' } | { state: 'declined' } | { state: 'needs-you' } | { state: 'needs-vault' };
 
 export interface RunnerDeps {
   now(): Date;
@@ -31,6 +31,8 @@ interface Job {
   since?: number;
   notBefore?: number;
   card?: string;
+  /** Waits until the user opens the vault. */
+  vault?: boolean;
 }
 interface Countdown {
   card: string;
@@ -178,7 +180,7 @@ export class Runner {
       return;
     }
     if (this.count) return;
-    const ready = this.lane.filter((j) => (j.notBefore ?? 0) <= now);
+    const ready = this.lane.filter((j) => !j.vault && (j.notBefore ?? 0) <= now);
     // Behind a locked screen only this can go on, whatever is waiting before it.
     const power = (j: Job) => j.a.steps[j.run.step].do === 'power';
     const job = (this.deps.locked() ? ready.find(power) : undefined) ?? ready[0];
@@ -235,7 +237,12 @@ export class Runner {
       this.answerBy = undefined;
       if (end.state === 'done') this.go(job, `Done: ${step.prompt}`);
       else if (end.state === 'failed') this.finish(job, 'failed', end.note);
-      else if (end.state === 'declined') this.finish(job, 'skipped', 'You said no.');
+      else if (end.state === 'needs-vault' && !this.active?.dropped) {
+        job.run = { ...job.run, state: 'waiting' };
+        this.book.saveRun(job.run);
+        this.lane.push({ ...job, vault: true, since: undefined, card: undefined });
+        this.tellAbout('needs-you', job.a, `${this.name(job.a)} waits, because the vault is locked. It goes on when you open it.`);
+      } else if (end.state === 'declined') this.finish(job, 'skipped', 'You said no.');
       else if (this.unanswered || end.state === 'needs-you') {
         this.finish(job, 'needs-you', 'It had a question and got no answer.');
         this.tellAbout('needs-you', job.a, `${this.name(job.a)} had a question and stopped, because there was no answer.`);
@@ -301,6 +308,13 @@ export class Runner {
     const slept = now > this.count.began + COUNTDOWN_MS + AWAKE_MS;
     if (slept || touched > this.count.began + this.count.grace) this.count.end('stopped');
     else if (now >= this.count.began + COUNTDOWN_MS) this.count.end('done');
+  }
+
+  vaultOpened(): void {
+    for (const job of this.lane.filter((j) => j.vault)) {
+      job.vault = undefined;
+      this.setCards(this.shown.filter((c) => !(c.kind === 'needs-you' && c.automationId === job.a.id)));
+    }
   }
 
   /** The user starts something: what an automation was doing stops. */

@@ -59,6 +59,8 @@ export function describeAction(a: ComputerAction): string {
       return `Use ${a.toolName.replace(/[_-]+/g, ' ')}`;
     case 'automate':
       return 'Plan something for later';
+    case 'sign_in':
+      return 'Sign in';
     case 'power':
       return POWER_TEXT[a.what] ? POWER_TEXT[a.what][0].toUpperCase() + POWER_TEXT[a.what].slice(1) : 'Change the power';
     default:

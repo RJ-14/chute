@@ -1,5 +1,5 @@
 import { VaultAnswers, VaultReply, VaultRequest, VaultState } from '../../shared/identity';
-import { Envelope, FromVault, OwnRequest } from './serve';
+import { Envelope, FillRequest, FromVault, OwnRequest } from './serve';
 
 /** What is used of Electron's UtilityProcess. */
 export interface VaultProcess {
@@ -10,7 +10,7 @@ export interface VaultProcess {
 }
 
 const FROM_THE_PAGE = new Set<VaultRequest['do']>([
-  'state', 'lock', 'list', 'health', 'leaks', 'setAside', 'create', 'unlock', 'setMaster', 'add', 'change', 'remove', 'putBack', 'reveal', 'copy', 'copyText', 'generate', 'touch', 'made', 'copyMade', 'exportLosses',
+  'state', 'lock', 'list', 'health', 'leaks', 'setAside', 'create', 'unlock', 'setMaster', 'add', 'change', 'remove', 'putBack', 'reveal', 'copy', 'copyText', 'generate', 'touch', 'made', 'copyMade', 'hold', 'exportLosses',
   'importPassword', 'importApply', 'importCancel', 'importDelete',
 ]);
 /** Where files are; the page never sees or sends a path. */
@@ -20,6 +20,8 @@ export interface FileDialogs {
 }
 
 const LONGEST = 120_000;
+/** What waits to be sent waits no longer than this for being cleaned, and is then not sent. */
+const CLEAN_WITHIN = 1000;
 const GONE = 'The vault stopped and is locked again. Try once more.';
 
 /** The main process' side of the vault. It passes messages on and remembers only whether the vault is open. */
@@ -30,6 +32,9 @@ export class VaultClient {
   private count = 0;
   private listeners = new Set<(s: VaultState) => void>();
   private stopped = false;
+  private busyFilling = 0;
+  /** Something was filled in since the vault opened, so text that leaves this computer has to be looked through. */
+  private used = false;
 
   constructor(private start: () => VaultProcess, private lockMinutes: () => number, private files?: FileDialogs) {}
 
@@ -85,6 +90,42 @@ export class VaultClient {
     });
   }
 
+  filling(): boolean {
+    return this.busyFilling > 0;
+  }
+
+  get hasFilled(): boolean {
+    return this.used;
+  }
+
+  async fill(r: Omit<FillRequest, 'do'>): Promise<'all' | 'stopped'> {
+    this.busyFilling++;
+    this.used = true;
+    try {
+      const reply = await this.ask({ do: 'fill', ...r });
+      if (!reply.ok) throw new Error(reply.error);
+      return reply.data as unknown as 'all' | 'stopped';
+    } finally {
+      this.busyFilling--;
+    }
+  }
+
+  /** Takes used passwords and codes out. Rejects when that is not certain. */
+  async scrub(texts: string[]): Promise<string[]> {
+    if (!this.used) return texts;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Chute could not check this for passwords, so it was not sent.')), CLEAN_WITHIN);
+    });
+    try {
+      const reply = await Promise.race([this.ask({ do: 'scrub', texts }), late]);
+      if (!reply.ok) throw new Error('Chute could not check this for passwords, so it was not sent.');
+      return reply.data as unknown as string[];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Locks, clears a copied password and ends the process. */
   async stop(): Promise<void> {
     const { child } = this;
@@ -114,6 +155,7 @@ export class VaultClient {
 
   private tell(state: VaultState): void {
     this.state = state;
+    if (state.status !== 'open') this.used = false;
     for (const fn of this.listeners) fn(state);
   }
 }

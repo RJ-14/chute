@@ -170,6 +170,10 @@ export interface SendCommandResponse {
   summary: string;
   /** The user answered no, and it stopped there. */
   declined?: boolean;
+  /** Why a sign-in ended the task. */
+  notSignedIn?: string;
+  /** An automation needs the vault open; nothing was changed yet, so it can start again. */
+  needsVault?: boolean;
   answerText?: string;
   ttfaMs: number;
   totalMs: number;

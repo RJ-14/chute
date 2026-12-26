@@ -45,6 +45,14 @@ export function resetWireMemory(): void {
   rejectedFields.clear();
 }
 
+type Filter = (text: string) => Promise<string>;
+let outgoing: Filter | undefined;
+/** Runs over all text for a model or a voice, right before it is sent. When it fails, nothing is sent. */
+export function setOutgoingFilter(fn?: Filter): void {
+  outgoing = fn;
+}
+export const cleanOutgoing = async (text: string): Promise<string> => (outgoing ? outgoing(text) : text);
+
 const ANSWER_COMPLETE = new Error('answer complete');
 const USAGE_GRACE_MS = 120;
 
@@ -312,7 +320,9 @@ class Watchdog {
   }
 }
 
-export async function sendWireRequest(req: WireRequest, fetchFn: typeof fetch): Promise<WireResult> {
+export async function sendWireRequest(raw: WireRequest, fetchFn: typeof fetch): Promise<WireResult> {
+  const [systemPrompt, userPrompt] = await Promise.all([cleanOutgoing(raw.systemPrompt), cleanOutgoing(raw.userPrompt)]);
+  const req = { ...raw, systemPrompt, userPrompt };
   const memoryKey = `${req.baseUrl}|${req.model}`;
   const off = rejectedFields.get(memoryKey) ?? new Set();
   const started = performance.now();

@@ -4,6 +4,13 @@ import { OSDriver, ScreenWindow } from '../os/driver';
 import { placeOfScreen, RuleBook } from './ruleBook';
 
 const REMEMBERED = 200;
+/** What the vault filled in, and whether it is doing that now. */
+export interface UsedSecrets {
+  filling(): boolean;
+  hasFilled: boolean;
+  scrub(texts: string[]): Promise<string[]>;
+}
+
 /** Rounding and scaling may not leave a readable edge. */
 const MARGIN = 1;
 
@@ -16,10 +23,10 @@ export class Shield {
   /** A window list has no addresses. This is what inspecting a browser window with this title showed. */
   private seen = new Map<string, boolean>();
 
-  constructor(private inner: OSDriver, readonly rules: RuleBook) {
+  constructor(private inner: OSDriver, readonly rules: RuleBook, private secrets?: UsedSecrets) {
     this.driver = new Proxy(inner, {
       get: (target, key) => {
-        if (key === 'inspectA11yTree') return async () => this.redact(await target.inspectA11yTree());
+        if (key === 'inspectA11yTree') return async () => (await this.clean(this.redact(await target.inspectA11yTree()))).screen;
         const value = Reflect.get(target, key, target) as unknown;
         return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
       },
@@ -32,6 +39,27 @@ export class Shield {
     const openWindows = s.openWindows?.map((w) => (this.hides(w.processName, w.title) ? { ...w, title: '', hidden: true } : w));
     if (!hidden) return { ...s, openWindows };
     return hiddenView({ ...s, openWindows });
+  }
+
+  /** Takes what the vault filled in out of a snapshot, and says which controls showed it. */
+  private async clean(s: A11ySnapshot): Promise<{ screen: A11ySnapshot; showed: BoundingBox[] }> {
+    if (!this.secrets?.hasFilled) return { screen: s, showed: [] };
+    const windows = s.openWindows ?? [];
+    const texts = [s.windowTitle, s.activeUrl ?? '', ...windows.map((w) => w.title), ...s.nodes.flatMap((n) => [n.name, n.value ?? ''])];
+    const [windowTitle, activeUrl, ...rest] = await this.secrets.scrub(texts);
+    const names = rest.slice(windows.length);
+    const nodes = s.nodes.map((n, i) => ({ ...n, name: names[2 * i], ...(n.value !== undefined && { value: names[2 * i + 1] }) }));
+    return {
+      screen: { ...s, windowTitle, activeUrl: activeUrl || undefined, openWindows: s.openWindows && windows.map((w, i) => ({ ...w, title: rest[i] })), nodes },
+      showed: s.nodes.filter((n, i) => n.name !== nodes[i].name || n.value !== nodes[i].value).map((n) => n.bounds),
+    };
+  }
+
+  /** Password fields and whatever shows a password that was filled in. */
+  private async secretSpots(): Promise<BoundingBox[]> {
+    if (!this.secrets?.hasFilled) return [];
+    const [{ showed }, where] = await Promise.all([this.inner.inspectA11yTree().then((s) => this.clean(s)), this.inner.identify?.()]);
+    return [...showed, ...(where?.fields.filter((f) => f.kind === 'password').map((f) => f.bounds) ?? [])];
   }
 
   private remember(app: string, title: string, hidden: boolean): void {
@@ -47,13 +75,16 @@ export class Shield {
 
   /** What to paint black in a screenshot of this moment; null when that cannot be known, so there must be no screenshot. */
   async areas(): Promise<BoundingBox[] | null> {
-    if (!this.inner.listWindows) return [];
+    if (this.secrets?.filling()) return null;
     try {
+      const spots = await this.secretSpots();
+      if (!this.inner.listWindows) return spots;
       const windows = await this.inner.listWindows();
       const front = windows.find((w) => w.title);
       // Only the title sounds like a hidden site: the address decides, and only the front window can tell it.
       if (front && isBrowser(front.app) && !this.seen.has(`${front.app}|${front.title}`) && this.rules.hides(front)) await this.driver.inspectA11yTree();
-      return this.visible(windows);
+      const hidden = this.visible(windows);
+      return hidden && [...hidden, ...spots];
     } catch {
       return null;
     }
