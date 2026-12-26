@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { isStopPhrase } from '../../shared/speech';
 import { useChuteStore } from '../store/useChuteStore';
-import { AudioClipRecorder, playVoiceChime, VoiceBargeInMonitor } from '../audio/voicePipeline';
+import { AudioClipRecorder, Heard, playVoiceChime, voiceFloor, VoiceBargeInMonitor } from '../audio/voicePipeline';
 import { stopSpeechPlayback } from '../audio/ttsPlayer';
 
 const isBusy = (status: string) => status === 'thinking' || status === 'acting' || status === 'question';
@@ -29,7 +29,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     }
   }, []);
 
-  const listen = useCallback(async () => {
+  const listen = useCallback(async (heard?: Heard) => {
     if (recorderRef.current) return;
     const recorder = new AudioClipRecorder();
     recorderRef.current = recorder;
@@ -40,7 +40,8 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     };
 
     stopSpeechPlayback();
-    if (cfg.voiceChimesEnabled) playVoiceChime('listen');
+    // Nobody needs to hear that Chute listens while they are talking to it.
+    if (cfg.voiceChimesEnabled && !heard) playVoiceChime('listen');
     setVoice({ voiceTranscript: { text: '', final: false }, voiceNotice: null, voiceLevel: 0 });
     setListeningVoice(true);
 
@@ -48,8 +49,9 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       engine: cfg.voiceSttEngine ?? 'auto',
       language: cfg.voiceLanguage ?? 'en-US',
       silenceMs: cfg.voiceSilenceMs ?? 1300,
-      vadThreshold: Math.max(0.012, (cfg.voiceVadSensitivity ?? 0.045) * 0.5),
+      vadThreshold: voiceFloor(cfg.voiceVadSensitivity),
       live,
+      heard,
       onLevel: (rms) => setVoice({ voiceLevel: Math.min(1, rms * 8) }),
       onPartial: (text) => {
         setVoice({ voiceTranscript: { text, final: false } });
@@ -69,11 +71,11 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       caption(null);
       return;
     }
-    const heard = { text: result.text, final: true };
-    setVoice({ voiceTranscript: heard });
+    const words = { text: result.text, final: true };
+    setVoice({ voiceTranscript: words });
     caption(result.text, 'You said');
     setTimeout(() => {
-      if (useChuteStore.getState().voiceTranscript === heard) setVoice({ voiceTranscript: null });
+      if (useChuteStore.getState().voiceTranscript === words) setVoice({ voiceTranscript: null });
     }, 6000);
     await deliver(result.text);
   }, [deliver]);
@@ -93,11 +95,8 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     const monitor = new VoiceBargeInMonitor();
     monitorRef.current = monitor;
     void monitor.start({
-      threshold: settings.voiceVadSensitivity ?? 0.045,
-      onBargeIn: () => {
-        monitor.stop();
-        void listen();
-      },
+      floor: voiceFloor(settings.voiceVadSensitivity),
+      onBargeIn: (heard) => void listen(heard),
     });
     return () => monitor.stop();
   }, [settings.voiceBargeIn, settings.voiceVadSensitivity, isSpeaking, isListeningVoice, listen]);

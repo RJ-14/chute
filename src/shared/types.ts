@@ -644,6 +644,7 @@ export interface AppSettings {
   ttsStreamSentences: boolean;
   voiceConversationMode: boolean;
   voiceBargeIn: boolean;
+  /** Higher hears softer voices; see voiceFloor. */
   voiceVadSensitivity: number;
   voiceSilenceMs: number;
   voiceLanguage: string;
