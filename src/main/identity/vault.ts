@@ -1,0 +1,288 @@
+import crypto from 'node:crypto';
+import { hostFrom, ItemInput, ItemView, OldPassword, Secrets, Site, VaultState } from '../../shared/identity';
+import { newKey, newRecoveryCode, open, passwordProblem, plainCode, SCRYPT, ScryptParams, seal, sound, unwrap, wrap } from './seal';
+import { VaultFile, VaultFiles } from './vaultFile';
+
+export interface Item extends ItemInput {
+  id: string;
+  version: number;
+  sites: Site[];
+  history: OldPassword[];
+  createdAt: number;
+  changedAt: number;
+}
+
+const FREE_ATTEMPTS = 5;
+const FIRST_WAIT = 30_000;
+const LONGEST_WAIT = 15 * 60_000;
+const HISTORY = 50;
+const LOCKED = 'The vault is locked.';
+
+const boundTo = (id: string, version: number): string => `${id}:${version}`;
+
+export const viewOf = (i: Item): ItemView => ({
+  id: i.id, kind: i.kind, title: i.title, username: i.username, sites: i.sites, apps: i.apps ?? [], via: i.via,
+  hasPassword: Boolean(i.password), hasCode: Boolean(i.code), hasNotes: Boolean(i.notes), createdAt: i.createdAt, changedAt: i.changedAt,
+});
+
+/** Only what an item may hold, tidied. */
+function clean(raw: Partial<ItemInput>): Partial<ItemInput> {
+  const out: Partial<ItemInput> = {};
+  const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+  if ('kind' in raw) out.kind = raw.kind === 'note' ? 'note' : 'login';
+  if ('title' in raw) out.title = text(raw.title)?.trim();
+  if ('username' in raw) out.username = text(raw.username)?.trim() || undefined;
+  if ('password' in raw) out.password = text(raw.password);
+  if ('code' in raw) out.code = text(raw.code)?.trim() || undefined;
+  if ('notes' in raw) out.notes = text(raw.notes);
+  if ('via' in raw) out.via = raw.via && ['google', 'apple', 'microsoft'].includes(raw.via) ? raw.via : undefined;
+  if ('sites' in raw) {
+    const sites = (raw.sites ?? []).flatMap((s) => {
+      const host = hostFrom(s.host);
+      return host ? [{ host, ...(s.always ? { always: true } : {}) }] : [];
+    });
+    out.sites = sites.filter((s, i) => sites.findIndex((t) => t.host === s.host) === i);
+  }
+  if ('apps' in raw) out.apps = (raw.apps ?? []).filter((a) => a.publisher && a.id);
+  return out;
+}
+
+/** The logins, encrypted on disk. Lives in a process of its own; see process.ts. */
+export class IdentityVault {
+  private files: VaultFiles;
+  private key?: Buffer;
+  private file?: VaultFile;
+  private items = new Map<string, Item>();
+  private restoredFrom?: number;
+  private wrong = 0;
+  private waitUntil = 0;
+
+  /** `params` is there for tests: with the real ones each attempt takes a second. */
+  constructor(dir: string, private now: () => number = Date.now, private params: ScryptParams = SCRYPT) {
+    this.files = new VaultFiles(dir, now);
+  }
+
+  get isOpen(): boolean {
+    return this.key !== undefined;
+  }
+
+  state(): VaultState {
+    if (this.key) return { status: 'open', count: this.items.size, restoredFrom: this.restoredFrom };
+    if (!this.files.exists) return { status: 'none' };
+    const waitUntil = this.waitUntil > this.now() ? this.waitUntil : undefined;
+    return { status: this.files.readable().length > 0 ? 'locked' : 'damaged', waitUntil };
+  }
+
+  /** Returns the recovery code, which is not kept anywhere. */
+  create(master: string): string {
+    if (this.files.exists) throw new Error('There already is a vault.');
+    this.fit(master);
+    const key = newKey();
+    const code = newRecoveryCode();
+    this.file = { v: 1, savedAt: 0, ...this.wraps(key, master, code), contents: '', items: {} };
+    this.key = key;
+    this.items.clear();
+    try {
+      this.save();
+    } catch (err) {
+      this.lock();
+      throw err;
+    }
+    return code;
+  }
+
+  unlock(secret: string): void {
+    const found = this.files.readable();
+    if (found.length === 0) throw new Error(this.files.exists ? 'The vault cannot be read.' : 'There is no vault yet.');
+    // Damage on purpose passes the checksum but not the seals; then an older copy may still be whole.
+    let whole: Error | undefined;
+    for (const { file, current } of found) {
+      const key = this.attempt(file, secret);
+      try {
+        this.items = this.read(file, key);
+      } catch (err) {
+        whole ??= err as Error;
+        continue;
+      }
+      this.key = key;
+      this.file = file;
+      this.restoredFrom = current ? undefined : file.savedAt;
+      return;
+    }
+    throw new Error('The vault has been changed by something else and cannot be read.', { cause: whole });
+  }
+
+  lock(): void {
+    this.key?.fill(0);
+    this.key = undefined;
+    this.file = undefined;
+    this.items = new Map();
+    this.restoredFrom = undefined;
+  }
+
+  /** Throws unless this opens the vault. Takes as long as unlocking does. */
+  check(secret: string): void {
+    this.attempt(this.opened().file, secret).fill(0);
+  }
+
+  /** Everything gets a new key: whoever has an old copy of the file has nothing. Returns a new recovery code. */
+  setMaster(secret: string, next: string): string {
+    const { file, key: old } = this.opened();
+    this.fit(next);
+    this.check(secret);
+    const code = newRecoveryCode();
+    const key = newKey();
+    this.key = key;
+    this.file = { ...file, ...this.wraps(key, next, code), items: {} };
+    try {
+      this.save();
+    } catch (err) {
+      this.key = old;
+      this.file = file;
+      throw err;
+    }
+    old.fill(0);
+    this.files.dropCopies();
+    return code;
+  }
+
+  setAside(): void {
+    this.lock();
+    this.files.setAside();
+    this.wrong = 0;
+    this.waitUntil = 0;
+  }
+
+  list(): ItemView[] {
+    this.opened();
+    return [...this.items.values()].map(viewOf);
+  }
+
+  /** With the secrets, for inside this process only. */
+  all(): Item[] {
+    this.opened();
+    return [...this.items.values()];
+  }
+
+  add(input: ItemInput): ItemView {
+    return this.addAll([input])[0];
+  }
+
+  addAll(inputs: ItemInput[]): ItemView[] {
+    this.opened();
+    const at = this.now();
+    const added = inputs.map((raw): Item => {
+      const given = clean({ kind: 'login', sites: [], apps: [], ...raw });
+      const title = given.title || given.sites?.[0]?.host || given.username;
+      if (!title) throw new Error('Give it a name.');
+      return { ...given, kind: given.kind!, title, sites: given.sites!, id: crypto.randomUUID(), version: 1, history: [], createdAt: at, changedAt: at };
+    });
+    this.commit((items) => added.forEach((i) => items.set(i.id, i)));
+    return added.map(viewOf);
+  }
+
+  change(id: string, patch: Partial<ItemInput>): ItemView {
+    return this.changeAll([{ id, patch }])[0];
+  }
+
+  changeAll(changes: Array<{ id: string; patch: Partial<ItemInput> }>): ItemView[] {
+    const next = changes.map(({ id, patch }): Item => {
+      const now = this.item(id);
+      const given = clean(patch);
+      delete given.kind;
+      if ('title' in given && !given.title) throw new Error('Give it a name.');
+      const replaced = 'password' in given && now.password && given.password !== now.password;
+      const history = replaced ? [{ password: now.password!, until: this.now() }, ...now.history].slice(0, HISTORY) : now.history;
+      return { ...now, ...given, title: given.title ?? now.title, sites: given.sites ?? now.sites, history, version: now.version + 1, changedAt: this.now() };
+    });
+    this.commit((items) => next.forEach((i) => items.set(i.id, i)));
+    return next.map(viewOf);
+  }
+
+  remove(id: string): void {
+    this.item(id);
+    this.commit((items) => items.delete(id));
+  }
+
+  reveal(id: string, secret: string): Secrets {
+    const { password, notes, history } = this.item(id);
+    this.check(secret);
+    return { password, notes, history };
+  }
+
+  item(id: string): Item {
+    this.opened();
+    const found = this.items.get(id);
+    if (!found) throw new Error('This login no longer exists.');
+    return found;
+  }
+
+  private opened(): { key: Buffer; file: VaultFile } {
+    if (!this.key || !this.file) throw new Error(LOCKED);
+    return { key: this.key, file: this.file };
+  }
+
+  private fit(master: string): void {
+    const problem = passwordProblem(master);
+    if (problem) throw new Error(problem);
+  }
+
+  private wraps(key: Buffer, master: string, code: string): Pick<VaultFile, 'master' | 'recovery'> {
+    return { master: wrap(key, master, this.params), recovery: wrap(key, plainCode(code), this.params) };
+  }
+
+  /** The key, or an error that says to try again or to wait. */
+  private attempt(file: VaultFile, secret: string): Buffer {
+    const left = this.waitUntil - this.now();
+    if (left > 0) throw new Error(`Too many attempts. Try again in ${left > 60_000 ? `${Math.ceil(left / 60_000)} minutes` : `${Math.ceil(left / 1000)} seconds`}.`);
+    if (!sound(file.master, this.params) || !sound(file.recovery, this.params)) throw new Error('The vault has been changed by something else and cannot be read.');
+    const code = plainCode(secret);
+    // Only something that looks like the code is tried as one, so a wrong password costs one calculation.
+    const tries = code.length === 32 ? [() => unwrap(file.recovery, code), () => unwrap(file.master, secret)] : [() => unwrap(file.master, secret)];
+    for (const go of tries) {
+      try {
+        const key = go();
+        this.wrong = 0;
+        return key;
+      } catch {
+        // Not this one.
+      }
+    }
+    this.wrong++;
+    if (this.wrong >= FREE_ATTEMPTS) this.waitUntil = this.now() + Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** (this.wrong - FREE_ATTEMPTS));
+    throw new Error('That is not the right password.');
+  }
+
+  private read(file: VaultFile, key: Buffer): Map<string, Item> {
+    const contents = JSON.parse(open(key, file.contents, `contents:${file.savedAt}`).toString()) as Array<[string, number]>;
+    if (contents.length !== Object.keys(file.items).length) throw new Error('Items are missing');
+    return new Map(contents.map(([id, version]) => [id, JSON.parse(open(key, file.items[id] ?? '', boundTo(id, version)).toString()) as Item]));
+  }
+
+  /** Nothing changes in memory unless it is on disk. */
+  private commit(edit: (items: Map<string, Item>) => void): void {
+    this.opened();
+    const before = this.items;
+    this.items = new Map(before);
+    edit(this.items);
+    try {
+      this.save();
+    } catch (err) {
+      this.items = before;
+      throw err;
+    }
+  }
+
+  private save(): void {
+    const { key, file } = this.opened();
+    const savedAt = this.now();
+    const known = new Map([...this.items.values()].map((i) => [i.id, i]));
+    const items: Record<string, string> = {};
+    for (const i of known.values()) items[i.id] = seal(key, JSON.stringify(i), boundTo(i.id, i.version));
+    const contents = seal(key, JSON.stringify([...known.values()].map((i) => [i.id, i.version])), `contents:${savedAt}`);
+    const next: VaultFile = { ...file, savedAt, contents, items };
+    this.files.write(next);
+    this.file = next;
+    this.restoredFrom = undefined;
+  }
+}
