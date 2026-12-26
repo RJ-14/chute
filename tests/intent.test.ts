@@ -64,3 +64,16 @@ describe('everything else is a task', () => {
     'never look at my mail without telling Noor about the meeting we planned', 'turn the volume up', 'show me the updates of Windows',
   ])('%s', (text) => expect(read(text).kind).toBe('task'));
 });
+
+describe('later', () => {
+  const at = new Date(2026, 11, 26, 14, 42);
+  it.each([
+    ['remind me to call Tom in an hour', 'remind you today at 15:42'],
+    ['Ask me how I feel every day at 20:00.', 'ask “How do you feel?” every day at 20:00'],
+    ['shut down my computer when nothing has happened for 30 minutes', 'shut down the computer when nothing has happened for 30 minutes, after your yes'],
+  ])('%s', (text, label) => expect(readIntent(text, now, at)).toMatchObject({ kind: 'automation', label }));
+
+  it('leaves everything with more in it to the model', () => {
+    expect(readIntent('remind me to call Tom at 5 and email Anna', now, at).kind).toBe('task');
+  });
+});
