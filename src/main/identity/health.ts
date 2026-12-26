@@ -14,8 +14,8 @@ export function isWeak(password: string): boolean {
   const kinds = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((k) => k.test(password)).length;
   const different = new Set(password).size;
   if (password.length < 10 || different < 6) return true;
-  // One word with a number behind it, whatever the capitals.
-  if (password.length < 14 && (COMMON.test(password) || /^[A-Za-z]+[\d!@#$%?.]{0,6}$/.test(password))) return true;
+  // A word with something behind it.
+  if (password.length < 14 && (COMMON.test(password) || /^([A-Z]?[a-z]+|[A-Z]+)[\d!@#$%?.]{0,6}$/.test(password))) return true;
   return password.length < 12 && kinds < 3;
 }
 

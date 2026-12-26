@@ -915,6 +915,7 @@ async function bootstrap(): Promise<void> {
   await store.init();
 
   vault = new SecretVault(path.join(userData, 'vault.json'), safeStorage);
+  await vault.load();
   identities = createVaultClient(path.join(userData, 'identities'));
   ruleBook = new RuleBook(store);
   shield = new Shield(createOSDriver(), ruleBook);

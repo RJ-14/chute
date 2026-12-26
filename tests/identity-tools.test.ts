@@ -59,7 +59,7 @@ describe('what needs attention', () => {
   });
 
   it('does not call its own passwords weak', () => {
-    for (let i = 0; i < 500; i++) for (const p of [newPassword('characters'), newPassword('words'), newPassword('characters', 12)]) expect(isWeak(p)).toBe(false);
+    for (let i = 0; i < 5000; i++) for (const p of [newPassword('characters'), newPassword('words'), newPassword('characters', 12)]) expect(isWeak(p)).toBe(false);
   });
 
   it('asks about leaks with five characters of a fingerprint and nothing else', async () => {
