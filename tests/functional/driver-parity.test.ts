@@ -76,6 +76,13 @@ describe('Driver parity', () => {
     expect(linux('wayland').driver.identify).toBeUndefined();
   });
 
+  it('the macOS helper makes every Chromium browser show its pages, Opera GX too, and counts a field once', () => {
+    const swift = read('macos/main.swift');
+    expect(swift).toContain('"com.operasoftware.OperaGX": "A2P9LX4JPN"');
+    expect(swift).toMatch(/browserTeams\[id\] != nil, !ownEngine\.contains\(id\) \{\s+AXUIElementSetAttributeValue\(app, "AXEnhancedUserInterface"/);
+    for (const once of ['guard seen.insert(el).inserted', 'guard seen.insert(at.el).inserted']) expect(swift).toContain(once);
+  });
+
   it('the Linux helper knows a frame and a fake browser, and stops typing when another window opens', (t) => {
     const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'print(1)'], { encoding: 'utf8' }).stdout?.trim() === '1');
     if (!python) return t.skip();

@@ -178,6 +178,10 @@ var wokenPids = Set<pid_t>()
 func wakeAccessibility(_ app: AXUIElement, _ pid: pid_t) {
     guard wokenPids.insert(pid).inserted else { return }
     AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    // Only Electron knows that one. Browsers show their pages after this one, also when they answer with an error.
+    if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, browserTeams[id] != nil, !ownEngine.contains(id) {
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    }
 }
 
 struct Found { var node: JSON; var rank: Int; var order: Int }
@@ -234,9 +238,12 @@ func inspect(_ c: JSON) throws -> JSON {
 
     var found: [Found] = []
     var visited = 0, head = 0, truncated = false
+    var seen = Set<AXUIElement>()
     while head < queue.count {
         if visited >= 2500 || found.count >= limit * 3 || CFAbsoluteTimeGetCurrent() - start > budget { truncated = true; break }
-        let (el, depth) = queue[head]; head += 1; visited += 1
+        let (el, depth) = queue[head]; head += 1
+        guard seen.insert(el).inserted else { continue }
+        visited += 1
         guard let info = read(el) else { continue }
         if info.role == "AXWebArea", out["activeUrl"] == nil, !info.url.isEmpty { out["activeUrl"] = info.url }
         if depth > 0, let f = info.frame, f.width > 4, f.height > 4, clip.map({ $0.intersects(f) }) ?? true {
@@ -481,8 +488,11 @@ func drag(_ c: JSON) throws {
 /// The makers' team numbers, as in their Developer ID signatures.
 let browserTeams = [
     "com.google.Chrome": "EQHXZ8M8AV", "com.microsoft.edgemac": "UBF8T346G9", "org.mozilla.firefox": "43AQ936H96",
-    "com.brave.Browser": "KL8N8XSYF4", "com.operasoftware.Opera": "A2P9LX4JPN", "com.vivaldi.Vivaldi": "4XF3XNRN6Y", "com.apple.Safari": "Apple",
+    "com.brave.Browser": "KL8N8XSYF4", "com.operasoftware.Opera": "A2P9LX4JPN",
+    "com.operasoftware.OperaGX": "A2P9LX4JPN", "com.vivaldi.Vivaldi": "4XF3XNRN6Y", "com.apple.Safari": "Apple",
 ]
+/// Not made from Chromium: these always show their pages.
+let ownEngine: Set<String> = ["org.mozilla.firefox", "com.apple.Safari"]
 
 /// The identifier and maker in a valid signature; both empty without one.
 func signature(of pid: pid_t) -> (id: String, maker: String) {
@@ -537,13 +547,15 @@ func placeInFront() throws -> Place? {
     var head = 0
     var all: [SecretField] = []
     var tops: [String] = []
+    // Opera lists its page in two places; a password field seen twice would look like a form for a new password.
+    var seen = Set<AXUIElement>()
     let start = CFAbsoluteTimeGetCurrent()
     while head < queue.count {
         // Half a page is no answer: the part that was not read could say something else.
         if head > 8000 || CFAbsoluteTimeGetCurrent() - start > 2.5 { throw HelperError(message: "The window is too large to look through") }
         var at = queue[head]
         head += 1
-        guard let info = read(at.el) else { continue }
+        guard seen.insert(at.el).inserted, let info = read(at.el) else { continue }
         if place.browser, info.role == "AXWebArea" {
             if at.top.isEmpty {
                 at.top = info.url.isEmpty ? "unknown:" : info.url
