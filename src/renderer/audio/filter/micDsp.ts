@@ -131,7 +131,7 @@ export class MicDsp {
     if (Number.isNaN(this.user)) this.user = level;
     if (level > this.user - 4) this.sure = true;
     // Up at once, down slowly: with a gate a television must not become the user during a pause.
-    const seconds = !this.sure ? 0.8 : this.numbers.background > 0 ? 20 : 4 - 2.8 * this.numbers.evenness;
+    const seconds = !this.sure ? 0.8 : this.numbers.background > 0 ? 20 : 12 - 10.8 * this.numbers.evenness;
     this.user += (level - this.user) * (level > this.user ? 0.12 : 0.01 / seconds);
     return true;
   }
@@ -139,7 +139,7 @@ export class MicDsp {
   private gateFor(level: number, talks: boolean): number {
     const { background } = this.numbers;
     if (background === 0 || Number.isNaN(this.user)) return 1;
-    if (talks && level > this.user - (26 - 14 * background)) this.open = HOLD_BLOCKS;
+    if (talks && level > this.user - (24 - 16 * background)) this.open = HOLD_BLOCKS;
     else if (this.open > 0) this.open--;
     return this.open > 0 ? 1 : toGain(-(8 + 22 * background));
   }

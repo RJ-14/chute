@@ -29,7 +29,7 @@ function fft(re: Float64Array, im: Float64Array, back: boolean): void {
 
 const PARTS = 5;
 /** The least power is lower than the usual power of the same noise. */
-const BIAS = 2.2;
+const BIAS = 2.4;
 
 /** Takes out steady noise: what is always there at a pitch is taken for noise, what comes on top for a voice. */
 export class Denoise {
@@ -82,8 +82,8 @@ export class Denoise {
     if (this.frames % this.partFrames === 0) least[part].fill(Infinity);
     // At the start nobody knows yet what is noise, and it could be the first word.
     const sure = Math.min(1, (this.frames * hop) / size / 25);
-    const floor = 10 ** ((-(6 + 18 * strength) * sure) / 20);
-    const over = (1 + strength) * sure;
+    const floor = 10 ** ((-(4 + 10 * strength) * sure) / 20);
+    const over = (0.9 + 0.7 * strength) * sure;
     this.frames++;
 
     const bins = power.length;

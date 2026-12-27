@@ -178,7 +178,7 @@ export const MicFilterPanel: React.FC = () => {
     });
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 p-1">
       <div>
         <Sentence parts={['Chute hears you through ', phrase, '.']} />
         <p className="text-[13px] text-slate-400">

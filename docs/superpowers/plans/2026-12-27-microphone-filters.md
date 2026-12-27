@@ -45,8 +45,8 @@
 - `type MicSettings = Pick<AppSettings, 'micFilter' | 'micFilters' | 'ownFilters'>` with `micFilter: string`, `micFilters: Record<string, string>`, `ownFilters: OwnFilter[]`
 - `filterFor(s: MicSettings, microphone?: string): MicFilter`, `chooseFilter(s: MicSettings, id: string, microphone?: string): Partial<MicSettings>`, `tidyShape(raw: unknown): FilterShape`, `startOf(filter: MicFilter): FilterShape`
 
-- [ ] Tests: the seven in order; an unknown microphone gets `micFilter`; a chosen one is remembered for that microphone only; a removed or damaged filter gives Standard; numbers out of range are brought back.
-- [ ] Implement, run, commit.
+- [x] Tests: the seven in order; an unknown microphone gets `micFilter`; a chosen one is remembered for that microphone only; a removed or damaged filter gives Standard; numbers out of range are brought back.
+- [x] Implement, run, commit.
 
 ### Task 2: The sound processing
 
@@ -56,8 +56,8 @@
 
 In this order: low cut, noise removal by spectrum, gate with 10 ms ahead, clarity, hiss, evening out, volume, limiter. Not more than 50 ms late.
 
-- [ ] Tests with made sound at 48 kHz: 50 Hz at least 12 dB softer with a low cut of 120, 1 kHz within 1.5 dB; with "Close by" speech-like bursts at -20 dB pass and what is 20 dB softer comes out at least 15 dB softer still; steady noise at least 10 dB softer at full noise removal while bursts stay within 3 dB; a voice at -45 dB and one at -15 dB end within 6 dB of each other with "Soft voice"; never louder than 1; silence stays silence and nothing becomes NaN; the same result in pieces of 128 and of 1000.
-- [ ] Implement, run, commit.
+- [x] Tests with made sound at 48 kHz: 50 Hz at least 12 dB softer with a low cut of 120, 1 kHz within 1.5 dB; with "Close by" speech-like bursts at -20 dB pass and what is 20 dB softer comes out at least 15 dB softer still; steady noise at least 10 dB softer at full noise removal while bursts stay within 3 dB; a voice at -45 dB and one at -15 dB end within 6 dB of each other with "Soft voice"; never louder than 1; silence stays silence and nothing becomes NaN; the same result in pieces of 128 and of 1000.
+- [x] Implement, run, commit.
 
 ### Task 3: One place that opens the microphone
 
@@ -65,23 +65,40 @@ In this order: low cut, noise removal by spectrum, gate with 10 ms ahead, clarit
 
 **Produces:** `interface Microphone { raw: MediaStream; stream: MediaStream; filter: MicFilter; failed: boolean; close(): void }`, `openMicrophone(settings: MicSettings, only?: MicFilter): Promise<Microphone>`, `microphoneName(): Promise<string | undefined>`
 
-- [ ] Tests: Standard asks for what is asked today and makes no context; "No processing" asks for all three off; a filter of our own asks for no automatic volume and records the filtered stream; a worklet that fails gives the unfiltered stream and `failed`; closing while opening leaves nothing open; the monitor listens to `raw`, the recorder to `stream`.
-- [ ] Implement, run all voice tests, commit.
+- [x] Tests: Standard asks for what is asked today and makes no context; "No processing" asks for all three off; a filter of our own asks for no automatic volume and records the filtered stream; a worklet that fails gives the unfiltered stream and `failed`; closing while opening leaves nothing open; the monitor listens to `raw`, the recorder to `stream`.
+- [x] Implement, run all voice tests, commit.
 
 ### Task 4: Choosing and hearing it
 
 **Files:** Create `src/renderer/panels/MicFilterPanel.tsx`; modify `src/renderer/panels/subjects.tsx`, `src/renderer/panels/HomePanel.tsx`, `src/renderer/hud/CommandRow.tsx`, `src/renderer/intent.ts`; test `tests/mic-filter-panel.test.tsx`
 
 - A stop "How Chute hears you" under "Thinking and voice", with: "Chute hears you through [Standard]." and which microphone that is for; the sliders of an own filter, with name, copy and remove; "Hear the difference".
-- [ ] Tests: choosing saves for this microphone; "Make my own" starts as a copy; sliders save; removing goes back to Standard; recording five seconds gives two players and lets go of the microphone and the recordings; right click on the microphone icon opens it; "microphone" and "microfoon" find it.
-- [ ] Implement, run, commit.
+- [x] Tests: choosing saves for this microphone; "Make my own" starts as a copy; sliders save; removing goes back to Standard; recording five seconds gives two players and lets go of the microphone and the recordings; right click on the microphone icon opens it; "microphone" and "microfoon" find it.
+- [x] Implement, run, commit.
 
 ### Task 5: Measuring
 
-- [ ] Run `MicDsp` on the public Dutch and English recordings with television, fan noise and soft speech: what is left of each, and whether the voice stays the same person.
+- [x] Run `MicDsp` on the public Dutch and English recordings with television, fan noise and soft speech: what is left of each, and whether the voice stays the same person.
 - [ ] With a speech engine on this computer: the share of wrong words for each filter in the room it is for, against Standard. Needs a download, so the user is asked first. A filter that makes words worse there is changed or left out.
 
 ### Task 6: In the app
 
-- [ ] Types, all tests, build. Package, and check in the packaged app that the worklet loads and each filter records.
-- [ ] README: one line on the filters.
+- [x] Types, all tests, build. Package, and check in the packaged app that the worklet loads and each filter records.
+- [x] README: one line on the filters.
+
+## Measured on 2026-12-27
+
+16 readers, Dutch and English, with the worklet as it is in the build. "Below" is how much softer the room is than the user once they stop talking.
+
+| Situation | Filter | Without | With |
+|---|---|---|---|
+| Television 15 dB softer than the user | Close by | 15 dB below | 45 dB below |
+| Television 10 dB softer | Close by | 10 dB below | 15 dB below |
+| Fan 10 dB softer | Noisy room | 11 dB below | 37 dB below |
+| Talking at -52 dB | Soft voice | -52 dB | -21 dB, before the last tuning |
+
+- No filter turned down more than 3% of the words in quiet speech, for any reader.
+- "Close by" needs the user to be clearly louder than the television, as expected of something that goes by loudness.
+- "Noisy room" changes the voice the most. Whether a speech engine gets more or fewer words right with it is not measured yet.
+- 0.5% of a processor core, 20 to 41 ms late, 3 to 13 ms to start.
+- In the packaged app on the Mac, with a recording as the microphone, all seven filters recorded and played back. Not tried: a real microphone, Windows, Linux.
