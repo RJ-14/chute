@@ -33,6 +33,7 @@ import {
   SttProviderId,
   SttTranscribeResult,
   TaskShortcut,
+  LearnedTask,
   UndoResult,
   SystemIntegrationStatus,
   TtsProviderId,
@@ -133,6 +134,9 @@ export const IPC_CHANNELS = {
   UPDATER_CHECK: 'chute:updater:check',
   UPDATER_DOWNLOAD: 'chute:updater:download',
   UPDATER_INSTALL: 'chute:updater:install',
+  APP_QUIT: 'chute:app:quit',
+  LEARNED_LIST: 'chute:learned:list',
+  LEARNED_FORGET: 'chute:learned:forget',
   SYSTEM_INTEGRATION_STATUS: 'chute:system:integration-status',
   SYSTEM_SET_STARTUP: 'chute:system:set-startup',
   SYSTEM_INSTALL_SHORTCUTS: 'chute:system:install-shortcuts',
@@ -307,6 +311,9 @@ export interface ChuteBridgeAPI {
   checkForUpdates: () => Promise<UpdateState>;
   downloadUpdate: () => Promise<UpdateState>;
   installUpdateNow: () => Promise<{ ok: boolean }>;
+  quitChute: () => Promise<{ ok: boolean }>;
+  listLearned: () => Promise<LearnedTask[]>;
+  forgetLearned: (id: string) => Promise<LearnedTask[]>;
   getSystemIntegrationStatus: () => Promise<SystemIntegrationStatus>;
   setLaunchAtStartup: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
   installSystemShortcuts: (options?: {

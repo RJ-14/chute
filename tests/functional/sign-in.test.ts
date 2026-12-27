@@ -30,6 +30,13 @@ describe('signing in', () => {
     expect([typed().map((t) => t.text), sim.asked.length]).toEqual([['ada@example.com', SECRET], 1]);
   });
 
+  it('waits through an empty moment between two pages', async () => {
+    const second = { blank: false, url: 'https://example.com/password', controls: [password((d) => { d.navigate({ blank: true }, 1); d.navigateAfter({ blank: false, ...home() }, 8); })] };
+    await start({ window: web('https://example.com/login', [edit('Email', { onEnter: (d) => { d.navigate({ blank: true }, 1); d.navigateAfter(second, 8); } })]) });
+    expect((await sim.run()).notSignedIn).toBeUndefined();
+    expect(typed().map((t) => t.text)).toEqual(['ada@example.com', SECRET]);
+  });
+
   it('a stored code, also in six boxes that move the cursor themselves', async () => {
     const boxes: SimControl[] = Array.from({ length: 6 }, (_, i) => edit(`Digit ${i + 1}`, { width: 40, x: 100 + 50 * i, y: 100, onInput: (d) => { if (boxes[i + 1]) d.focused = boxes[i + 1]; else d.navigate(home(), 5); } }));
     const login = web('https://example.com/login', [edit('Email'), password((d) => d.navigate({ url: 'https://example.com/2fa', controls: boxes }, 5))]);
@@ -55,6 +62,26 @@ describe('signing in', () => {
     expect(sim.plans()).toHaveLength(1);
   });
 
+  const refusing = (ms: number, count: { tries: number }): SimControl[] => [edit('Email'), password((d) => {
+    count.tries++;
+    d.navigate({ controls: [text('One moment')] }, 1);
+    d.navigate({ controls: [text('Wrong password'), ...refusing(ms, count)] }, ms);
+  })];
+  it.each([['soon', 60], ['so late that it looked like success', 900]])('a form that goes away while it waits and comes back %s: a wrong password is still sent once', async (_n, ms) => {
+    const count = { tries: 0 };
+    const later = async () => (await new Promise((r) => setTimeout(r, 1000)), new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(SIGN_IN) } }] }), { headers: { 'content-type': 'application/json' } }));
+    await start({ window: web('https://example.com/login', refusing(ms, count)), logins: [{ kind: 'login', title: 'E', username: 'ada', password: 'old password', sites: [{ host: 'example.com', always: true }] }], plans: [SIGN_IN, later, later, DONE] });
+    const res = await sim.run();
+    expect(count.tries).toBe(1);
+    expect(res.notSignedIn).toMatch(/not accepted|already/);
+  });
+
+  it('signing in proves that a new account works', async () => {
+    await start({ window: loginPage(), logins: [{ kind: 'login', title: 'E', username: 'ada', password: SECRET, unconfirmed: true, sites: [{ host: 'example.com' }] }] });
+    await sim.run();
+    expect(((await sim.page({ do: 'list' })) as ItemView[])[0].unconfirmed).toBeUndefined();
+  });
+
   it('a jump to another site halfway gets nothing', async () => {
     const evil = { url: 'https://example.com.evil.net/', controls: [password(() => {})] };
     await start({ window: web('https://example.com/login', [edit('Email', { onEnter: (d) => d.navigate(evil, 5) })]), answers: { add: CANCEL } });
@@ -70,9 +97,9 @@ describe('signing in', () => {
   });
 
   it('stops when the cursor leaves halfway', async () => {
-    const other = edit('Chat');
+    const other = edit('Chat'), email = edit('Email');
     const pass = password(() => {}, { onInput: (d, v) => { if (v.length === 3) d.focused = other; } });
-    await start({ window: web('https://example.com/login', [other, edit('Email'), pass]) });
+    await start({ window: web('https://example.com/login', [other, email, pass]) });
     expect((await sim.run()).notSignedIn).toMatch(/stopped/);
     expect([pass.value, other.value]).toEqual([SECRET.slice(0, 3), undefined]);
   });
@@ -189,6 +216,19 @@ describe('signing in', () => {
     expect([sim.asked, typed().length]).toEqual([[], 2]);
   });
 
+  it('an automation that already clicked something does not start again when the vault opens; one that only opened a page does', async () => {
+    const origin = { kind: 'automation' as const, automationId: 'a', name: 'x', trigger: 'time', sendTo: () => [] };
+    let exports = 0;
+    const window = loginPage();
+    window.controls.push({ id: 'go', role: 'Button', name: 'Start export', x: 900, y: 600, onClick: () => { exports++; } });
+    await start({ window, locked: true, plans: [{ summary: 'Export', done: false, actions: [{ type: 'click', x: 910, y: 605, label: 'Start export' }] }, SIGN_IN, DONE] });
+    const res = await sim.run('Export', { origin });
+    expect([exports, res.needsVault, res.notSignedIn]).toEqual([1, undefined, 'The vault is locked.']);
+    sim.done();
+    await start({ window: loginPage(), locked: true, plans: [{ summary: 'Open', done: false, actions: [{ type: 'focus_window', appName: 'Chrome' }, { type: 'wait', ms: 50 }] }, SIGN_IN, DONE] });
+    expect((await sim.run('Export', { origin })).needsVault).toBe(true);
+  });
+
   it('the vault process refuses a place that does not fit, whoever asks', async () => {
     await start({ window: loginPage() });
     const where = { app: { name: 'Chrome', id: 'chrome', publisher: 'Google LLC', browser: true }, page: { top: 'https://evil.net/', frame: 'https://evil.net/' }, fields: [] };
@@ -197,9 +237,11 @@ describe('signing in', () => {
   });
 
   it('knows what a page asks for', () => {
-    const f = (name: string, kind: 'text' | 'password' = 'text', width = 200) => ({ ref: name, kind, name, empty: true, focused: false, bounds: { x: 0, y: 0, width, height: 20 } });
+    const f = (name: string, kind: 'text' | 'password' = 'text', width = 200, y = 0) => ({ ref: name, kind, name, empty: true, focused: false, bounds: { x: 0, y, width, height: 20 } });
     expect(needOf([f('Search'), f('Email'), f('Password', 'password')])).toMatchObject({ kind: 'password', user: { name: 'Email' } });
     expect(needOf([f('Search'), f('Password', 'password')])).toMatchObject({ kind: 'password', user: undefined });
+    expect(needOf([f('Email', 'text', 200, 300), f('Your email', 'text', 200, 900), f('Password', 'password', 200, 340)])).toMatchObject({ user: { name: 'Email' } });
+    expect(needOf([f('Your email', 'text', 200, 900), f('Password', 'password', 200, 340)])).toMatchObject({ user: undefined });
     expect(needOf([f('Message')])).toBeUndefined();
     expect(needOf([f('Search'), f('E-mailadres')])).toMatchObject({ kind: 'username' });
     expect(needOf([f('One-time code', 'password')])).toMatchObject({ kind: 'code' });

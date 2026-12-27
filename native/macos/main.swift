@@ -253,6 +253,7 @@ func inspect(_ c: JSON) throws -> JSON {
                 if role == "Edit" || role == "ComboBox" || role == "CheckBox" || role == "RadioButton" || role == "Slider", !info.value.isEmpty {
                     node["value"] = String(info.value.prefix(80))
                 }
+                if role == "CheckBox" { node["checked"] = info.value == "1" }
                 found.append(Found(node: node, rank: info.focused ? 0 : (canAct && info.enabled ? 1 : 2), order: found.count))
             }
         }

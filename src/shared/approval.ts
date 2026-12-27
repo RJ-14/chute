@@ -3,7 +3,7 @@ export const APPROVE = '__approve__';
 /** Yes, and from now on also without asking, for this recipient in this automation. */
 export const ALWAYS_HERE = 'Always in this automation';
 export const CANCEL = '__cancel__';
-export const SIGN_IN_ANSWER = { yes: 'yes', always: 'always', ready: 'ready', myself: 'myself' } as const;
+export const SIGN_IN_ANSWER = { yes: 'yes', always: 'always', ready: 'ready', myself: 'myself', changed: 'changed' } as const;
 export const EDIT_PREFIX = '__edit__:';
 
 export type ApprovalReply = { kind: 'approve' } | { kind: 'cancel' } | { kind: 'edit'; text: string } | { kind: 'other'; text: string };

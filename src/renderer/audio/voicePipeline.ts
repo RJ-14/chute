@@ -49,60 +49,75 @@ export function playVoiceChime(kind: 'listen' | 'barge-in' | 'done'): void {
   }
 }
 
+const MIC: MediaStreamConstraints = {
+  audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+};
+const audioType = () => (MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm');
+
+/** How loud a voice must be to count, from the slider: further to the right hears softer voices. */
+export const voiceFloor = (sensitivity = 0.045): number => Math.min(0.08, Math.max(0.008, (0.0225 * 0.045) / Math.max(0.001, sensitivity)));
+
+/** An open microphone and what it has recorded since somebody started talking. */
+export interface Heard {
+  stream: MediaStream;
+  recorder: MediaRecorder;
+  chunks: Blob[];
+}
+
+const LOOK_MS = 50;
+/** Until then Chute only listens how loud its own voice is in the room. */
+const OWN_VOICE_MS = 400;
+
+/** Listens while Chute speaks, and hands over the microphone with the first words once somebody talks. */
 export class VoiceBargeInMonitor {
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private activeFrames = 0;
-  private running = false;
+  private heard: Heard | null = null;
+  private stopped = false;
 
-  async start(opts: {
-    threshold: number;
-    onLevel?: (rms: number) => void;
-    onBargeIn: () => void;
-  }): Promise<boolean> {
-    if (this.running) return true;
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return false;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return false;
-
+  async start(opts: { floor: number; onBargeIn: (heard: Heard) => void }): Promise<boolean> {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return false;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      this.ctx = new AudioCtx();
-      const source = this.ctx.createMediaStreamSource(this.stream);
+      const stream = await navigator.mediaDevices.getUserMedia(MIC);
+      this.stream = stream;
+      if (this.stopped) {
+        this.stop();
+        return false;
+      }
+      this.ctx = new AudioContext();
       const analyser = this.ctx.createAnalyser();
-      analyser.fftSize = 512;
-      source.connect(analyser);
-
+      analyser.fftSize = 2048;
+      this.ctx.createMediaStreamSource(stream).connect(analyser);
       const buf = new Float32Array(analyser.fftSize);
-      this.running = true;
-      this.activeFrames = 0;
+      let voiced = 0;
+      let looked = 0;
+      let own = 0.003;
 
       this.timer = setInterval(() => {
-        if (!this.running) return;
         analyser.getFloatTimeDomainData(buf);
-        let sum = 0;
-        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-        const rms = Math.sqrt(sum / buf.length);
-        opts.onLevel?.(rms);
-
-        if (rms >= opts.threshold) {
-          this.activeFrames++;
-          // Require 4 consecutive frames (~200ms) of sustained speech before interrupting
-          if (this.activeFrames >= 4) {
-            this.activeFrames = 0;
-            opts.onBargeIn();
-          }
-        } else {
-          this.activeFrames = Math.max(0, this.activeFrames - 1);
+        const rms = Math.sqrt(buf.reduce((sum, x) => sum + x * x, 0) / buf.length);
+        looked += LOOK_MS;
+        if (looked <= OWN_VOICE_MS) {
+          own = Math.max(own, rms * 0.6);
+          return;
         }
-      }, 50);
+        if (rms < Math.max(opts.floor, own * 2.5)) {
+          own = own * 0.95 + rms * 0.05;
+          voiced = Math.max(0, voiced - 1);
+          if (voiced === 0) this.forget();
+          return;
+        }
+        // Recording starts with the first sound, or the first word would be gone.
+        this.heard ??= this.record(stream);
+        // About 200 ms: a cough or a key press is shorter.
+        if (++voiced < 4) return;
+        const { heard } = this;
+        this.heard = null;
+        this.stream = null;
+        this.stop();
+        opts.onBargeIn(heard);
+      }, LOOK_MS);
       return true;
     } catch {
       this.stop();
@@ -111,20 +126,29 @@ export class VoiceBargeInMonitor {
   }
 
   stop(): void {
-    this.running = false;
-    this.activeFrames = 0;
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-    if (this.stream) {
-      for (const t of this.stream.getTracks()) t.stop();
-      this.stream = null;
-    }
-    if (this.ctx) {
-      this.ctx.close().catch(() => {});
-      this.ctx = null;
-    }
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.forget();
+    for (const t of this.stream?.getTracks() ?? []) t.stop();
+    this.stream = null;
+    void this.ctx?.close().catch(() => {});
+    this.ctx = null;
+  }
+
+  private record(stream: MediaStream): Heard {
+    const recorder = new MediaRecorder(stream, { mimeType: audioType() });
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data.size > 0) chunks.push(ev.data);
+    };
+    recorder.start(100);
+    return { stream, recorder, chunks };
+  }
+
+  private forget(): void {
+    if (this.heard && this.heard.recorder.state !== 'inactive') this.heard.recorder.stop();
+    this.heard = null;
   }
 }
 
@@ -135,10 +159,6 @@ export interface VoiceCaptureResult {
   text: string;
   error?: string;
 }
-
-const MIC: MediaStreamConstraints = {
-  audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-};
 
 const FRAME_MS = 60;
 /** A cough or a key press is shorter than this. */
@@ -173,16 +193,20 @@ export class AudioClipRecorder {
     silenceMs?: number;
     vadThreshold?: number;
     live?: boolean;
+    /** Somebody is talking already, and this is what was heard so far. */
+    heard?: Heard;
     onLevel?: (rms: number) => void;
     onPartial?: (text: string) => void;
     onStopped?: () => void;
   }): Promise<VoiceCaptureResult> {
     const api = window.chute;
+    this.stream = opts.heard?.stream ?? null;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined' || !api?.transcribeAudio) {
+      this.cleanup();
       return { outcome: 'failed', text: '', error: 'Audio recording is not available here.' };
     }
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia(MIC);
+      this.stream ??= await navigator.mediaDevices.getUserMedia(MIC);
     } catch (err) {
       const denied = err instanceof DOMException && err.name === 'NotAllowedError';
       return {
@@ -196,15 +220,14 @@ export class AudioClipRecorder {
       return { outcome: 'cancelled', text: '' };
     }
 
-    const preferred = 'audio/webm;codecs=opus';
-    const mimeType = MediaRecorder.isTypeSupported(preferred) ? preferred : 'audio/webm';
-    const recorder = new MediaRecorder(this.stream, { mimeType });
+    const mimeType = audioType();
+    const recorder = opts.heard?.recorder ?? new MediaRecorder(this.stream, { mimeType });
     this.recorder = recorder;
-    this.chunks = [];
+    this.chunks = opts.heard?.chunks ?? [];
 
     const started = Date.now();
-    let voicedMs = 0;
-    let lastVoicedAt = 0;
+    let voicedMs = opts.heard ? MIN_VOICED_MS : 0;
+    let lastVoicedAt = opts.heard ? started : 0;
     let ambient = 0.005;
     let livePaused = opts.live === false;
     let interim: { at: number; result: Promise<SttTranscribeResult> } | undefined;
@@ -250,7 +273,7 @@ export class AudioClipRecorder {
         if (ev.data.size > 0) this.chunks.push(ev.data);
       };
       recorder.onstop = () => resolve();
-      recorder.start(100);
+      if (!opts.heard) recorder.start(100);
 
       this.ctx = new AudioContext();
       const analyser = this.ctx.createAnalyser();

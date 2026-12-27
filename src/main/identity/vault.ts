@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import { hostFrom, ItemInput, ItemView, OldPassword, Secrets, Site, VaultState } from '../../shared/identity';
+import { Person, PERSON_KEYS, PersonInput } from '../../shared/person';
 import { passwordProblem } from '../../shared/master';
 import { readCode } from './codes';
 import { newKey, newRecoveryCode, open, plainCode, SCRYPT, ScryptParams, seal, sound, unwrap, wrap } from './seal';
+import type { Mailbox } from './mail';
 import { Say } from './say';
 import { VaultFile, VaultFiles } from './vaultFile';
 
@@ -40,7 +42,7 @@ export interface Change {
 
 export const viewOf = (i: Item): ItemView => ({
   id: i.id, kind: i.kind, title: i.title, username: i.username, sites: i.sites, apps: i.apps ?? [], via: i.via,
-  hasPassword: Boolean(i.password), hasCode: Boolean(i.code), hasNotes: Boolean(i.notes), createdAt: i.createdAt, changedAt: i.changedAt,
+  hasPassword: Boolean(i.password), hasCode: Boolean(i.code), hasNotes: Boolean(i.notes), ...(i.unconfirmed && { unconfirmed: true }), createdAt: i.createdAt, changedAt: i.changedAt,
 });
 
 /** Only what an item may hold, tidied. */
@@ -55,6 +57,7 @@ function clean(raw: Partial<ItemInput>): Partial<ItemInput> {
   // Kept as written, so an export gives back what came in; but only when it works.
   if (out.code) readCode(out.code);
   if ('notes' in raw) out.notes = text(raw.notes);
+  if ('unconfirmed' in raw) out.unconfirmed = raw.unconfirmed ? true : undefined;
   if ('via' in raw) out.via = raw.via && ['google', 'apple', 'microsoft'].includes(raw.via) ? raw.via : undefined;
   if ('sites' in raw) {
     const sites = (raw.sites ?? []).flatMap((s) => {
@@ -71,6 +74,9 @@ function clean(raw: Partial<ItemInput>): Partial<ItemInput> {
 export interface Contents {
   items: Array<[id: string, version: number]>;
   made: Made[];
+  /** Not in files from before 0.8. */
+  people?: Person[];
+  mailboxes?: Mailbox[];
 }
 
 /** The logins, encrypted on disk. Lives in a process of its own; see process.ts. */
@@ -82,6 +88,10 @@ export class IdentityVault {
   /** Until it locks, so a removal can be taken back. */
   private removed = new Map<string, Item>();
   private made: Made[] = [];
+  private persons: Person[] = [];
+  private boxes: Mailbox[] = [];
+  /** What a newer Chute kept here and this one does not know. */
+  private unknown: Record<string, unknown> = {};
   private restoredFrom?: number;
   private wrong = 0;
   /** By `ticks`, which nobody can set. */
@@ -131,7 +141,7 @@ export class IdentityVault {
       if (!sound(file.master, this.params) || !sound(file.recovery, this.params)) continue;
       const key = this.attempt(file, secret);
       try {
-        ({ items: this.items, made: this.made } = this.read(file, key));
+        ({ items: this.items, made: this.made, persons: this.persons, boxes: this.boxes, unknown: this.unknown } = this.read(file, key));
       } catch (err) {
         whole ??= err as Error;
         continue;
@@ -152,6 +162,9 @@ export class IdentityVault {
     this.items = new Map();
     this.removed.clear();
     this.made = [];
+    this.persons = [];
+    this.boxes = [];
+    this.unknown = {};
     this.restoredFrom = undefined;
   }
 
@@ -253,6 +266,55 @@ export class IdentityVault {
     return this.made.filter((m) => !used.has(m.password) && this.now() - m.at < MADE_FOR);
   }
 
+  people(): Person[] {
+    this.opened();
+    return this.persons;
+  }
+
+  savePerson(raw: PersonInput, id?: string): Person {
+    const word = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : undefined);
+    const person: Person = { id: id ?? crypto.randomUUID(), label: word(raw.label) ?? word(raw.given) ?? 'Personal' };
+    for (const key of PERSON_KEYS) if (word(raw[key])) person[key] = word(raw[key]);
+    if (person.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(person.email)) throw new Say('That is not an email address.');
+    if (person.birthday && (!/^\d{4}-\d\d-\d\d$/.test(person.birthday) || Number.isNaN(Date.parse(person.birthday)))) throw new Say('That is not a date.');
+    if (id && !this.people().some((p) => p.id === id)) throw new Say('This identity no longer exists.');
+    this.keepBeside({ persons: id ? this.people().map((p) => (p.id === id ? person : p)) : [...this.people(), person] });
+    return person;
+  }
+
+  removePerson(id: string): void {
+    this.keepBeside({ persons: this.people().filter((p) => p.id !== id) });
+  }
+
+  /** With their passwords, for inside this process only. */
+  mailboxes(): Mailbox[] {
+    this.opened();
+    return this.boxes;
+  }
+
+  addMailbox(box: Omit<Mailbox, 'id'>): Mailbox {
+    const made = { ...box, id: crypto.randomUUID() };
+    this.keepBeside({ boxes: [...this.mailboxes().filter((b) => b.address.toLowerCase() !== box.address.toLowerCase()), made] });
+    return made;
+  }
+
+  removeMailbox(id: string): void {
+    this.keepBeside({ boxes: this.mailboxes().filter((b) => b.id !== id) });
+  }
+
+  /** Nothing changes in memory unless it is on disk. */
+  private keepBeside(next: { persons?: Person[]; boxes?: Mailbox[] }): void {
+    this.opened();
+    const before = { persons: this.persons, boxes: this.boxes };
+    Object.assign(this, next);
+    try {
+      this.save();
+    } catch (err) {
+      Object.assign(this, before);
+      throw err;
+    }
+  }
+
   private changed(now: Item, patch: Partial<ItemInput>): Item {
     const given = clean(patch);
     delete given.kind;
@@ -324,10 +386,10 @@ export class IdentityVault {
     throw new Say('That is not the right password.');
   }
 
-  private read(file: VaultFile, key: Buffer): { items: Map<string, Item>; made: Made[] } {
-    const { items: contents, made } = JSON.parse(open(key, file.contents, `contents:${file.savedAt}`).toString()) as Contents;
+  private read(file: VaultFile, key: Buffer): { items: Map<string, Item>; made: Made[]; persons: Person[]; boxes: Mailbox[]; unknown: Record<string, unknown> } {
+    const { items: contents, made, people = [], mailboxes = [], ...unknown } = JSON.parse(open(key, file.contents, `contents:${file.savedAt}`).toString()) as Contents;
     if (contents.length !== Object.keys(file.items).length) throw new Error('Items are missing');
-    return { items: new Map(contents.map(([id, version]) => [id, JSON.parse(open(key, file.items[id] ?? '', boundTo(id, version)).toString()) as Item])), made };
+    return { items: new Map(contents.map(([id, version]) => [id, JSON.parse(open(key, file.items[id] ?? '', boundTo(id, version)).toString()) as Item])), made, persons: people, boxes: mailboxes, unknown };
   }
 
   /** Nothing changes in memory unless it is on disk. */
@@ -350,7 +412,7 @@ export class IdentityVault {
     const known = new Map([...this.items.values()].map((i) => [i.id, i]));
     const items: Record<string, string> = {};
     for (const i of known.values()) items[i.id] = seal(key, JSON.stringify(i), boundTo(i.id, i.version));
-    const contents = seal(key, JSON.stringify({ items: [...known.values()].map((i) => [i.id, i.version]), made: this.made } satisfies Contents), `contents:${savedAt}`);
+    const contents = seal(key, JSON.stringify({ ...this.unknown, items: [...known.values()].map((i) => [i.id, i.version]), made: this.made, people: this.persons, mailboxes: this.boxes } satisfies Contents), `contents:${savedAt}`);
     const next: VaultFile = { ...file, savedAt, contents, items };
     this.files.write(next, { rotate, aside: this.restoredFrom !== undefined });
     this.file = next;

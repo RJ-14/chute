@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { describeAction } from '../../shared/describe';
-import { ChuteSkill, MemoryCategory, MemoryItem, ProviderId, SessionRecord } from '../../shared/types';
+import { describeAction, lasted } from '../../shared/describe';
+import { ChuteSkill, LearnedTask, MemoryCategory, MemoryItem, ProviderId, SessionRecord } from '../../shared/types';
 import { FailoverChainPanel } from '../components/FailoverChainPanel';
 import { LocalModelsPanel } from '../components/LocalModelsPanel';
 import { McpPanel } from '../components/McpPanel';
@@ -285,6 +285,27 @@ const NewFact: React.FC = () => {
 };
 
 function known(s: Store): Subject {
+  const learned = (t: LearnedTask): Stop => ({
+    id: t.id,
+    title: t.goal,
+    note: `${t.steps.length} ${t.steps.length === 1 ? 'step' : 'steps'}`,
+    words: t.steps.join(' '),
+    body: (
+      <div className="space-y-3">
+        <ol className="list-decimal space-y-1 pl-5 text-sm">
+          {t.steps.map((step, i) => (
+            <li key={i} className="break-words">{step}</li>
+          ))}
+        </ol>
+        <p className="text-[13px] text-slate-400">
+          {t.runs > 1 ? `It took ${lasted(t.firstMs)} the first time, ${lasted(t.lastMs)} the last time.` : `It took ${lasted(t.firstMs)}. The next time Chute starts from these steps.`} Kept on this computer; a model gets them when you ask for this or something like it.
+        </p>
+        <button type="button" className="btn" onClick={() => void s.forgetLearned(t.id)}>
+          Forget this
+        </button>
+      </div>
+    ),
+  });
   const fact = (m: MemoryItem): Stop => ({
     id: m.id,
     title: m.content,
@@ -310,6 +331,7 @@ function known(s: Store): Subject {
     stops: [
       ...(general.length ? [about('general', 'You and your work', general)] : []),
       ...apps.map((app) => about(`app:${app}`, app, s.memories.filter((m) => m.appScope === app))),
+      ...(s.learnedTasks.length ? [{ id: 'learned', title: 'Tasks it learned', note: 'Only the steps that worked', items: s.learnedTasks.map(learned) }] : []),
       ...answerStops(s),
       { id: 'add', title: 'Add something', note: 'Or just say “remember that…”', body: <NewFact /> },
     ],
@@ -484,7 +506,7 @@ function computer(s: Store): Subject {
 export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Subject {
   const s = useChuteStore();
   const [keyFor, setKeyFor] = useState<ProviderId | undefined>();
-  const { refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp, loadAnswers } = s;
+  const { refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp, loadAnswers, loadLearned } = s;
   useEffect(() => {
     if (panel === 'thinking') void refreshLocalModels();
     if (panel === 'computer') {
@@ -492,8 +514,11 @@ export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Su
       void refreshNerdStats();
     }
     if (panel === 'tools') void refreshMcp();
-    if (panel === 'known') void loadAnswers();
-  }, [panel, loadAnswers, refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp]);
+    if (panel === 'known') {
+      void loadAnswers();
+      void loadLearned();
+    }
+  }, [panel, loadAnswers, loadLearned, refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp]);
 
   switch (panel) {
     case 'did':

@@ -441,9 +441,6 @@ export const VoiceTtsPanel: React.FC<VoiceTtsPanelProps> = ({
           <div className="space-y-0.5 px-1">
             <div className="flex items-center justify-between text-xs text-slate-300">
               <span>Microphone sensitivity</span>
-              <span className="font-mono text-emerald-300">
-                {(settings.voiceVadSensitivity ?? 0.045).toFixed(3)}
-              </span>
             </div>
             <input
               type="range"
@@ -451,9 +448,14 @@ export const VoiceTtsPanel: React.FC<VoiceTtsPanelProps> = ({
               max="0.12"
               step="0.005"
               value={settings.voiceVadSensitivity ?? 0.045}
+              aria-label="Microphone sensitivity"
               onChange={(e) => onUpdateSettings({ voiceVadSensitivity: parseFloat(e.target.value) })}
               className="w-full accent-sky-500"
             />
+            <div className="flex justify-between text-xs text-slate-400">
+              <span>Only a loud voice</span>
+              <span>Also a soft voice</span>
+            </div>
           </div>
         )}
 

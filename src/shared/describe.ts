@@ -14,6 +14,33 @@ const host = (url: string) => {
 };
 const named = (label: string | undefined, verb: string, fallback: string) => (label ? `${verb} “${clip(label)}”` : fallback);
 
+/** "1 minute 35 seconds" */
+export function lasted(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  const part = (n: number, one: string) => (n ? `${n} ${one}${n === 1 ? '' : 's'}` : '');
+  return [part(Math.floor(s / 60), 'minute'), part(s % 60, 'second')].filter(Boolean).join(' ');
+}
+
+/** The address without who is signed in and without long codes. */
+const address = (url: string) => {
+  try {
+    const u = new URL(url);
+    u.username = u.password = u.hash = '';
+    for (const [k, v] of [...u.searchParams]) if (v.length > 40 || /token|key|auth|session|sig|code/i.test(k)) u.searchParams.delete(k);
+    return clip(u.toString(), 140);
+  } catch {
+    return clip(url, 140);
+  }
+};
+
+/** One action, exact enough to do it again. */
+export function describeStep(a: ComputerAction): string {
+  if (a.type === 'open_url' || a.type === 'fetch_url') return `${a.type === 'open_url' ? 'Open' : 'Read'} ${address(a.url)}`;
+  if (a.type === 'type') return `Type “${clip(a.text, 110)}”${a.pressEnter ? ' and press Enter' : ''}`;
+  if (a.type === 'mcp_call') return `${describeAction(a)} with ${clip(JSON.stringify(a.arguments ?? {}), 110)}`;
+  return describeAction(a);
+}
+
 /** One action as a person would say it, for the steps list, the history and saved shortcuts. */
 export function describeAction(a: ComputerAction): string {
   switch (a.type) {
@@ -59,6 +86,8 @@ export function describeAction(a: ComputerAction): string {
       return `Use ${a.toolName.replace(/[_-]+/g, ' ')}`;
     case 'automate':
       return 'Plan something for later';
+    case 'sign_up':
+      return 'Make an account';
     case 'sign_in':
       return 'Sign in';
     case 'power':

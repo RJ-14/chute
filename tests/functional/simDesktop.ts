@@ -24,6 +24,7 @@ export interface SimControl {
   onEnter?: (d: SimDesktop, value: string) => void;
   /** The field hides what is typed. */
   password?: boolean;
+  checked?: boolean;
   /** After each character. */
   onInput?: (d: SimDesktop, value: string) => void;
 }
@@ -36,6 +37,7 @@ export interface SimWindow {
   frame?: string;
   publisher?: string;
   disagree?: boolean;
+  blank?: boolean;
   controls: SimControl[];
 }
 
@@ -73,6 +75,15 @@ export class SimDesktop implements OSDriver {
     setTimeout(() => Object.assign(this.front, next), ms);
   }
 
+  private slow: Array<{ next: Partial<SimWindow>; looks: number }> = [];
+  /** A slow page: there after Chute has waited this many times, on a fast and on a slow computer. */
+  navigateAfter(next: Partial<SimWindow>, looks: number): void {
+    this.slow.push({ next, looks });
+  }
+  waited(): void {
+    for (const s of this.slow) if (--s.looks === 0) Object.assign(this.front, s.next);
+  }
+
   getCapabilities() {
     return {
       platform: this.platform,
@@ -92,6 +103,7 @@ export class SimDesktop implements OSDriver {
       bounds: { x: c.x, y: c.y, width: c.width ?? 100, height: c.height ?? 30 },
       value: c.password ? undefined : c.value,
       enabled: c.enabled !== false,
+      ...(c.role === 'CheckBox' && { checked: Boolean(c.checked) }),
       focused: this.focused === c,
     };
   }
@@ -124,12 +136,15 @@ export class SimDesktop implements OSDriver {
 
   async identify(): Promise<FocusIdentity | null> {
     if (this.chuteInFront) return null;
-    const { app, url, frame, publisher, disagree, controls } = this.front;
+    const { app, frame, publisher, disagree, blank } = this.front;
+    // Between two pages a browser has none for a moment.
+    const url = blank ? '' : this.front.url;
+    const controls = blank ? [] : this.front.controls;
     return {
-      app: { name: app, id: app.toLowerCase(), publisher: publisher ?? (url ? 'Google LLC' : undefined), browser: url !== undefined },
-      ...(url && { page: { top: url, frame: frame ?? url } }),
+      app: { name: app, id: app.toLowerCase(), publisher: publisher ?? (url !== undefined ? 'Google LLC' : undefined), browser: url !== undefined },
+      ...(url !== undefined && { page: { top: url, frame: frame ?? url } }),
       ...(disagree && { disagree }),
-      fields: controls.filter((c) => c.role === 'Edit').map((c): IdentityField => ({
+      fields: controls.filter((c) => c.role === 'Edit' || c.role === 'ComboBox').map((c): IdentityField => ({
         ref: c.id, kind: c.password ? 'password' : 'text', name: c.name, empty: !c.value, focused: this.focused === c, bounds: { x: c.x, y: c.y, width: c.width ?? 100, height: c.height ?? 30 },
       })),
     };
@@ -178,6 +193,7 @@ export class SimDesktop implements OSDriver {
           return;
         }
         this.focused = hit;
+        if (hit.role === 'CheckBox') hit.checked = !hit.checked;
         hit.onClick?.(this);
         return;
       }

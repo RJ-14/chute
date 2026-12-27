@@ -513,6 +513,11 @@
   outline: 2px solid #7ea2ff;
 }
 
+[data-rest]:not(:hover) *,
+[data-rest]:not(:hover) {
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chute-aura,
   .chute-cursor,

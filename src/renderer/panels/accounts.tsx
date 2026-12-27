@@ -4,6 +4,7 @@ import { useChuteStore } from '../store/useChuteStore';
 import type { Stop } from './Descent';
 import { NewMaster, Problem, RecoveryCode, SecretInput } from './VaultGate';
 import { MoveLogins } from './MoveLogins';
+import { Mailboxes, People } from './people';
 import { ask, backTo, useSecret, useWork } from './vault';
 
 type Store = ReturnType<typeof useChuteStore.getState>;
@@ -306,6 +307,14 @@ const Detail: React.FC<{ item: ItemView }> = ({ item }) => {
           </button>
         </div>
       )}
+      {item.unconfirmed && (
+        <p className="text-[13px] text-amber-300">
+          Chute made this during a sign-up, and does not know whether the account is there.{' '}
+          <button type="button" className="phrase" disabled={busy} onClick={() => void run(async () => { await ask({ do: 'change', id: item.id, patch: { unconfirmed: undefined } }); await refreshAccounts(); })}>
+            It works
+          </button>
+        </p>
+      )}
       <p className="text-[13px] text-slate-400">{`Changed on ${date(item.changedAt)}.`}</p>
     </div>
   );
@@ -494,7 +503,7 @@ const MadeLately: React.FC = () => {
 const itemStop = (s: Store) => (i: ItemView): Stop => ({
   id: i.id,
   title: i.title,
-  note: i.username ?? i.sites[0]?.host,
+  note: i.unconfirmed ? 'Not confirmed yet' : (i.username ?? i.sites[0]?.host),
   words: [i.username, ...i.sites.map((x) => x.host)].filter(Boolean).join(' '),
   problem: Boolean(s.attention[i.id]?.leaks),
   body: <Detail key={i.id} item={i} />,
@@ -513,6 +522,8 @@ export function accountStops(s: Store): Stop[] {
     ...(notes.length ? [{ id: 'notes', title: 'Notes', note: plural(notes.length, 'note'), items: notes.map(itemStop(s)) }] : []),
     { id: 'add', title: 'Add a login', words: 'new', body: <Add kind="login" /> },
     { id: 'add-note', title: 'Add a note', words: 'new secure', body: <Add kind="note" /> },
+    { id: 'people', title: 'Identities', note: 'For making accounts', words: 'sign up profile personal work name address phone birthday identiteit profiel aanmelden', body: <People /> },
+    { id: 'mailboxes', title: 'Mailboxes', note: 'For confirming accounts', words: 'email mail imap code link confirm app password', body: <Mailboxes /> },
     ...(logins.length ? [{ id: 'attention', title: 'Needs attention', note: wrong ? plural(wrong, 'password') : 'Nothing found', words: 'weak reused leaks', body: <Attention /> }] : []),
     ...(s.made.length ? [{ id: 'made', title: 'Passwords not in a login', note: plural(s.made.length, 'password'), words: 'made lately generated', body: <MadeLately /> }] : []),
     { id: 'move', title: 'Move logins', note: 'In from another manager, or out of Chute', words: 'import export backup importeren exporteren csv chrome edge firefox safari apple passwords 1password bitwarden lastpass dashlane keepass proton pass', body: <MoveLogins /> },

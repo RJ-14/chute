@@ -5,6 +5,7 @@ import { AgentQuestion, SignInAsk } from '../../shared/types';
 import { NewMaster, Problem, RecoveryCode, SecretInput } from '../panels/VaultGate';
 import { ask, backTo, useOnScreen, useWork } from '../panels/vault';
 import { useChuteStore } from '../store/useChuteStore';
+import { CorrectCard, ExtraCard, ShareCard, SignUpCard } from './SignUpCards';
 
 type Answer = (value: string) => void;
 type Of<S extends SignInAsk['step']> = Extract<SignInAsk, { step: S }>;
@@ -144,6 +145,14 @@ const Body: React.FC<{ about: SignInAsk; answer: Answer }> = ({ about, answer })
       return <MakeVault answer={answer} />;
     case 'add':
       return <AddLogin about={about} answer={answer} />;
+    case 'signup':
+      return <SignUpCard about={about} answer={answer} />;
+    case 'share':
+      return <ShareCard about={about} answer={answer} />;
+    case 'extra':
+      return <ExtraCard about={about} answer={answer} />;
+    case 'correct':
+      return <CorrectCard about={about} answer={answer} />;
     case 'yours':
       return (
         <>
@@ -177,7 +186,7 @@ export const SignInCard: React.FC<{ question: AgentQuestion; onAnswer: (id: stri
     return () => window.removeEventListener('keydown', onKeyDown);
   });
   return (
-    <div role="dialog" aria-label="Signing in" className="chute-card no-drag chute-question-fade space-y-3">
+    <div role="dialog" aria-label={['signup', 'share', 'extra', 'correct'].includes(about.step) ? 'Making an account' : 'Signing in'} className="chute-card no-drag chute-question-fade space-y-3">
       <div>
         <p className="text-[17px] leading-snug">{question.question}</p>
         {about.note && <p className="pt-1 text-[13px] text-amber-300">{about.note}</p>}
