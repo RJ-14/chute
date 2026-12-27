@@ -1,4 +1,4 @@
-import type { FilterShape } from '../../../shared/micFilters';
+import { BROWSER_NOISE, FilterShape } from '../../../shared/micFilters';
 import { Biquad } from './biquad';
 import { Denoise } from './denoise';
 
@@ -8,8 +8,6 @@ const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(
 
 /** How loud a voice leaves here. */
 const TARGET = -20;
-/** Below this the browser does it alone; above it, noise is also taken out here. */
-const OWN_NOISE = 0.4;
 const HOLD_BLOCKS = 30;
 
 /** The sound processing of one filter. Knows nothing about browsers, so it can be tested and used on recordings. */
@@ -78,7 +76,7 @@ export class MicDsp {
 
   private work(): void {
     const { heard, ready, later, numbers: n, block } = this;
-    const strength = clamp((n.noise - OWN_NOISE) / (1 - OWN_NOISE), 0, 1);
+    const strength = clamp((n.noise - BROWSER_NOISE) / (1 - BROWSER_NOISE), 0, 1);
     let sum = 0;
     for (let i = 0; i < block; i++) {
       let x = n.rumble > 0 ? this.low.next(heard[i]) : heard[i];

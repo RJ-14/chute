@@ -1,3 +1,6 @@
+/** Up to here the browser takes out noise, above it we do. Both together cost words: a speech engine got 15% wrong with a fan on, instead of 11%. */
+export const BROWSER_NOISE = 0.4;
+
 /** How the sound of a microphone is changed before anybody listens to it. */
 export interface FilterShape {
   /** Takes out what the loudspeaker plays. */
@@ -44,8 +47,8 @@ export const BUILT_IN: MicFilter[] = [
   { id: 'none', name: 'No processing', note: 'The bare microphone, also without echo removal. For a good microphone, or sound that is already processed.', shape: 'none' },
   { id: 'standard', name: 'Standard', note: 'Takes out echo and noise and keeps the volume steady. Good in most rooms.', shape: 'standard' },
   { id: 'clear', name: 'Clear voice', note: 'For a dull or booming microphone. Less rumble, clearer words.', shape: like({ rumble: 90, clarity: 0.7, hiss: 0.3, noise: 0.3, evenness: 0.4 }) },
-  { id: 'close', name: 'Close by', note: 'For others or a television further away. What is softer than you is turned down.', shape: like({ rumble: 100, clarity: 0.2, background: 0.9, noise: 0.3, evenness: 0.2 }) },
-  { id: 'noisy', name: 'Noisy room', note: 'For a fan, a keyboard or the street. Strong noise removal.', shape: like({ rumble: 140, clarity: 0.4, hiss: 0.2, background: 0.3, noise: 1, evenness: 0.2 }) },
+  { id: 'close', name: 'Close by', note: 'For others or a television further away. What is softer than you is turned down.', shape: like({ rumble: 100, background: 0.9 }) },
+  { id: 'noisy', name: 'Noisy room', note: 'For a fan, a keyboard or the street. Strong noise removal.', shape: like({ rumble: 140, clarity: 0.2, hiss: 0.2, noise: 1 }) },
   { id: 'soft', name: 'Soft voice', note: 'For talking softly, or from a distance. Louder, without losing soft words.', shape: like({ rumble: 80, clarity: 0.4, noise: 0.3, evenness: 0.8, volume: 4 }) },
   { id: 'room', name: 'Whole room', note: 'For several people around one microphone. Keeps everything, and evens out near and far.', shape: like({ rumble: 60, clarity: 0.2, evenness: 1, volume: 2 }) },
 ];

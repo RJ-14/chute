@@ -1,4 +1,4 @@
-import { filterFor, MicFilter, MicSettings, STANDARD } from '../../shared/micFilters';
+import { BROWSER_NOISE, filterFor, MicFilter, MicSettings, STANDARD } from '../../shared/micFilters';
 import type { WorkletOptions } from './filter/micWorklet';
 import workletUrl from './filter/micWorklet.ts?worker&url';
 
@@ -21,7 +21,7 @@ function wishes({ shape }: MicFilter): MediaTrackConstraints {
   if (shape === 'none') return { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
   if (shape === 'standard') return { echoCancellation: ECHO, noiseSuppression: true, autoGainControl: true };
   // The volume of the browser turns a television up between two sentences; ours waits for the user.
-  return { echoCancellation: shape.echo && ECHO, noiseSuppression: shape.noise > 0, autoGainControl: false };
+  return { echoCancellation: shape.echo && ECHO, noiseSuppression: shape.noise > 0 && shape.noise <= BROWSER_NOISE, autoGainControl: false };
 }
 
 /** How loud the user was, for each microphone, so a filter knows from the first word. */

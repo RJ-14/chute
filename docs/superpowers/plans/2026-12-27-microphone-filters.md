@@ -79,7 +79,7 @@ In this order: low cut, noise removal by spectrum, gate with 10 ms ahead, clarit
 ### Task 5: Measuring
 
 - [x] Run `MicDsp` on the public Dutch and English recordings with television, fan noise and soft speech: what is left of each, and whether the voice stays the same person.
-- [ ] With a speech engine on this computer: the share of wrong words for each filter in the room it is for, against Standard. Needs a download, so the user is asked first. A filter that makes words worse there is changed or left out.
+- [x] With a speech engine on this computer: the share of wrong words for each filter in the room it is for, against Standard. Needs a download, so the user is asked first. A filter that makes words worse there is changed or left out.
 
 ### Task 6: In the app
 
@@ -99,6 +99,26 @@ In this order: low cut, noise removal by spectrum, gate with 10 ms ahead, clarit
 
 - In a quiet room no filter turned down more than 3% of the speech of any reader; when talking very softly, 4%.
 - "Close by" needs the user to be clearly louder than the television, as expected of something that goes by loudness.
-- "Noisy room" changes the voice the most. Whether a speech engine gets more or fewer words right with it is not measured yet.
+- "Noisy room" changes the voice the most, and was changed after counting words, below.
 - 0.5% of a processor core, 20 to 41 ms late, 3 to 13 ms to start.
 - In the packaged app on the Mac, with a recording as the microphone, all seven filters recorded and played back. Not tried: a real microphone, Windows, Linux.
+
+### Wrong words, 2026-12-28
+
+22 clips, 545 words, 12 Dutch and 10 English readers, recorded in real time through the browser's own microphone path and written out by Whisper large-v3-turbo. Mostly old Dutch books, so the numbers are high; only the differences count.
+
+| Room | No processing | Standard | Clear voice | Close by | Noisy room | Soft voice | Whole room |
+|---|---|---|---|---|---|---|---|
+| Quiet | 6.6% | 7.0% | 7.2% | 7.0% | 6.8% | 7.2% | 7.0% |
+| Television 15 dB softer | 10.1% | 11.0% | 10.5% | **8.3%** | 10.1% | 14.3% | 11.9% |
+| Television 10 dB softer | 9.0% | 17.1% | 13.2% | **12.5%** | 13.2% | 17.4% | 17.4% |
+| Fan 10 dB softer | 7.7% | 8.6% | 9.0% | 9.5% | **9.2%** | 8.4% | 8.6% |
+| Fan 3 dB softer | 12.1% | 12.8% | | | **14.9%** | | |
+| Talking at -52 dB | 6.4% | 7.0% | 7.5% | 7.0% | 6.6% | **6.8%** | 6.8% |
+
+Bold: the filter that is meant for that room, as it was first built. Then changed:
+
+- **Noise was taken out twice**, by the browser and by us. Now only one of them does it. "Noisy room", also without its gate and evening out: 14.9% became 11.0% with the loud fan, against 12.8% for Standard (difference with Standard between 0.3 and 3.8 points).
+- **"Close by" without noise removal and evening out:** 12.5% became 10.1% with the television 10 dB softer, against 17.1% for Standard (between 0.6 and 14.7 points). Not counted again with the softer television.
+- **The bare microphone did well everywhere.** The automatic volume of the browser turns a television up between sentences, which is what makes Standard weak there. It stays the start, because these recordings have no echo of Chute's own voice in them.
+- "Soft voice" and "Whole room" make a television worse, as they lift what is soft. They are not meant for that. "Whole room" was not tried with several people.

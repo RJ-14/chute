@@ -86,7 +86,7 @@ describe('opening the microphone', () => {
 
   it('a filter gives its own sound, and everything closes with it', async () => {
     const mic = await openMicrophone(choose('close'));
-    expect(opened[0].wishes).toEqual({ echoCancellation: true, noiseSuppression: true, autoGainControl: false });
+    expect(opened[0].wishes).toEqual({ echoCancellation: true, noiseSuppression: false, autoGainControl: false });
     expect(mic.stream).toMatchObject({ filtered: true });
     expect(nodes[0].options.processorOptions).toEqual({ shape: BUILT_IN[3].shape, voice: undefined });
     mic.close();
@@ -96,6 +96,14 @@ describe('opening the microphone', () => {
     nodes[0].port.onmessage!({ data: -31 });
     await openMicrophone(choose('close'));
     expect(nodes[1].options.processorOptions).toMatchObject({ voice: -31 });
+  });
+
+  it('never has noise taken out twice', async () => {
+    for (const [id, browser] of [['clear', true], ['noisy', false], ['room', false]] as const) {
+      opened.length = 0;
+      await openMicrophone(choose(id));
+      expect([id, opened[0].wishes.noiseSuppression]).toEqual([id, browser]);
+    }
   });
 
   it('follows the microphone in use', async () => {
