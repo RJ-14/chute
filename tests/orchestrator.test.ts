@@ -6,12 +6,17 @@ import { AIProviderRegistry } from '../src/main/ai/providers';
 import { SessionOrchestrator } from '../src/main/engine/orchestrator';
 import { OverlayState } from '../src/shared/types';
 
+// No network: a model running on this computer (Ollama) must not answer for the built-in rules.
+const offline = (async () => {
+  throw new TypeError('fetch failed');
+}) as typeof fetch;
+
 async function setupHarness() {
   const store = new LocalStore(null);
   await store.init();
   const vault = new SecretVault(null);
   const osDriver = new DryRunDriver();
-  const providers = new AIProviderRegistry(vault, store);
+  const providers = new AIProviderRegistry(vault, store, offline);
   const overlayUpdates: OverlayState[] = [];
   const captureScreenshotBase64 = vi.fn(async () => 'ZmFrZS1pbWFnZQ==');
 

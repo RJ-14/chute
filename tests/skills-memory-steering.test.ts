@@ -9,6 +9,11 @@ import { AIProviderRegistry } from '../src/main/ai/providers';
 import { SkillManager } from '../src/main/skills/manager';
 import { SessionOrchestrator } from '../src/main/engine/orchestrator';
 
+// No network: a model running on this computer (Ollama) must not answer for the built-in rules.
+const offline = (async () => {
+  throw new TypeError('fetch failed');
+}) as typeof fetch;
+
 describe('v0.2 Pro Providers, Memory, Save Document, Skills & Live Steering', () => {
   it('registers Pro & frontier providers alongside free-tier providers', async () => {
     const store = new LocalStore(null);
@@ -32,7 +37,7 @@ describe('v0.2 Pro Providers, Memory, Save Document, Skills & Live Steering', ()
     await store.init();
     const vault = new SecretVault(null);
     const osDriver = new DryRunDriver();
-    const providers = new AIProviderRegistry(vault, store);
+    const providers = new AIProviderRegistry(vault, store, offline);
     const manager = new SkillManager(store, osDriver, providers);
 
     const skills = manager.listSkills();
