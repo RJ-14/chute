@@ -1,28 +1,49 @@
-import type { BrowserWindow, Rectangle } from 'electron';
-import { BarPosition, HudDisplayLevel } from '../shared/types';
+import type { BrowserWindow, Input, Rectangle } from 'electron';
+import { BarPosition, ChuteSize, HudDisplayLevel } from '../shared/types';
 
 /**
  * The window hugs the orb: as an orb it is this large, and as a bar the orb and the input sit in a row this high.
  * styles.css draws at 15/13 of its written sizes (--ui-scale), so 104 there is 120 here.
+ * These are for the normal size; the page is zoomed by the same scale as the window.
  */
 export const ORB_WINDOW = 120;
 export const BAR_WIDTH = 880;
+/** The bar with a panel open. */
+const PANEL_HEIGHT = 630;
 const GLIDE_MS = 460;
+
+const SCALES: Record<ChuteSize, number> = { small: 0.85, normal: 1, large: 1.2, larger: 1.45 };
+const SIZES = Object.keys(SCALES) as ChuteSize[];
+
+/** The chosen size, or less when the bar with a panel would not fit on the screen. */
+export const scaleFor = (size: ChuteSize, wa: Rectangle): number =>
+  Math.min(SCALES[size] ?? 1, Math.max(SCALES.small, Math.min(wa.width / BAR_WIDTH, wa.height / PANEL_HEIGHT)));
+
+/** The size that Ctrl or Cmd with plus, minus or zero asks for; undefined for any other key. */
+export function sizeKey(input: Pick<Input, 'type' | 'key' | 'control' | 'meta' | 'alt'>, size: ChuteSize): ChuteSize | undefined {
+  if (input.type !== 'keyDown' || input.alt || !(input.control || input.meta)) return undefined;
+  if (input.key === '0') return 'normal';
+  const step = '+='.includes(input.key) ? 1 : '-_'.includes(input.key) ? -1 : 0;
+  return step ? SIZES[between(0, SIZES.indexOf(size) + step, SIZES.length - 1)] : undefined;
+}
 
 export const isOrb = (level: HudDisplayLevel): boolean => level === 'edge-pill';
 
-/** Scaled displays can be a pixel off, so no exact comparison. */
+/** Holds for every size. Scaled displays can be a pixel off, so no exact comparison. */
 const isOrbSized = (b: Rectangle): boolean => b.width < ORB_WINDOW * 2;
 
-const homeRow = (wa: Rectangle): BarPosition => ({ x: Math.round(wa.x + (wa.width - BAR_WIDTH) / 2), y: wa.y, edge: 'top' });
+const barWidth = (scale: number): number => Math.round(BAR_WIDTH * scale);
+const orbSize = (scale: number): number => Math.round(ORB_WINDOW * scale);
+
+const homeRow = (wa: Rectangle, scale: number): BarPosition => ({ x: Math.round(wa.x + (wa.width - barWidth(scale)) / 2), y: wa.y, edge: 'top' });
 
 const between = (min: number, value: number, max: number): number => Math.max(min, Math.min(value, max));
 
 /** A display can have become smaller or have been unplugged since the position was saved. */
-const fit = (row: BarPosition, wa: Rectangle): BarPosition => ({
+const fit = (row: BarPosition, wa: Rectangle, scale: number): BarPosition => ({
   ...row,
-  x: between(wa.x, row.x, wa.x + wa.width - BAR_WIDTH),
-  y: between(wa.y, row.y, wa.y + wa.height - ORB_WINDOW),
+  x: between(wa.x, row.x, wa.x + wa.width - barWidth(scale)),
+  y: between(wa.y, row.y, wa.y + wa.height - orbSize(scale)),
 });
 
 /**
@@ -31,6 +52,7 @@ const fit = (row: BarPosition, wa: Rectangle): BarPosition => ({
  * the orb without the orb moving a pixel, and only then does it glide to its corner.
  */
 export class HudPlacement {
+  /** As the page measures it, so without the scale. */
   private barHeight = ORB_WINDOW;
   private last?: Rectangle;
   private timer?: NodeJS.Timeout;
@@ -43,14 +65,25 @@ export class HudPlacement {
     /** Where the user put the row; null as long as it was never moved. */
     private row: BarPosition | null,
     private readonly onMoved: (row: BarPosition | null) => void,
+    private scale = 1,
   ) {
     this.last = win.getBounds();
   }
 
-  static initialBounds(level: HudDisplayLevel, wa: Rectangle, saved: BarPosition | null): Rectangle {
-    if (isOrb(level)) return orbHome(wa);
-    const { x, y } = fit(saved ?? homeRow(wa), wa);
-    return { x, y, width: BAR_WIDTH, height: ORB_WINDOW };
+  static initialBounds(level: HudDisplayLevel, wa: Rectangle, saved: BarPosition | null, scale = 1): Rectangle {
+    if (isOrb(level)) return orbHome(wa, scale);
+    const { x, y } = fit(saved ?? homeRow(wa, scale), wa, scale);
+    return { x, y, width: barWidth(scale), height: orbSize(scale) };
+  }
+
+  /** Another size, in the shape and place it has now. */
+  setScale(scale: number): void {
+    this.stopGlide();
+    this.userMoved();
+    const now = this.win.getBounds();
+    const wa = this.workAreaFor(now);
+    this.scale = scale;
+    this.place(isOrbSized(now) ? orbHome(wa, scale) : this.barBounds(wa));
   }
 
   /** Resolves when the window has arrived, so the page knows when to unroll the bar. */
@@ -58,19 +91,20 @@ export class HudPlacement {
     this.stopGlide();
     const now = this.win.getBounds();
     const wa = this.workAreaFor(now);
+    const orb = orbSize(this.scale);
     if (isOrb(level)) {
       if (!isOrbSized(now)) {
         this.userMoved();
         const { x, y } = this.rowIn(wa);
-        this.place({ x, y, width: ORB_WINDOW, height: ORB_WINDOW });
+        this.place({ x, y, width: orb, height: orb });
       }
-      return this.glide(orbHome(wa));
+      return this.glide(orbHome(wa, this.scale));
     }
     if (!isOrbSized(now)) return undefined;
     // The bar may live on another display than the corner the orb is in.
-    const target = this.row ? this.workAreaFor({ ...this.row, width: BAR_WIDTH, height: ORB_WINDOW }) : wa;
+    const target = this.row ? this.workAreaFor({ ...this.row, width: barWidth(this.scale), height: orb }) : wa;
     const { x, y } = this.rowIn(target);
-    await this.glide({ x, y, width: ORB_WINDOW, height: ORB_WINDOW });
+    await this.glide({ x, y, width: orb, height: orb });
     this.place(this.barBounds(target));
     return undefined;
   }
@@ -93,7 +127,7 @@ export class HudPlacement {
     const wa = this.workAreaFor(now);
     const edge = this.row?.edge ?? 'top';
     this.last = now;
-    this.row = fit({ x: now.x, y: edge === 'top' ? now.y : now.y + now.height - ORB_WINDOW, edge }, wa);
+    this.row = fit({ x: now.x, y: edge === 'top' ? now.y : now.y + now.height - orbSize(this.scale), edge }, wa, this.scale);
     if (!this.chooseEdge()) this.onMoved(this.row);
   }
 
@@ -113,7 +147,7 @@ export class HudPlacement {
   private chooseEdge(): boolean {
     if (!this.row || this.barHeight > ORB_WINDOW) return false;
     const wa = this.workAreaFor(this.win.getBounds());
-    const edge = this.row.y + ORB_WINDOW / 2 < wa.y + wa.height / 2 ? 'top' : 'bottom';
+    const edge = this.row.y + orbSize(this.scale) / 2 < wa.y + wa.height / 2 ? 'top' : 'bottom';
     if (edge === this.row.edge) return false;
     this.row = { ...this.row, edge };
     this.onMoved(this.row);
@@ -121,14 +155,14 @@ export class HudPlacement {
   }
 
   private rowIn(wa: Rectangle): BarPosition {
-    return fit(this.row ?? homeRow(wa), wa);
+    return fit(this.row ?? homeRow(wa, this.scale), wa, this.scale);
   }
 
   private barBounds(wa: Rectangle): Rectangle {
     const { x, y, edge } = this.rowIn(wa);
-    const height = Math.min(this.barHeight, wa.height);
-    const top = edge === 'top' ? y : y + ORB_WINDOW - height;
-    return { x, y: between(wa.y, top, wa.y + wa.height - height), width: BAR_WIDTH, height };
+    const height = Math.min(Math.round(this.barHeight * this.scale), wa.height);
+    const top = edge === 'top' ? y : y + orbSize(this.scale) - height;
+    return { x, y: between(wa.y, top, wa.y + wa.height - height), width: barWidth(this.scale), height };
   }
 
   private place(bounds: Rectangle): void {
@@ -178,6 +212,7 @@ export class HudPlacement {
   }
 }
 
-function orbHome(wa: Rectangle): Rectangle {
-  return { x: wa.x + wa.width - ORB_WINDOW - 16, y: wa.y + 18, width: ORB_WINDOW, height: ORB_WINDOW };
+function orbHome(wa: Rectangle, scale: number): Rectangle {
+  const size = orbSize(scale);
+  return { x: wa.x + wa.width - size - 16, y: wa.y + 18, width: size, height: size };
 }

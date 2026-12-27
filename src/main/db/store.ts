@@ -44,6 +44,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   liveCaptionsEnabled: true,
   hudLevel: 'full',
   orbStyle: 'chute-pilot',
+  size: 'normal',
   autoOrbMode: false,
   barPosition: null,
   ttsProvider: 'edge-neural',

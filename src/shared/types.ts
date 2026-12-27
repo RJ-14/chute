@@ -424,6 +424,8 @@ export interface BarPosition {
   edge: 'top' | 'bottom';
 }
 
+export type ChuteSize = 'small' | 'normal' | 'large' | 'larger';
+
 export type OrbStyleId =
   | 'chute-pilot'
   | 'skydive-drop'
@@ -648,6 +650,8 @@ export interface AppSettings {
   liveCaptionsEnabled: boolean;
   hudLevel: HudDisplayLevel;
   orbStyle: OrbStyleId;
+  /** How large the bar, its panels and the orb are. */
+  size: ChuteSize;
   /** Roll up into the orb during a task. */
   autoOrbMode: boolean;
   /** null: the top centre. */
