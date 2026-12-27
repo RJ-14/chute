@@ -115,9 +115,9 @@ Everything is on the [releases page](https://github.com/RJ-14/chute/releases).
 
 | | File | Good to know |
 |---|---|---|
-| **Windows** | `Chute-*-win-x64.exe` (NSIS Installer & Portable) | Windows 10/11 (x64). Uses native Win32 `EnumWindows` + `UIAutomation`. |
-| **macOS** | `Chute-*-mac-*.dmg` / `.zip` | macOS 13+. Not signed by Apple (see Gatekeeper note below). Grant **Accessibility** & **Screen Recording** permissions in System Settings. |
-| **Linux** | `Chute-*-linux-x86_64.AppImage` / `.deb` | X11 (`xdotool`) or Wayland (`ydotool`), with `python3-gi` and `gir1.2-atspi-2.0` to read what is in a window. Chute turns on the desktop's accessibility setting; restart a browser that was already open once, so that it shows its pages. |
+| **Windows** | `Chute-*-win-x64-setup.exe` or `-portable.exe` | Windows 10 or 11 (x64) |
+| **macOS** | `Chute-*-mac-*.dmg` or `.zip` | macOS 13 or later. Allow **Accessibility** and **Screen Recording** in System Settings |
+| **Linux** | `Chute-*-linux-*.AppImage` or `.deb` | X11 with `xdotool`, or Wayland with `ydotool`. `python3-gi` and `gir1.2-atspi-2.0` let it read the controls. Restart a browser that was already open once |
 
 **macOS says Chute is damaged.** It is not, but it is not signed by Apple either. Move Chute to Applications, then run this once in Terminal:
 
@@ -168,8 +168,10 @@ To let Chute click and type while you develop:
 - **Linux** needs one of these:
 
   ```bash
-  sudo apt install xdotool python3-pyatspi   # X11
-  sudo apt install ydotool python3-pyatspi   # Wayland
+  # X11
+  sudo apt install xdotool xclip x11-utils libgtk-3-bin python3-gi gir1.2-atspi-2.0
+  # Wayland
+  sudo apt install ydotool wl-clipboard libgtk-3-bin python3-gi gir1.2-atspi-2.0
   ```
 
 If your package manager skipped unpacking Electron, `pnpm dev` repairs it the first time.
