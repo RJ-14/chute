@@ -16,7 +16,7 @@
 </p>
 
 > [!WARNING]
-> **This is an early alpha (`v0.7.x-alpha`) that can move your mouse and type for you.** It starts in preview, so nothing happens until you allow it. Stay with it, keep the block on dangerous commands on, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) to stop everything. You use it at your own risk: the authors are not liable for unintended actions or lost data.
+> **This is an early alpha (`v0.7.x-alpha`) that can move your mouse and type for you.** It starts in preview, so nothing happens until you allow it. Stay with it, leave it at **Sensible** or **Safe**, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) to stop everything. You use it at your own risk: the authors are not liable for unintended actions or lost data.
 
 ## What it does
 
@@ -65,11 +65,23 @@ You do.
 
 <img src="docs/assets/asks.png" alt="Chute asks before it sends a message, and the text can be changed" width="100%" />
 
-- **It asks first.** Sending, publishing, paying and deleting need your yes, and you can change the text before it goes out.
+- **It asks first.** Unless you give it more freedom, sending, publishing, paying and deleting need your yes, and you can change the text before it goes out.
 - **It starts out only pretending.** Until you click **Preview only** in the bar, Chute shows what it would do and does nothing.
 - **It can take things back.** Undo one change or the whole task, where that is possible.
-- **It refuses some things.** Commands that wipe files and shortcuts that log you out are blocked, and it does not look at password managers and banks. You can change both.
+- **It refuses some things.** Commands that wipe files and shortcuts that log you out are blocked unless you choose **Permissive** or **God mode**, and it does not look at password managers and banks until you change that.
 - **Your keys stay yours.** They are encrypted on your computer, with Windows DPAPI, the macOS Keychain or the Linux Secret Service.
+
+You choose how free it is, in the settings under **Safety**:
+
+| Level | What Chute does |
+|---|---|
+| **Safe** | Stays out of everything you did not allow, and never pays |
+| **Sensible** (the default) | Asks once about new folders and devices, and every time before it sends, pays, deletes or runs a command in a terminal |
+| **On a leash** | Looks around freely, and asks before every change |
+| **Permissive** | Goes ahead, and only asks before paying, deleting for good, shutting down, and what the levels above block |
+| **God mode** | Asks nothing. It ends after an hour or when the computer locks, unless you choose otherwise, and never survives a restart |
+
+Make exceptions for folders, files, features, devices, apps and websites under **Permissions**, such as a folder it never touches. Your own “never” counts at every level, also in God mode. Only you can give Chute more freedom, in the settings: a model or a web page cannot. This is not a wall in the system, because a command in a terminal can reach any folder.
 
 The settings are sentences. Click the underlined words to change them, or type what you are looking for in the bar.
 
