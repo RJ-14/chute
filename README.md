@@ -29,7 +29,7 @@ Type or say what you want. Chute looks at the screen, clicks and types in your o
 - **It checks its own work.** When a task seems done, a second model looks at the screen. If you are not there yet, it says what to do next. Up to 12 steps, or as many as you set. When a click changes nothing, it tries another way.
 - **Change your mind halfway.** Click **Add a note** while it works. Enter uses it at the next step, **Change now** at once.
 - **It writes things down.** Ask it to read a page and save a summary: `.md`, `.txt` and `.json` files go to `~/Documents/Chute/`.
-- **It stays out of the way.** One bar at the top of the screen, or wherever you drag it. It rolls up into an orb, in eight styles, and comes back when it has a question. You choose how much it shows while it works.
+- **It stays out of the way.** One bar at the top of the screen, or wherever you drag it. It rolls up into an orb, in eight styles, and comes back when it has a question. You choose its size, and how much it shows while it works.
 
 You choose what it looks at, in the settings or with **`Ctrl/Cmd+Shift+M`**:
 
@@ -90,6 +90,7 @@ The settings are sentences. Click the underlined words to change them, or type w
 ## What it learns
 
 - **Explain it once.** Save a finished task under a name. Next time, saying the name is enough.
+- **It remembers what worked.** When a task worked, Chute keeps the steps, and the next time it goes without the detours. You can turn this off in the settings.
 - **Give it an app it has never seen.** Open **Skills**, then **Learn an app**: Chute looks at the app and writes a skill for it. Logic Pro, Final Cut Pro, browsers with simple games, web pages with dashboards, and reading and saving pages are already in there.
 - **Share what it learned.** Skills are JSON files you can export and import. The [Skill Hub](https://skills.chute.omnisyncfi.nl/api/skills) has those of other people, one click away, and you can add yours.
 - **It remembers what you tell it.** Preferences, facts, notes about apps and ways of working. Read and remove them under **What Chute knows**.
