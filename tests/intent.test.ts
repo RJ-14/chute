@@ -26,6 +26,9 @@ describe('settings', () => {
 
   it('words only make Chute more careful', () => {
     expect(readIntent('ask before sending', { ...now, level: 'safe' })).toMatchObject({ patch: { level: 'safe' } });
+    // “On a leash” asks before sending already, and before every change too.
+    expect(readIntent('ask before sending', { ...now, level: 'leash' })).toMatchObject({ patch: { level: 'leash' } });
+    expect(readIntent('ask before sending', { ...now, level: 'permissive' })).toMatchObject({ patch: { level: 'sensible' } });
     for (const t of ['god mode', 'turn on god mode', 'level permissive', 'permissive mode', 'stop asking']) expect(read(t).kind).toBe('task');
   });
 

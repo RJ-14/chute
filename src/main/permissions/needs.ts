@@ -3,14 +3,14 @@ import { A11ySnapshot, ComputerAction } from '../../shared/types';
 import { Need, toolFeature } from '../../shared/permissions';
 import { isBrowser } from '../../shared/rules';
 import { normalizeHotkey } from '../os/keys';
-import { isLocalHost } from '../network/addresses';
-import { pathsIn } from './paths';
+import { isLocalHost, plainHost } from '../network/addresses';
+import { documentName, pathsIn } from './paths';
 
 export interface Places {
   /** Where Chute saves its own documents. */
   documents: string;
   home: string;
-  /** Text typed since the last Enter. */
+  /** What was typed into the same field just before this, since the last Enter. */
   typed?: string;
   /** Where "open_file" would look for this. */
   resolve: (file: string) => string;
@@ -70,6 +70,47 @@ export function folderOf(screen: A11ySnapshot, home: string): { path?: string; n
   return byName(title, home);
 }
 
+/** Buttons and menus of a window, as opposed to the files in it. */
+const CONTROL = new Set(['Button', 'MenuItem', 'SplitButton', 'Hyperlink', 'TabItem', 'CheckBox', 'ComboBox', 'Edit', 'Header', 'HeaderItem', 'ScrollBar', 'ToolBar', 'Tab']);
+/** The file or folder in the list that is clicked, if it is one. */
+const itemOf = (action: ComputerAction, screen: A11ySnapshot): string | undefined => {
+  if (action.type !== 'click') return undefined;
+  const node = screen.nodes.find((n) => n.id === action.elementId);
+  return node && CONTROL.has(node.role) ? undefined : labelOf(action, screen) || undefined;
+};
+const inside = (folder: { path?: string }, name: string): { path?: string; name?: string } =>
+  folder.path ? { path: `${folder.path.replace(/[\\/]+$/, '')}${folder.path.includes('\\') ? '\\' : '/'}${name}` } : { name };
+
+/** What a text means in a field for a file name: "x.txt", "Private\\x.txt", "..\\x" or a whole path. */
+type Where = { path?: string; name?: string };
+function typedPlaces(text: string, folder: { path?: string }): Where[] {
+  const names = text.includes('"') ? [...text.matchAll(/"([^"\n]+)"/g)].map((m) => m[1]) : text.split(/\r?\n/);
+  return names.map((n) => n.trim()).filter((n) => n && n.length < 1000).flatMap((n): Where[] => {
+    if (pathsIn(n).length > 0) return [{ path: n }];
+    if (/^(shell:|::\{|[a-z][a-z0-9+.-]+:\/\/)/i.test(n)) return [];
+    if (folder.path) return [{ path: (folder.path.includes('\\') ? path.win32 : path.posix).resolve(folder.path, n) }];
+    // Without the folder only names are known; one of them may be a forbidden one.
+    return n.split(/[\\/]/).filter((part) => part && !/^\.+$/.test(part)).slice(0, 10).map((name) => ({ name }));
+  });
+}
+/** A pressed key, however it is pressed. */
+const keysOf = (action: ComputerAction) => (action.type === 'hotkey' ? normalizeHotkey(action.keys) : action.type === 'key_hold' ? normalizeHotkey([action.key]) : undefined);
+/** The whole text in the field, as far as Chute typed it. */
+export const lineOf = (action: ComputerAction, before = ''): string => (action.type === 'type' ? before + action.text : before);
+/** What is in the field after an action; `sent`: this action sends it off. */
+export function lineAfter(before: string, action: ComputerAction, terminal: boolean): string {
+  const keys = keysOf(action);
+  if (action.type === 'type') return action.pressEnter ? '' : (before + action.text).split(/\r?\n/).pop()!.slice(-4000);
+  if (keys && (keys.key === 'return' || keys.key === 'escape' || (keys.modifiers.includes('ctrl') && ['c', 'u', 'm', 'j'].includes(keys.key)))) return '';
+  // A click goes to another field, except in a terminal, which has only one.
+  return ['click', 'drag', 'open_url', 'focus_window'].includes(action.type) && !terminal ? '' : before;
+}
+/** Pasting can hold line breaks, and each one runs what stands before it. */
+export function pastes(action: ComputerAction): boolean {
+  const keys = keysOf(action);
+  return Boolean(keys && ((keys.key === 'v' && (keys.modifiers.includes('ctrl') || keys.modifiers.includes('meta'))) || (keys.key === 'insert' && keys.modifiers.includes('shift')))) || (action.type === 'click' && action.button === 'right');
+}
+
 const labelOf = (action: ComputerAction, screen: A11ySnapshot): string =>
   action.type === 'click' ? (screen.nodes.find((n) => n.id === action.elementId)?.name || action.label || '').trim() : '';
 
@@ -80,31 +121,49 @@ function filesOnScreen(action: ComputerAction, screen: A11ySnapshot, places: Pla
   const saving = !manager && SAVE_WINDOW.test(title);
   const picking = !manager && !saving && OPEN_WINDOW.test(title) && (Boolean(screen.folder) || screen.nodes.some((n) => n.role === 'Edit' && NAME_FIELD.test(n.name)));
   const label = labelOf(action, screen);
-  const keys = action.type === 'hotkey' ? normalizeHotkey(action.keys) : undefined;
+  const keys = keysOf(action);
   const main = keys && (keys.modifiers.includes('ctrl') || keys.modifiers.includes('meta'));
 
   if (manager || saving || picking) {
     const folder = folderOf(screen, places.home);
-    const typed = action.type === 'type' ? pathsIn(action.text) : [];
     const change = saving || (manager && (action.type === 'drag' || CHANGES_FILES.test(label) || Boolean(keys && ((main && ['v', 'x', 'z'].includes(keys.key)) || ['delete', 'backspace', 'f2'].includes(keys.key)))));
-    const needs = typed.map((p) => file(change, { path: p }));
+    const typed = action.type === 'type' ? typedPlaces(lineOf(action, places.typed), folder) : [];
+    const needs = typed.map((where) => file(change, where, screen.processName));
+    const item = manager ? itemOf(action, screen) : undefined;
     // Opening something inside the folder is judged as that thing.
-    if (manager && action.type === 'click' && action.button === 'double' && label) return [file(false, folder.path ? { path: `${folder.path.replace(/[\\/]+$/, '')}${folder.path.includes('\\') ? '\\' : '/'}${label}` } : { name: label }, screen.processName), ...needs];
+    if (item && action.type === 'click' && action.button === 'double') return [file(false, inside(folder, item), screen.processName)];
     // An address that is typed leads away from here, so this folder does not matter.
-    if (needs.length > 0 && !change) return needs;
+    if (needs.length > 0 && !change && action.type === 'type' && pathsIn(action.text).length > 0) return needs;
     if (action.type === 'move' || action.type === 'scroll') return [file(false, folder, screen.processName)];
-    return [file(change, folder, screen.processName), ...needs];
+    // What is chosen can be opened with Enter, or changed with a menu.
+    return [file(change, folder, screen.processName), ...(item && !CHANGES_FILES.test(item) ? [file(false, inside(folder, item), screen.processName)] : []), ...needs];
   }
   const saves = (main && keys?.key === 's') || (action.type === 'click' && SAVES.test(label));
+  if (isBrowser(screen.processName)) {
+    // A browser also opens files, from its address bar.
+    const shown = localFile(screen.activeUrl ?? '');
+    const enter = (action.type === 'type' && (action.pressEnter || /[\r\n]/.test(action.text))) || keys?.key === 'return';
+    const line = lineOf(action, places.typed).trim();
+    const asked = action.type === 'type' || enter ? localFile(line, enter) : undefined;
+    return [shown, asked].flatMap((p) => (p ? [file(false, { path: p })] : []));
+  }
   // In a browser, "Save" is a button of the page.
-  if (saves && !isBrowser(screen.processName)) return [file(true, { name: title.split(/\s+[-–—|]\s+/)[0].replace(/^[*•●]\s*/, '') || screen.processName }, screen.processName)];
+  if (saves) return [file(true, { name: title.split(/\s+[-–—|]\s+/)[0].replace(/^[*•●]\s*/, '') || screen.processName }, screen.processName)];
   return [];
+}
+
+/** The file an address in a browser stands for. Text that only looks like a path counts once Enter sends it off. */
+function localFile(address: string, sent = true): string | undefined {
+  const text = address.trim().split(/\r?\n/)[0];
+  const link = text.match(/^(?:view-source:)?(file:\/\/.+)$/i)?.[1];
+  if (link) return link.replace(/[?#].*$/, '');
+  return sent && /^([a-z]:[\\/]|\\\\[^\\]|\/(users|home|volumes|media|mnt|private|etc|tmp|var|opt|root)\/|~\/)/i.test(text) ? text : undefined;
 }
 
 const LINK = /\b(?:https?|ftp|smb|ssh|rtsp|wss?):\/\/[^\s"'<>]+/gi;
 const hostIn = (link: string): string | undefined => {
   try {
-    return new URL(link).hostname;
+    return plainHost(new URL(link).hostname);
   } catch {
     return undefined;
   }
@@ -113,7 +172,7 @@ const hostIn = (link: string): string | undefined => {
 const hostOfPath = (p: string): string | undefined => p.match(/^(?:\\\\|\/\/)([^\\/?.][^\\/]*)/)?.[1];
 
 /** The devices on the local network that an action goes to, by name or address. */
-export function hostsOf(action: ComputerAction, screen: A11ySnapshot | undefined): string[] {
+export function hostsOf(action: ComputerAction, screen: A11ySnapshot | undefined, typed = ''): string[] {
   const texts = (v: unknown, depth = 0): string[] => (typeof v === 'string' ? [v] : depth < 8 && v && typeof v === 'object' ? Object.values(v).flatMap((x) => texts(x, depth + 1)) : []);
   const found = new Set<string | undefined>();
   const read = (text: string) => {
@@ -124,7 +183,13 @@ export function hostsOf(action: ComputerAction, screen: A11ySnapshot | undefined
   if (action.type === 'open_file') read(action.path);
   if (action.type === 'mcp_call') for (const t of texts(action.arguments ?? (action as { args?: unknown }).args)) (read(t), t.length < 100 && /^[\w.-]+$/.test(t) && /\d+\.\d+\.\d+\.\d+|\.(local|lan)$/i.test(t) && found.add(t));
   if (screen && ['click', 'type', 'hotkey', 'drag'].includes(action.type)) {
-    if (action.type === 'type') read(action.text);
+    if (action.type === 'type') read(lineOf(action, typed));
+    // An address without "http://".
+    const line = lineOf(action, typed).trim();
+    if (isBrowser(screen.processName) && (action.type === 'type' || keysOf(action)?.key === 'return') && /^[\w.-]+(:\d+)?(\/\S*)?$/.test(line)) {
+      const host = hostIn(`http://${line}`);
+      if (host && (host.includes('.') || /[:/]/.test(line))) found.add(host);
+    }
     if (isBrowser(screen.processName) && screen.activeUrl) found.add(hostIn(/^[a-z][a-z0-9+.-]*:\/\//i.test(screen.activeUrl) ? screen.activeUrl : `http://${screen.activeUrl}`));
     if (FILE_MANAGER.test(screen.processName)) found.add(hostOfPath(folderOf(screen, '').path ?? ''));
   }
@@ -135,7 +200,7 @@ export function hostsOf(action: ComputerAction, screen: A11ySnapshot | undefined
 export function needsOf(action: ComputerAction, screen: A11ySnapshot | undefined, places: Places): Need[] {
   switch (action.type) {
     case 'save_document':
-      return [file(true, { path: path.join(places.documents, path.basename(action.filename)) })];
+      return [file(true, { path: path.join(places.documents, documentName(action.filename, action.format)) })];
     case 'open_file':
       return [file(false, { path: places.resolve(action.path) })];
     case 'clipboard_write':
@@ -173,9 +238,13 @@ export function needsOf(action: ComputerAction, screen: A11ySnapshot | undefined
   }
   if (!screen) return [];
   const needs: Need[] = isPhone(screen.processName) ? [device('phone')] : [];
-  const keys = action.type === 'hotkey' ? normalizeHotkey(action.keys) : undefined;
+  const keys = keysOf(action);
   const enter = (action.type === 'type' && (action.pressEnter || /[\r\n]/.test(action.text))) || (keys?.key === 'return' && keys.modifiers.length === 0);
-  if (isTerminal(screen.processName, screen.windowTitle)) return enter ? [...needs, feature('terminal')] : needs;
+  if (isTerminal(screen.processName, screen.windowTitle)) {
+    // Ctrl+M and Ctrl+J are Enter there too.
+    const runs = enter || pastes(action) || (keys && (keys.key === 'return' || (keys.modifiers.includes('ctrl') && ['m', 'j'].includes(keys.key))));
+    return runs ? [...needs, feature('terminal')] : needs;
+  }
   const label = labelOf(action, screen);
   if ((action.type === 'click' && PRINT.test(label) && (PRINT_WINDOW.test(screen.windowTitle) || screen.nodes.some((n) => /^(printer|copies|exemplaren|aantal)\b/i.test(n.name)))) || (enter && PRINT_WINDOW.test(screen.windowTitle))) needs.push(device('printer'));
   if (action.type === 'click' && CAMERA.test(label)) needs.push(device('camera'));

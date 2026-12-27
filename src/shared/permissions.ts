@@ -10,7 +10,6 @@ export const LEVELS: Array<{ id: Level; name: string; note: string }> = [
 ];
 export const isLevel = (v: unknown): v is Level => LEVELS.some((l) => l.id === v);
 const rank = (l: Level): number => LEVELS.findIndex((x) => x.id === l);
-export const stricter = <A extends Level, B extends Level>(a: A, b: B): A | B => (rank(a) <= rank(b) ? a : b);
 
 /** `once`: asked the first time, and the answer can become a rule. */
 export type Says = 'yes' | 'once' | 'ask' | 'never';
@@ -83,14 +82,15 @@ export const DEVICES: Array<{ id: string; name: string; topic: Topic }> = [
   { id: 'phone', name: 'your phone', topic: 'open' },
 ];
 const TOOL = 'tool:';
+const FILES = 'files:';
 export const toolFeature = (serverId: string): string => TOOL + serverId;
 /** Files of an app that does not show in which folder they are. */
-export const appFiles = (app: string): string => `files:${app.toLowerCase().replace(/\.exe$/, '')}`;
+export const appFiles = (app: string): string => `${FILES}${app.toLowerCase().replace(/\.exe$/, '')}`;
 
 const WINDOWS_PATH = /^([a-z]:|\\\\|\/\/)/i;
 /** Windows and Mac do not tell capitals apart; a rule about "taxes" is one about "Taxes" everywhere. */
 const plain = (path: string): string => (WINDOWS_PATH.test(path) ? path.replace(/\//g, '\\') : path).replace(/(?<=.)[\\/]+$/, '').normalize('NFC').toLowerCase();
-const within = (path: string, folder: string): boolean => {
+export const within = (path: string, folder: string): boolean => {
   const [p, f] = [plain(path), plain(folder)];
   return p === f || p.startsWith(/[\\/]$/.test(f) ? f : `${f}${f.includes('\\') || /^[a-z]:$/.test(f) ? '\\' : '/'}`);
 };
@@ -139,7 +139,7 @@ export const targetName = (r: Pick<PermissionRule, 'kind' | 'target' | 'name'>):
   r.name ?? (r.kind === 'file' ? baseName(r.target) : ([...FEATURES, ...DEVICES].find((x) => x.id === r.target)?.name ?? r.target.replace(TOOL, '')));
 
 export const answersFor = (r: Pick<PermissionRule, 'kind' | 'target'>): PermissionAnswer[] =>
-  r.kind === 'file' ? ['never', 'read', 'ask', 'yes']
+  r.kind === 'file' || r.target.startsWith(FILES) ? ['never', 'read', 'ask', 'yes']
     : r.target === 'microphone' || r.target === 'memory' ? ['never', 'yes']
       : FEATURES.find((f) => f.id === r.target)?.asks ? ['never', 'ask'] : ['never', 'ask', 'yes'];
 
@@ -147,7 +147,7 @@ export const answersFor = (r: Pick<PermissionRule, 'kind' | 'target'>): Permissi
 const DOING = new Set(['openWeb', 'power', 'automations', 'signIn', 'signUp', 'memory']);
 /** The part of the sentence that can be changed; the name of what it is about follows it. */
 export const answerWords = (r: Pick<PermissionRule, 'kind' | 'target'>, answer: PermissionAnswer): string => {
-  if (r.kind === 'file') return { never: 'never touches', read: 'may only open', ask: 'asks before using', yes: 'may open and change' }[answer];
+  if (r.kind === 'file' || r.target.startsWith(FILES)) return { never: 'never touches', read: 'may only open', ask: 'asks before using', yes: 'may open and change' }[answer];
   if (DOING.has(r.target)) return { never: 'has no permission for', read: 'has permission for', ask: 'asks before', yes: 'has permission for' }[answer];
   return { never: 'never uses', read: 'may use', ask: 'asks before using', yes: 'may use' }[answer];
 };

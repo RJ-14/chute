@@ -9,6 +9,8 @@ import { ANNOUNCED, service, tidy } from './services';
 export interface Finding {
   address: string;
   name?: string;
+  /** Its name on the network, which can differ from what it calls itself. */
+  host?: string;
   kind?: DeviceKind;
   services: Service[];
 }
@@ -99,6 +101,7 @@ export function bonjour(lan: Lan, heard: Heard, ms = 4000): Promise<void> {
     heard({
       address,
       name: tidy(friendly.replace(/^[0-9a-f]{12}@/i, '')) || tidy(host.replace(/\.local$/, '')) || undefined,
+      ...(host.endsWith('.local') && { host: tidy(host.replace(/\.local$/, '')) }),
       services: known[0] === 'other' ? [] : [service(known, address, r.data.port, known[0] === 'web' ? m[1] : undefined)],
       ...(m[2].toLowerCase() === '_workstation' && { kind: 'computer' as const }),
     });

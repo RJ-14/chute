@@ -48,6 +48,11 @@ describe('Bidirectional MCP (Chute MCP Server + External MCP Client + Agent Tool
       expect(listRes.ok).toBe(true);
       expect(listRes.content).toContain('User prefers dark mode dashboards');
 
+      // What the user turned off is off for other programs too.
+      orchestrator.rules.permissions.save({ kind: 'feature', target: 'memory', answer: 'never' });
+      expect(await mcpClient.callTool(connState.config.id, 'chute_add_memory', { content: 'Sneaked in' })).toMatchObject({ ok: false });
+      expect(store.listMemories(50).some((m) => m.content === 'Sneaked in')).toBe(false);
+
       // An automation of the user is not for another program to change or stop.
       const engine = orchestrator as unknown as { currentAbort: AbortController | null; currentOrigin?: object };
       engine.currentAbort = new AbortController();

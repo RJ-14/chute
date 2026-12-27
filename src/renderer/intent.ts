@@ -1,7 +1,7 @@
 import { Ability, RuleInput } from '../shared/rules';
 import { acts, Draft, inSentence, stepText, triggerText } from '../shared/automation';
 import type { AppSettings } from '../shared/types';
-import { SavedLevel, stricter } from '../shared/permissions';
+import type { SavedLevel } from '../shared/permissions';
 import { readWhen } from '../shared/when';
 
 export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts' | 'network';
@@ -111,8 +111,9 @@ export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' |
     };
   }
   for (const [re, patch, label, done] of PHRASES) if (re.test(low)) {
-    // Words can make Chute more careful, never less.
-    return { kind: 'setting', patch: patch.level ? { level: stricter(settings.level, patch.level) as SavedLevel } : patch, label, done };
+    // Words can make Chute more careful, never less. Every level but Permissive already asks before sending, and "On a leash" also before every change.
+    const level: SavedLevel | undefined = patch.level === 'sensible' && settings.level !== 'permissive' ? settings.level : patch.level;
+    return { kind: 'setting', patch: level ? { level } : patch, label, done };
   }
   for (const [re, key, by, label, done] of RELATIVE) {
     if (!re.test(low)) continue;

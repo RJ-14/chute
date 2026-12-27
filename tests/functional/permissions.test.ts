@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetWireMemory } from '../../src/main/ai/wire';
 import { ALWAYS, APPROVE, CANCEL, NEVER, THIS_TASK } from '../../src/shared/approval';
-import { PermissionInput, SavedLevel } from '../../src/shared/permissions';
+import { PermissionInput, permissionSentence, SavedLevel } from '../../src/shared/permissions';
 import { AgentQuestion } from '../../src/shared/types';
 import { SimDesktop, SimWindow, startSim } from './simDesktop';
 
@@ -161,6 +161,69 @@ describe('features and apps', () => {
     expect(s.asked.map((q) => q.question)).toEqual(['May Chute click and type in Notes?']);
     expect(s.orchestrator.rules.list()[0]).toMatchObject({ target: 'Notes', ability: 'act', answer: 'yes' });
     expect(s.told()).toContain('At “Safe” Chute never pays.');
+  });
+});
+
+describe('what got past it before', () => {
+  const tax: PermissionInput = { kind: 'file', target: '', answer: 'never' };
+  it('a command is shown whole, also when it is typed in pieces or pasted', async () => {
+    const s = await start([step({ type: 'click', elementId: 'ax-0' }, { type: 'type', text: 'del ' }, { type: 'type', text: 'old.txt', pressEnter: true }), step({ type: 'clipboard_write', text: 'del new.txt\n' }, { type: 'hotkey', keys: ['ctrl', 'v'] }), done], { windows: [terminal()], replies: [APPROVE, CANCEL] });
+    await s.run();
+    expect(s.asked.map((q) => [q.question, q.context])).toEqual([['Run this command?', 'del old.txt'], ['Run this command?', 'del new.txt']]);
+  });
+  it('a command that wipes is recognized in pieces', async () => {
+    const s = await start([step({ type: 'click', elementId: 'ax-0' }, { type: 'type', text: 'rm ' }, { type: 'type', text: '-rf ~', pressEnter: true }), done], { windows: [terminal()], level: 'leash' });
+    await s.run();
+    expect([s.asked, s.desktop.find('Text Area')!.value]).toEqual([[], 'rm ']);
+    expect(s.told()).toMatch(/destructive/);
+  });
+  it('one question for a folder and the file in it', async () => {
+    const dialog: SimWindow = { app: 'Notes', title: 'Save As', folder: at('Work'), controls: [{ id: 'ax-0', role: 'Edit', name: 'File name:', x: 1, y: 1 }] };
+    const s = await start([step({ type: 'click', elementId: 'ax-0' }), step({ type: 'type', text: at('Work', 'new.txt') }), done], { windows: [dialog], replies: [ALWAYS] });
+    await s.run();
+    expect(s.asked.map((q) => q.question)).toEqual(['May Chute change files in Work?']);
+    const [ruling, ...more] = await (await start([done])).permissions.check({ type: 'type', text: at('Tax', 'b.txt') }, { platform: 'win32', processName: 'Notes', windowTitle: 'Save As', folder: at('Tax'), nodes: [], capturedAt: 0, captureDurationMs: 0 });
+    expect([ruling.detail, more]).toEqual([at('Tax', 'b.txt'), []]);
+  });
+  it('"Always" about opening in an app does not allow changes there', async () => {
+    const s = await start([done]);
+    const finder = (windowTitle: string) => ({ platform: 'darwin' as const, processName: 'Finder', windowTitle, nodes: [], capturedAt: 0, captureDurationMs: 0 });
+    const [open] = await s.permissions.check({ type: 'click', x: 1, y: 1, label: 'Q4', button: 'double' }, finder('Projects'));
+    const { always, ...rule } = open.remember!;
+    s.permissions.save({ ...rule, answer: always });
+    expect(await s.permissions.check({ type: 'click', x: 1, y: 1, label: 'Q4', button: 'double' }, finder('Projects'))).toEqual([]);
+    expect((await s.permissions.check({ type: 'click', x: 1, y: 1, label: 'Rename' }, finder('Other'))).map((r) => r.question)).toEqual(['May Chute save or change files in Finder?']);
+    expect(permissionSentence(s.permissions.list()[0])).toBe('It may only open files in Finder.');
+  });
+  it('a share of this computer that Chute does not know is refused', async () => {
+    const s = await start([done], { level: 'permissive' });
+    expect(await s.permissions.check({ type: 'open_file', path: '\\\\localhost\\Family\\a.txt' }, undefined)).toMatchObject([{ answer: 'never', reason: expect.stringContaining('normal place') }]);
+  });
+  it('a rule about one saved document counts for the name it really gets', async () => {
+    fs.writeFileSync(at('Chute', 'diary.md'), 'mine');
+    const s = await start([step({ type: 'save_document', filename: 'diary', content: 'Something else' }), done], { level: 'permissive', rules: [{ ...tax, target: at('Chute', 'diary.md') }] });
+    await s.run();
+    expect(fs.readFileSync(at('Chute', 'diary.md'), 'utf8')).toBe('mine');
+  });
+  it('a page cannot send Chute on to a device or to this computer', async () => {
+    const asked: string[] = [];
+    const real = globalThis.fetch;
+    const s = await start([step({ type: 'fetch_url', url: 'https://example.org/a' }), step({ type: 'fetch_url', url: 'https://example.org/b' }), step({ type: 'fetch_url', url: 'https://example.org/c' }), done], { level: 'permissive' });
+    const model = globalThis.fetch;
+    const to = (location: string) => new Response(null, { status: 302, headers: { location } });
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      if (!/example\.org|192\.168|localhost/.test(String(url)) || /chat|v1/.test(String(url))) return model(url, init);
+      asked.push(String(url));
+      return String(url).endsWith('/a') ? to('http://192.168.1.1/status') : String(url).endsWith('/b') ? to('http://localhost:3847/') : String(url).endsWith('/c') ? to('/d') : new Response('<p>The real page</p>');
+    }) as never;
+    try {
+      await s.run();
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(asked).toEqual(['https://example.org/a', 'https://example.org/b', 'https://example.org/c', 'https://example.org/d']);
+    expect(s.told()).toContain('leads to 192.168.1.1');
+    expect(s.told()).toContain('The real page');
   });
 });
 
