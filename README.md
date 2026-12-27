@@ -16,7 +16,7 @@
 </p>
 
 > [!WARNING]
-> **This is an early alpha (`v0.7.x-alpha`) that can move your mouse and type for you.** It starts in preview, so nothing happens until you allow it. Stay with it, keep the block on dangerous commands on, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) to stop everything. You use it at your own risk: the authors are not liable for unintended actions or lost data.
+> **This is an early alpha (`v0.7.x-alpha`) that can move your mouse and type for you.** It starts in preview, so nothing happens until you allow it. Stay with it, leave it at **Sensible** or **Safe**, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) to stop everything. You use it at your own risk: the authors are not liable for unintended actions or lost data.
 
 ## What it does
 
@@ -29,7 +29,7 @@ Type or say what you want. Chute looks at the screen, clicks and types in your o
 - **It checks its own work.** When a task seems done, a second model looks at the screen. If you are not there yet, it says what to do next. Up to 12 steps, or as many as you set. When a click changes nothing, it tries another way.
 - **Change your mind halfway.** Click **Add a note** while it works. Enter uses it at the next step, **Change now** at once.
 - **It writes things down.** Ask it to read a page and save a summary: `.md`, `.txt` and `.json` files go to `~/Documents/Chute/`.
-- **It stays out of the way.** One bar at the top of the screen, or wherever you drag it. It rolls up into an orb, in eight styles, and comes back when it has a question. You choose how much it shows while it works.
+- **It stays out of the way.** One bar at the top of the screen, or wherever you drag it. It rolls up into an orb, in eight styles, and comes back when it has a question. You choose its size, and how much it shows while it works.
 
 You choose what it looks at, in the settings or with **`Ctrl/Cmd+Shift+M`**:
 
@@ -65,11 +65,23 @@ You do.
 
 <img src="docs/assets/asks.png" alt="Chute asks before it sends a message, and the text can be changed" width="100%" />
 
-- **It asks first.** Sending, publishing, paying and deleting need your yes, and you can change the text before it goes out.
+- **It asks first.** Unless you give it more freedom, sending, publishing, paying and deleting need your yes, and you can change the text before it goes out.
 - **It starts out only pretending.** Until you click **Preview only** in the bar, Chute shows what it would do and does nothing.
 - **It can take things back.** Undo one change or the whole task, where that is possible.
-- **It refuses some things.** Commands that wipe files and shortcuts that log you out are blocked, and it does not look at password managers and banks. You can change both.
+- **It refuses some things.** Commands that wipe files and shortcuts that log you out are blocked unless you choose **Permissive** or **God mode**, and it does not look at password managers and banks until you change that.
 - **Your keys stay yours.** They are encrypted on your computer, with Windows DPAPI, the macOS Keychain or the Linux Secret Service.
+
+You choose how free it is, in the settings under **Safety**:
+
+| Level | What Chute does |
+|---|---|
+| **Safe** | Stays out of everything you did not allow, and never pays |
+| **Sensible** (the default) | Asks once about new folders and devices, and every time before it sends, pays, deletes or runs a command in a terminal |
+| **On a leash** | Looks around freely, and asks before every change |
+| **Permissive** | Goes ahead, and only asks before paying, deleting for good, shutting down, and what the levels above block |
+| **God mode** | Asks nothing. It ends after an hour or when the computer locks, unless you choose otherwise, and never survives a restart |
+
+Make exceptions for folders, files, features, devices, apps and websites under **Permissions**, such as a folder it never touches. Your own “never” counts at every level, also in God mode. Only you can give Chute more freedom, in the settings: a model or a web page cannot. This is not a wall in the system, because a command in a terminal can reach any folder.
 
 The settings are sentences. Click the underlined words to change them, or type what you are looking for in the bar.
 
@@ -90,6 +102,7 @@ The settings are sentences. Click the underlined words to change them, or type w
 ## What it learns
 
 - **Explain it once.** Save a finished task under a name. Next time, saying the name is enough.
+- **It remembers what worked.** When a task worked, Chute keeps the steps, and the next time it goes without the detours. You can turn this off in the settings.
 - **Give it an app it has never seen.** Open **Skills**, then **Learn an app**: Chute looks at the app and writes a skill for it. Logic Pro, Final Cut Pro, browsers with simple games, web pages with dashboards, and reading and saving pages are already in there.
 - **Share what it learned.** Skills are JSON files you can export and import. The [Skill Hub](https://skills.chute.omnisyncfi.nl/api/skills) has those of other people, one click away, and you can add yours.
 - **It remembers what you tell it.** Preferences, facts, notes about apps and ways of working. Read and remove them under **What Chute knows**.
