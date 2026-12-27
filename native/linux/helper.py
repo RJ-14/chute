@@ -6,9 +6,11 @@ Coordinates are physical pixels. Input goes through xdotool/ydotool from the Ele
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
+from urllib.parse import unquote
 
 try:
     import gi
@@ -95,6 +97,27 @@ def geometry(wid):
         return None
 
 
+def turn_on():
+    """Browsers only look at their start whether anybody wants their pages described. On most desktops the answer is no until a program says so."""
+    where = ("gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus", "--method")
+    if "false" in run(*where, "org.freedesktop.DBus.Properties.Get", "org.a11y.Status", "IsEnabled"):
+        run(*where, "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", "<true>")
+
+
+WOKEN = set()
+
+
+def wake(pid, win):
+    """Chromium shows nothing inside its windows before somebody asks for what only a screen reader wants to know."""
+    if pid in WOKEN:
+        return
+    try:
+        win.get_attributes()
+        WOKEN.add(pid)
+    except Exception:  # noqa: BLE001 - asked again at the next look
+        pass
+
+
 def frames():
     """Top-level accessible windows of other applications."""
     if Atspi is None:
@@ -103,14 +126,33 @@ def frames():
     for i in range(desktop.get_child_count()):
         try:
             app = desktop.get_child_at_index(i)
-            if app is None or app.get_process_id() in OWN_PIDS:
+            if app is None:
+                continue
+            pid = app.get_process_id()
+            if pid in OWN_PIDS:
                 continue
             for j in range(app.get_child_count()):
                 win = app.get_child_at_index(j)
                 if win is not None:
+                    wake(pid, win)
                     yield app, win, win.get_state_set()
         except Exception:  # noqa: BLE001 - applications disappear while we look
             continue
+
+
+def outer(window):
+    """Where a window is, with the frame around it that shows the title; the size X gives is that of the contents."""
+    box = geometry(window["id"])
+    if not box:
+        return None
+    left, right, top, bottom = (window.get("frame") or [0, 0, 0, 0])[:4]
+    return {"x": box["x"] - left, "y": box["y"] - top, "width": box["width"] + left + right, "height": box["height"] + top + bottom}
+
+
+def screen_size():
+    """All displays together; None where the desktop does not tell."""
+    size = [] if WAYLAND else run("xdotool", "getdisplaygeometry").split()
+    return {"width": int(size[0]), "height": int(size[1])} if len(size) == 2 else None
 
 
 def all_windows():
@@ -124,12 +166,11 @@ def all_windows():
     for w in x_windows():
         if w.get("minimized"):
             continue
-        box = geometry(w["id"])
+        box = outer(w)
         item = {"app": w["app"], "title": w["title"], "solid": True}
         if box:
-            # The size is that of the contents; the frame around it shows the title. A shadow is not solid.
-            left, right, top, bottom = (w.get("frame") or [0, 0, 0, 0])[:4]
-            item["bounds"] = {"x": box["x"] - left, "y": box["y"] - top, "width": box["width"] + left + right, "height": box["height"] + top + bottom}
+            item["bounds"] = box
+            # A shadow is not solid.
             item["solid"] = not w.get("shadow")
         result.append(item)
     return result
@@ -189,6 +230,90 @@ def text_value(node, limit):
         return ""
 
 
+def first_text(node, depth=0):
+    """What a row or button without a name of its own shows."""
+    if depth > 2:
+        return ""
+    for i in range(min(node.get_child_count(), 6)):
+        child = node.get_child_at_index(i)
+        if child is None:
+            continue
+        name = child.get_name() if child.get_role_name() in ("label", "static", "text", "icon", "image") else ""
+        name = name or first_text(child, depth + 1)
+        if name:
+            return name
+    return ""
+
+
+def chosen_in(node):
+    """GTK says it of the box itself, a browser of the list in it."""
+    for one in (node, node.get_child_at_index(0) if node.get_child_count() else None):
+        try:
+            name = Atspi.Selection.get_selected_child(one, 0).get_name()
+            if name:
+                return name
+        except Exception:  # noqa: BLE001 - nothing chosen here
+            continue
+    # A browser writes this character where a list is.
+    return text_value(node, 80).replace("\ufffc", "").strip()
+
+
+def number_of(node):
+    try:
+        return "%g" % Atspi.Value.get_current_value(node)
+    except Exception:  # noqa: BLE001 - has no number
+        return ""
+
+
+def open_windows(windows):
+    result = []
+    for w in windows[:15]:
+        item = {"title": w["title"] or w["app"], "processName": w["app"]}
+        # A minimized window keeps its old place, where something else is now.
+        box = None if w.get("minimized") else outer(w)
+        if box:
+            item["bounds"] = box
+        result.append(item)
+    return result
+
+
+def folder_in_dialog(window):
+    """The folder a GTK window to open or save shows: the button that is pressed, and those of the folders around it."""
+    queue, visited = [window], 0
+    while queue and visited < 400:
+        node = queue.pop(0)
+        visited += 1
+        kids = [c for c in (node.get_child_at_index(i) for i in range(min(node.get_child_count(), 100))) if c]
+        row = [(c.get_name() or "", c.get_state_set().contains(Atspi.StateType.CHECKED)) for c in kids if c.get_role_name() == "toggle button"]
+        pressed = next((i for i, (_name, on) in enumerate(row) if on), None)
+        if pressed is not None:
+            # From the inside out, up to the one for the whole disk, whose name is in the user's language.
+            names = [n for n, _on in row[pressed:]]
+            path = "/" + "/".join(reversed(names[:-1]))
+            return path if os.path.isdir(path) else names[0]
+        queue += kids
+    return ""
+
+
+def folder_of(front, window):
+    """The folder a file manager, or a window to open or save, shows. A title only gives its name, and many folders share one."""
+    try:
+        if window is not None and window.get_role_name() == "file chooser":
+            return folder_in_dialog(window)
+        place = run("xprop", "-id", front["id"], "_GTK_WINDOW_OBJECT_PATH").split(" = ")[-1].strip('"') if front else ""
+        if not place.startswith("/") or front["app"].split(".")[-1].lower() not in ("nautilus", "nemo", "caja"):
+            return ""
+        said = run("gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1",
+                   "--method", "org.freedesktop.DBus.Properties.Get", "org.freedesktop.FileManager1", "OpenWindowsWithLocations")
+        # (<{'/org/gnome/Nautilus/window/1': ['file:///home/me/Tax']}>,), with every tab of the window.
+        tabs = re.search(re.escape("'%s': [" % place) + r"(.*?)\](?:, '/|\})", said)
+        paths = {unquote(u) for u in re.findall(r"""['"]file://(/.*?)['"](?=, |$)""", tabs.group(1))} if tabs else set()
+        named = [p for p in paths if os.path.basename(p) == front["title"]]
+        return named[0] if len(named) == 1 else paths.pop() if len(paths) == 1 else ""
+    except Exception:  # noqa: BLE001 - then the title has to do
+        return ""
+
+
 def inspect(cmd):
     budget = cmd.get("budgetMs", 400) / 1000.0
     limit = int(cmd.get("limit", 90))
@@ -196,8 +321,11 @@ def inspect(cmd):
     result = {
         "windowTitle": title, "processName": name, "isForeground": foreground, "windowBounds": bounds, "nodes": [],
         "truncated": False,
-        "openWindows": [{"title": w["title"] or w["app"], "processName": w["app"]} for w in windows[:15]],
+        "openWindows": open_windows(windows),
     }
+    folder = folder_of(next((w for w in windows if w["active"]), windows[0] if windows else None), window)
+    if folder:
+        result["folder"] = folder
     if window is None:
         if Atspi is None:
             result["trusted"] = False
@@ -225,8 +353,14 @@ def inspect(cmd):
             if role and depth > 0:
                 label = node.get_name() or node.get_description() or ""
                 value = text_value(node, 80) if role == "Edit" and raw != "password text" else ""
+                if role == "ComboBox":
+                    value = chosen_in(node)[:80]
+                elif role == "Slider":
+                    value = number_of(node)
                 if not label and role == "Edit":
                     label = "Text field"
+                elif not label and role in ("ListItem", "DataItem", "Hyperlink", "Button"):
+                    label = first_text(node)
                 box = rect(node)
                 if label and box["width"] > 4 and box["height"] > 4:
                     enabled = states.contains(Atspi.StateType.SENSITIVE) or states.contains(Atspi.StateType.ENABLED)
@@ -234,7 +368,7 @@ def inspect(cmd):
                     item = {"role": role, "name": label[:120], "bounds": box, "enabled": enabled, "focused": focused}
                     if value:
                         item["value"] = value
-                    if role == "CheckBox":
+                    if role in ("CheckBox", "RadioButton"):
                         item["checked"] = states.contains(Atspi.StateType.CHECKED)
                     rank = 0 if focused else 1 if role in INTERACTIVE and enabled else 2
                     found.append((rank, len(found), item))
@@ -272,17 +406,31 @@ def fingerprint():
 
 def find_window(cmd):
     """The X11 window id to activate, or None when nothing matches."""
+    # A window often has another name than its application: "Files" is org.gnome.Nautilus.
+    known = (find_app(cmd) or {}).get("desktopId", "").lower()
     app, title = cmd.get("appName", "").lower(), cmd.get("titleContains", "").lower()
     windows = x_windows()
-    named = [w for w in windows if app and (app in w["app"].lower() or app in w["title"].lower())]
+    named = [w for w in windows if app and (app in w["app"].lower() or w["app"].lower() == known or app in w["title"].lower())]
     best = next((w for w in named if title and title in w["title"].lower()), None) or (named[0] if named else None)
     best = best or next((w for w in windows if title and title in w["title"].lower()), None)
     return {"windowId": str(int(best["id"], 16)), "title": best["title"], "processName": best["app"]} if best else None
 
 
+# What the same program is called on other systems, or in short.
+OTHER_NAMES = {"vscode": "visual studio code", "vs code": "visual studio code", "edge": "microsoft edge", "msedge": "microsoft edge", "chrome": "google chrome"}
+
+
 def find_app(cmd):
     """The .desktop entry to start for an application name."""
-    query = cmd.get("appName", "").lower()
+    query = cmd.get("appName", "").lower().strip()
+    if query in ("finder", "explorer", "file explorer", "files", "file manager"):
+        usual = run("xdg-mime", "query", "default", "inode/directory")
+        if usual.endswith(".desktop"):
+            return {"desktopId": usual[: -len(".desktop")]}
+    return find_entry(OTHER_NAMES.get(query, query)) or find_entry(query)
+
+
+def find_entry(query):
     dirs = [os.path.expanduser("~/.local/share/applications"), "/usr/local/share/applications", "/usr/share/applications",
             "/var/lib/flatpak/exports/share/applications", "/var/lib/snapd/desktop/applications"]
     hits = []
@@ -422,6 +570,25 @@ def identify(cmd):
     return result
 
 
+def password_focused():
+    """Whether what is typed now would go to a password field, also where nobody tells which program is in front."""
+    start, visited = time.monotonic(), 0
+    queue = [win for _app, win, states in frames() if states.contains(Atspi.StateType.ACTIVE)]
+    while queue and visited < 8000 and time.monotonic() - start < 2.5:
+        node = queue.pop(0)
+        visited += 1
+        try:
+            states = node.get_state_set()
+            if states.contains(Atspi.StateType.FOCUSED) and node.get_role_name() == "password text":
+                return True
+            if visited > 1 and not states.contains(Atspi.StateType.SHOWING):
+                continue
+            queue += [c for c in (node.get_child_at_index(i) for i in range(min(node.get_child_count(), 400))) if c]
+        except Exception:  # noqa: BLE001 - widgets disappear while we look
+            continue
+    return False
+
+
 def look_afresh(node):
     """What is remembered about it may be old. Before at-spi2 2.50 only everything below it can be forgotten too."""
     getattr(node, "clear_cache_single", node.clear_cache)()
@@ -493,13 +660,15 @@ def fill_secret(cmd):
 OPS = {
     "ping": lambda c: "pong", "inspect": inspect, "fingerprint": lambda c: fingerprint(), "windows": lambda c: all_windows(),
     "apps": lambda c: running_apps(), "awake": lambda c: keeps_awake(), "find_window": find_window, "find_app": find_app,
-    "identify": identify, "fill_secret": fill_secret,
+    "identify": identify, "fill_secret": fill_secret, "screen_size": lambda c: screen_size(), "password_focused": lambda c: password_focused(),
     "permissions": lambda c: {"accessibility": Atspi is not None, "screen": True, "detail": ATSPI_ERROR},
 }
 
 
 def main():
     print(json.dumps({"ready": True}), flush=True)
+    if Atspi is not None:
+        turn_on()
     for line in sys.stdin:
         reply = {"id": ""}
         try:

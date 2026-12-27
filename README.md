@@ -127,7 +127,7 @@ Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically 
 |---|---|---|
 | **Windows** | `Chute-*-win-x64.exe` (NSIS Installer & Portable) | Windows 10/11 (x64). Uses native Win32 `EnumWindows` + `UIAutomation`. |
 | **macOS** | `Chute-*-mac-*.dmg` / `.zip` | macOS 13+. Not signed by Apple (see Gatekeeper note below). Grant **Accessibility** & **Screen Recording** permissions in System Settings. |
-| **Linux** | `Chute-*-linux-x86_64.AppImage` / `.deb` | X11 (`xdotool`) or Wayland (`ydotool`) + optional `python3-pyatspi` for Accessibility Trees. |
+| **Linux** | `Chute-*-linux-x86_64.AppImage` / `.deb` | X11 (`xdotool`) or Wayland (`ydotool`), with `python3-gi` and `gir1.2-atspi-2.0` to read what is in a window. Chute turns on the desktop's accessibility setting; restart a browser that was already open once, so that it shows its pages. |
 
 > [!TIP]
 > **macOS Gatekeeper ("App is damaged and can't be opened"):** Because this experimental alpha build is not signed by Apple, macOS may flag `Chute.app` as damaged/broken on first launch. After dragging Chute to `/Applications`, clear the quarantine flag in Terminal:
@@ -151,9 +151,9 @@ Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically 
 - **Linux**:
   ```bash
   # X11
-  sudo apt install xdotool python3-pyatspi
+  sudo apt install xdotool xclip x11-utils libgtk-3-bin python3-gi gir1.2-atspi-2.0
   # Wayland (instead of xdotool)
-  sudo apt install ydotool python3-pyatspi
+  sudo apt install ydotool wl-clipboard libgtk-3-bin python3-gi gir1.2-atspi-2.0
   ```
 
 ### 2. Clone & Install

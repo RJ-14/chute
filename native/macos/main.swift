@@ -203,6 +203,37 @@ func focusedWindow(_ app: AXUIElement) -> AXUIElement? {
     element(app, kAXFocusedWindowAttribute) ?? element(app, kAXMainWindowAttribute) ?? (attr(app, kAXWindowsAttribute) as? [AXUIElement])?.first
 }
 
+/// The folder that Finder, or a window to open or save, shows, and which of those two windows it is. A title only gives a name, and many folders share one.
+func shownFolder(_ win: AXUIElement, title: String, finder: Bool) -> (folder: String, panel: String)? {
+    var root = win
+    var kind = (attr(win, "AXIdentifier") as? String) ?? ""
+    if let sheet = (attr(win, kAXChildrenAttribute) as? [AXUIElement])?.first(where: { (attr($0, kAXRoleAttribute) as? String) == "AXSheet" }) {
+        root = sheet
+        kind = (attr(sheet, "AXIdentifier") as? String) ?? ""
+    }
+    let panel = ["save-panel": "Save", "open-panel": "Open"][kind] ?? ""
+    guard finder || !panel.isEmpty else { return nil }
+    var name = panel.isEmpty ? title : "", parents: [String] = []
+    var queue = [root], head = 0
+    let start = CFAbsoluteTimeGetCurrent()
+    while head < queue.count, head < 1500, CFAbsoluteTimeGetCurrent() - start < 0.2 {
+        let el = queue[head]
+        head += 1
+        guard let info = read(el) else { continue }
+        if !panel.isEmpty, info.role == "AXPopUpButton", (attr(el, "AXIdentifier") as? String) == "where popup" { name = info.value }
+        // Finder names a file by number; the system knows where it is.
+        if info.url.hasPrefix("file:"), let file = (NSURL(string: info.url)?.filePathURL)?.standardizedFileURL {
+            let parent = file.deletingLastPathComponent().path
+            if !parents.contains(parent) { parents.append(parent) }
+        }
+        queue += info.children.prefix(200)
+    }
+    // Columns and unfolded folders show more than one. The name belongs to the one that is open.
+    let named = parents.filter { ($0 as NSString).lastPathComponent == name }
+    let path = named.count == 1 ? named[0] : parents.count == 1 ? parents[0] : ""
+    return (path.isEmpty && !panel.isEmpty ? name : path, panel)
+}
+
 func inspect(_ c: JSON) throws -> JSON {
     let budget = (num(c, "budgetMs") ?? 350) / 1000
     let limit = Int(num(c, "limit") ?? 90)
@@ -228,6 +259,11 @@ func inspect(_ c: JSON) throws -> JSON {
     if let win = focusedWindow(app), let info = read(win) {
         if !info.title.isEmpty { out["windowTitle"] = info.title }
         if let f = info.frame { out["windowBounds"] = rectJSON(f); clip = f }
+        if let shown = shownFolder(win, title: info.title, finder: target.app.bundleIdentifier == "com.apple.finder") {
+            out["folder"] = shown.folder
+            // As on other systems, where this is a window of its own.
+            if !shown.panel.isEmpty { out["windowTitle"] = shown.panel }
+        }
         queue.append((win, 0))
         // A file or template chooser can be a separate window or a sheet of this one; both end up in the walk.
     }
@@ -257,10 +293,10 @@ func inspect(_ c: JSON) throws -> JSON {
             if !role.isEmpty, !name.isEmpty, role != "Image" || !info.label.isEmpty {
                 let canAct = interactive.contains(role)
                 var node: JSON = ["role": role, "name": String(name.prefix(120)), "bounds": rectJSON(f), "enabled": info.enabled, "focused": info.focused]
-                if role == "Edit" || role == "ComboBox" || role == "CheckBox" || role == "RadioButton" || role == "Slider", !info.value.isEmpty {
+                if role == "Edit" || role == "ComboBox" || role == "Slider", !info.value.isEmpty {
                     node["value"] = String(info.value.prefix(80))
                 }
-                if role == "CheckBox" { node["checked"] = info.value == "1" }
+                if role == "CheckBox" || role == "RadioButton" { node["checked"] = info.value == "1" }
                 found.append(Found(node: node, rank: info.focused ? 0 : (canAct && info.enabled ? 1 : 2), order: found.count))
             }
         }
@@ -684,6 +720,7 @@ func appAlias(_ name: String) -> String {
     case "brave": return "Brave Browser"
     case "vscode", "vs code", "code": return "Visual Studio Code"
     case "logic": return "Logic Pro"
+    case "file explorer", "explorer", "files": return "Finder"
     default: return name
     }
 }

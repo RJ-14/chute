@@ -78,7 +78,7 @@ function filesOnScreen(action: ComputerAction, screen: A11ySnapshot, places: Pla
   const manager = FILE_MANAGER.test(screen.processName);
   const title = screen.windowTitle.trim();
   const saving = !manager && SAVE_WINDOW.test(title);
-  const picking = !manager && !saving && OPEN_WINDOW.test(title) && screen.nodes.some((n) => n.role === 'Edit' && NAME_FIELD.test(n.name));
+  const picking = !manager && !saving && OPEN_WINDOW.test(title) && (Boolean(screen.folder) || screen.nodes.some((n) => n.role === 'Edit' && NAME_FIELD.test(n.name)));
   const label = labelOf(action, screen);
   const keys = action.type === 'hotkey' ? normalizeHotkey(action.keys) : undefined;
   const main = keys && (keys.modifiers.includes('ctrl') || keys.modifiers.includes('meta'));

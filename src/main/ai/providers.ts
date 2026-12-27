@@ -563,7 +563,7 @@ function buildUserContext(req: PlanRequest): string {
     const compact = req.a11y.nodes.slice(0, 90).map((n) => {
       const c = screenToImage(n.bounds.x + n.bounds.width / 2, n.bounds.y + n.bounds.height / 2, g);
       const row: Array<string | number> = [n.id, n.role, n.name.slice(0, 60), c.x, c.y];
-      const state = [n.value && `value=${n.value.slice(0, 40)}`, n.focused && 'focused', n.enabled === false && 'disabled']
+      const state = [n.value && `value=${n.value.slice(0, 40)}`, n.checked !== undefined && (n.checked ? 'checked' : 'unchecked'), n.focused && 'focused', n.enabled === false && 'disabled']
         .filter(Boolean)
         .join(' ');
       if (state) row.push(state);

@@ -7,20 +7,22 @@ import { failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
 import { toOpenableUrl } from '../security/urls';
 import { NativeWorkerClient } from './workerClient';
 
-/** Runs a program without a shell; `stdin` is how text reaches the clipboard tools safely. */
-export type RunTool = (command: string, args: string[], stdin?: string) => Promise<string>;
+export const isWayland = (env: NodeJS.ProcessEnv = process.env): boolean => env.XDG_SESSION_TYPE === 'wayland' || (Boolean(env.WAYLAND_DISPLAY) && env.XDG_SESSION_TYPE !== 'x11');
 
-export const runTool: RunTool = (command, args, stdin) =>
+/** Runs a program without a shell; `stdin` is how text reaches the clipboard tools safely. */
+export type RunTool = (command: string, args: string[], stdin?: string, encoding?: BufferEncoding) => Promise<string>;
+
+export const runTool: RunTool = (command, args, stdin, encoding = 'utf8') =>
   new Promise((resolve, reject) => {
     // Clipboard tools fork and keep stdout open to serve pastes, so only wait for output when it is wanted.
     const child = spawn(command, args, { stdio: [stdin === undefined ? 'ignore' : 'pipe', stdin === undefined ? 'pipe' : 'ignore', 'pipe'] });
-    let out = '';
+    const out: Buffer[] = [];
     let err = '';
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error(`${command} timed out`));
     }, 10_000);
-    child.stdout?.on('data', (d: Buffer) => (out += d.toString('utf8')));
+    child.stdout?.on('data', (d: Buffer) => out.push(d));
     child.stderr?.on('data', (d: Buffer) => (err += d.toString('utf8')));
     child.on('error', (e: NodeJS.ErrnoException) => {
       clearTimeout(timer);
@@ -28,10 +30,10 @@ export const runTool: RunTool = (command, args, stdin) =>
     });
     child.on('exit', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve(out);
+      if (code === 0) resolve(Buffer.concat(out).toString(encoding));
       else reject(new Error(`${command} failed${err ? `: ${err.trim().slice(0, 160)}` : ` (code ${code})`}`));
     });
-    if (stdin !== undefined) child.stdin?.end(stdin);
+    if (stdin !== undefined) child.stdin?.end(stdin, encoding);
   });
 
 const px = (n: number) => String(Math.round(n));
@@ -43,6 +45,8 @@ const BROWSERS: Record<string, string[]> = {
   edge: ['microsoft-edge', 'microsoft-edge-stable'],
   firefox: ['firefox'],
   brave: ['brave-browser', 'brave'],
+  opera: ['opera', 'opera-stable'],
+  vivaldi: ['vivaldi', 'vivaldi-stable'],
 };
 
 /** Accessibility through native/linux/helper.py; input through xdotool (X11) or ydotool (Wayland). */
@@ -61,7 +65,7 @@ export class LinuxDriver implements OSDriver {
     private readonly run: RunTool = runTool,
     env: NodeJS.ProcessEnv = process.env,
   ) {
-    this.wayland = env.XDG_SESSION_TYPE === 'wayland' || (Boolean(env.WAYLAND_DISPLAY) && env.XDG_SESSION_TYPE !== 'x11');
+    this.wayland = isWayland(env);
     if (!this.wayland) this.identify = async () => (await this.worker.send<FocusIdentity | null>({ op: 'identify' }, 6000)) ?? null;
   }
 
@@ -112,9 +116,15 @@ export class LinuxDriver implements OSDriver {
   }
 
   private async moveTo(x: number, y: number): Promise<void> {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Missing coordinates');
     if (this.wayland) await this.run('ydotool', ['mousemove', '--absolute', '-x', px(x), '-y', px(y)]);
     else await this.run('xdotool', ['mousemove', px(x), px(y)]);
+  }
+
+  /** X11 puts a point outside the screen on its edge without a word, where something else is. */
+  private async onScreen(x: number, y: number): Promise<void> {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Missing coordinates');
+    const size = await this.worker.send<{ width: number; height: number } | null>({ op: 'screen_size' }).catch(() => null);
+    if (size && (x < -1 || y < -1 || x > size.width || y > size.height)) throw new Error(`Point (${px(x)}, ${px(y)}) is outside every display`);
   }
 
   private async press(keys: string[]): Promise<void> {
@@ -129,21 +139,27 @@ export class LinuxDriver implements OSDriver {
     else await this.run('xclip', ['-selection', 'clipboard'], text);
   }
 
-  private async readClipboard(): Promise<string | undefined> {
-    return (this.wayland ? this.run('wl-paste', ['--no-newline']) : this.run('xclip', ['-selection', 'clipboard', '-o'])).catch(
-      () => undefined,
-    );
+  /** Remembers what the user copied and returns how to put it back. These tools offer one kind at a time: files and pictures before text. */
+  private async keepClipboard(): Promise<() => Promise<unknown>> {
+    const read = (args: string[], encoding?: BufferEncoding) => (this.wayland ? this.run('wl-paste', args, undefined, encoding) : this.run('xclip', ['-selection', 'clipboard', '-o', ...args], undefined, encoding));
+    const kinds = (await read(this.wayland ? ['--list-types'] : ['-t', 'TARGETS']).catch(() => '')).split('\n').map((k) => k.trim());
+    const kind = ['x-special/gnome-copied-files', 'text/uri-list', ...(kinds.some((k) => /^(UTF8_STRING|text\/plain.*)$/.test(k)) ? [] : ['image/png'])].find((k) => kinds.includes(k));
+    if (kind) {
+      const data = await read(this.wayland ? ['--no-newline', '--type', kind] : ['-t', kind], 'latin1').catch(() => undefined);
+      if (data !== undefined) return () => (this.wayland ? this.run('wl-copy', ['--type', kind], data, 'latin1') : this.run('xclip', ['-selection', 'clipboard', '-t', kind], data, 'latin1'));
+    }
+    const text = await read(this.wayland ? ['--no-newline'] : []).catch(() => undefined);
+    return async () => (text === undefined ? undefined : this.setClipboard(text));
   }
 
   private async typeText(text: string, pressEnter?: boolean): Promise<void> {
-    const where = await this.identify?.().catch(() => null);
-    if (where?.fields?.some((f) => f.focused && f.kind === 'password')) throw new Error('This is a password field. Never type a password: use sign_in');
+    if (await this.worker.send<boolean>({ op: 'password_focused' }, 4000).catch(() => false)) throw new Error('This is a password field. Never type a password: use sign_in');
     if (text.length > 60 || /[^\x20-\x7e]/.test(text)) {
-      const saved = await this.readClipboard();
+      const restore = await this.keepClipboard();
       await this.setClipboard(text);
       await this.press(['ctrl', 'v']);
       await sleep(150);
-      if (saved !== undefined) await this.setClipboard(saved);
+      await restore();
     } else if (this.wayland) {
       await this.run('ydotool', ['type', '--key-delay', '4', '--', text]);
     } else {
@@ -204,6 +220,11 @@ export class LinuxDriver implements OSDriver {
   }
 
   async execute(action: ComputerAction): Promise<void> {
+    if (action.type === 'move' || action.type === 'click' || (action.type === 'scroll' && Number.isFinite(action.x))) await this.onScreen(action.x!, action.y!);
+    if (action.type === 'drag') {
+      await this.onScreen(action.fromX, action.fromY);
+      await this.onScreen(action.toX, action.toY);
+    }
     switch (action.type) {
       case 'move':
         await this.moveTo(action.x, action.y);

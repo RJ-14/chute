@@ -36,7 +36,7 @@ const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export function snapshotFingerprint(s?: A11ySnapshot): string {
   if (!s) return '';
-  const nodes = s.nodes.map((n) => `${n.role}:${n.name.slice(0, 32)}:${n.value ?? ''}:${n.bounds.x},${n.bounds.y}`);
+  const nodes = s.nodes.map((n) => `${n.role}:${n.name.slice(0, 32)}:${n.value ?? ''}${n.checked ? ':on' : ''}:${n.bounds.x},${n.bounds.y}`);
   return `${s.windowTitle}|${s.activeUrl ?? ''}|${nodes.join('|')}`;
 }
 

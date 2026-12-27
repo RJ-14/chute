@@ -8,6 +8,7 @@ import { Need } from '../../shared/permissions';
 import { isPhone } from '../permissions/needs';
 import { LocalStore } from '../db/store';
 import { OSDriver } from '../os/driver';
+import { tellsLock } from '../system/lock';
 import { powerCommand } from '../system/power';
 import { AutomationBook } from './book';
 import { answersFor } from './journal';
@@ -183,8 +184,8 @@ export class AutomationService {
     // Names are not checked again: someone may have been added with "Always in this automation".
     readDraft({ when: { in: 1 }, steps }, this.host.now());
     const notes: string[] = [];
-    if (trigger.kind === 'system' && (trigger.event === 'locked' || trigger.event === 'unlocked') && this.host.platform === 'linux') {
-      throw new Error('Linux does not tell Chute when the screen is locked or unlocked.');
+    if (trigger.kind === 'system' && (trigger.event === 'locked' || trigger.event === 'unlocked') && !tellsLock(this.host.platform, process.env.XDG_CURRENT_DESKTOP)) {
+      throw new Error('This Linux desktop does not tell Chute when the screen is locked or unlocked.');
     }
     if (trigger.kind === 'file') {
       const folder = homePath(trigger.folder);

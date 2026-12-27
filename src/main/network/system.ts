@@ -16,7 +16,7 @@ export interface Surroundings {
   inUse: Array<{ host: string; service: Service }>;
 }
 
-const run = (file: string, args: string[]) => new Promise<string>((resolve) => execFile(file, args, { timeout: 12_000, windowsHide: true, maxBuffer: 4e6 }, (_e, out) => resolve(String(out ?? ''))));
+const run = (file: string, args: string[]) => new Promise<string>((resolve) => execFile(file, args, { timeout: 12_000, windowsHide: true, maxBuffer: 4e6, env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (_e, out) => resolve(String(out ?? ''))));
 const hardware = (raw: string): string | undefined => {
   const mac = raw.split(/[:-]/).map((p) => p.padStart(2, '0')).join('').toLowerCase();
   return /^[0-9a-f]{12}$/.test(mac) && !/^(0{12}|f{12})$/.test(mac) && !mac.startsWith('01005e') ? mac : undefined;
@@ -52,8 +52,30 @@ async function windows(): Promise<Surroundings> {
   };
 }
 
+type InUse = Surroundings['inUse'];
+const shared = (host: string, name: string, at: string): InUse[number] => ({ host, service: { kind: 'files', name: `Shared folder ${tidy(name, 40)}`, path: at } });
+
+/** "device for Office: ipp://192.168.1.9/ipp/print", from the print system of macOS and Linux. */
+export const printersFrom = (listed: string): InUse =>
+  [...listed.matchAll(/^device for (.+?): \w+:\/\/(?:[^@/\s]*@)?(\d+\.\d+\.\d+\.\d+)/gm)].flatMap((m): InUse => (isPrivate(m[2]) ? [{ host: m[2], service: { kind: 'printer', name: tidy(m[1].replace(/_/g, ' ')) } }] : []));
+/** "Name:device" of the network that this card is on. */
+export const labelFrom = (listed: string, card?: string): string | undefined =>
+  tidy(listed.split('\n').map((l) => l.match(/^(.+):([^:]+)$/)).find((m) => m && m[2] === card)?.[1]) || undefined;
+/** Shared folders in /proc/mounts, and those that a file manager on Linux opened ("smb-share:server=nas,share=photos"). */
+export const sharesFrom = (mounts: string, opened: string[] = [], at = ''): InUse => [
+  ...mounts.split('\n').flatMap((l): InUse => {
+    const [what = '', where = '', kind = ''] = l.split(' ').map((p) => p.replace(/\\040/g, ' '));
+    const m = /^(cifs|smb3)$/.test(kind) ? what.match(/^\/\/([^/]+)\/(.+)$/) : /^nfs4?$/.test(kind) ? what.match(/^([^:]+):\/?(.*)$/) : null;
+    return m ? [shared(m[1], m[2] || where, where)] : [];
+  }),
+  ...opened.flatMap((name): InUse => {
+    const m = name.match(/^smb-share:(?:.*,)?server=([^,]+),share=([^,]+)/);
+    return m ? [shared(m[1], decodeURIComponent(m[2]), `${at}/${name}`)] : [];
+  }),
+];
+
 async function mac(): Promise<Surroundings> {
-  const [route, arp, mounted] = await Promise.all([run('/sbin/route', ['-n', 'get', 'default']), run('/usr/sbin/arp', ['-an']), run('/sbin/mount', [])]);
+  const [route, arp, mounted, printers] = await Promise.all([run('/sbin/route', ['-n', 'get', 'default']), run('/usr/sbin/arp', ['-an']), run('/sbin/mount', []), run('/usr/bin/lpstat', ['-v'])]);
   const [name, gateway] = [route.match(/interface: (\S+)/)?.[1] ?? '', route.match(/gateway: (\S+)/)?.[1] ?? ''];
   // With a VPN on, the default road is the VPN; the card itself is still there.
   const others = ['en0', 'en1', 'en2', 'en3', 'en4', 'en5'].map((n) => ({ name: n, gateway: '' }));
@@ -61,19 +83,25 @@ async function mac(): Promise<Surroundings> {
     lan: pickLan([{ name, gateway }, ...others]),
     neighbours: Object.fromEntries([...arp.matchAll(/\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-f:]+)/gi)].flatMap((m) => (hardware(m[2]) ? [[m[1], hardware(m[2])!]] : []))),
     isPublic: false,
-    inUse: [...mounted.matchAll(/^\/\/(?:[^@/]*@)?([^/]+)\/(\S+) on (.+) \(smbfs/gm)].map((m) => ({ host: m[1], service: { kind: 'files' as const, name: `Shared folder ${tidy(decodeURIComponent(m[2]), 40)}`, path: m[3] } })),
+    inUse: [...[...mounted.matchAll(/^\/\/(?:[^@/]*@)?([^/]+)\/(\S+) on (.+) \(smbfs/gm)].map((m) => shared(m[1], decodeURIComponent(m[2]), m[3])), ...printersFrom(printers)],
   };
 }
 
 async function linux(): Promise<Surroundings> {
   const read = (f: string) => fs.promises.readFile(f, 'utf8').catch(() => '');
-  const [route, arp] = await Promise.all([read('/proc/net/route'), read('/proc/net/arp')]);
+  const gvfs = `${process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.()}`}/gvfs`;
+  const [route, arp, mounts, opened, printers, nets] = await Promise.all([
+    read('/proc/net/route'), read('/proc/net/arp'), read('/proc/mounts'), fs.promises.readdir(gvfs).catch(() => []), run('lpstat', ['-v']),
+    run('nmcli', ['--terse', '--escape', 'no', '--fields', 'NAME,DEVICE', 'connection', 'show', '--active']),
+  ]);
   const routes = route.split('\n').slice(1).map((l) => l.split('\t')).filter((c) => c[1] === '00000000').sort((a, b) => Number(a[6]) - Number(b[6])).map((c) => ({ name: c[0], gateway: (c[2].match(/../g) ?? []).reverse().map((h) => parseInt(h, 16)).join('.') }));
+  const lan = pickLan(routes);
   return {
-    lan: pickLan(routes),
+    lan,
+    label: labelFrom(nets, lan?.name),
     neighbours: Object.fromEntries(arp.split('\n').slice(1).map((l) => l.split(/\s+/)).flatMap((c) => (c[3] && hardware(c[3]) ? [[c[0], hardware(c[3])!]] : []))),
     isPublic: false,
-    inUse: [],
+    inUse: [...sharesFrom(mounts, opened, gvfs), ...printersFrom(printers)],
   };
 }
 

@@ -76,6 +76,7 @@ import { Learner } from './engine/learner';
 import { TelemetryService } from './analytics/telemetry';
 import { AutoUpdaterService } from './updater/autoUpdater';
 import { SystemIntegrationService } from './system/systemIntegration';
+import { watchLock } from './system/lock';
 import { ChuteMcpServer } from './mcp/mcpServer';
 import { McpClientManager } from './mcp/mcpClient';
 
@@ -1251,6 +1252,8 @@ function createAutomations(): AutomationService {
     ruleBook.permissions.locked();
   });
   powerMonitor.on('unlock-screen', () => (screenLocked = false));
+  // Everything that listens for these also works on Linux this way.
+  if (process.platform === 'linux') watchLock((locked) => void powerMonitor.emit(locked ? 'lock-screen' : 'unlock-screen')).then((stop) => app.once('will-quit', stop), () => undefined);
   return new AutomationService({
     store,
     now: () => new Date(),

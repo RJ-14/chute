@@ -130,6 +130,48 @@ describe('Driver parity', () => {
     expect(ran).toEqual([{ line: 'xclip -selection clipboard', stdin: '$(touch /tmp/pwned)' }]);
   });
 
+  it('Linux refuses a point outside the screen and a password field, as the other two do', async () => {
+    const ran: string[] = [];
+    const answers: Record<string, unknown> = { screen_size: { width: 1280, height: 800 }, password_focused: true };
+    for (const session of ['x11', 'wayland']) {
+      const driver = new LinuxDriver(fakeWorker((p) => answers[String(p.op)]).worker, async (c) => (ran.push(c), ''), { XDG_SESSION_TYPE: session });
+      for (const a of [{ type: 'click', x: 5000, y: 10 }, { type: 'drag', fromX: 1, fromY: 1, toX: 1, toY: 900 }, { type: 'move', x: -40, y: 0 }] as ComputerAction[]) await expect(driver.execute(a), a.type).rejects.toThrow('is outside every display');
+      await expect(driver.execute({ type: 'type', text: 'x' })).rejects.toThrow('This is a password field');
+    }
+    expect(ran).toEqual([]);
+  });
+
+  it('Linux puts back a copied picture or file after it pasted text', async () => {
+    const png = '\x89PNG\xff\x00';
+    for (const [kind, data] of [['image/png', png], ['x-special/gnome-copied-files', 'copy\nfile:///home/me/a']]) {
+      const put: unknown[] = [];
+      const run: RunTool = async (_c, args, stdin, encoding) => {
+        if (stdin !== undefined) put.push([args.at(-1), stdin, encoding]);
+        return args.includes('TARGETS') ? `TARGETS\n${kind}\n` : args.includes('-o') && args.includes(kind) ? data : '';
+      };
+      await new LinuxDriver(fakeWorker().worker, run, { XDG_SESSION_TYPE: 'x11' }).execute({ type: 'type', text: 'é' });
+      expect(put).toEqual([['clipboard', 'é', undefined], [kind, data, 'latin1']]);
+    }
+  });
+
+  it('every helper tells the folder, where windows are, and whether a box or button is on', () => {
+    for (const file of ['macos/main.swift', 'windows/worker.ps1', 'linux/helper.py']) {
+      const text = read(file);
+      for (const word of ['"folder"', '"openWindows"', '"bounds"', '"checked"', '"RadioButton"']) expect(text, `${word} in ${file}`).toContain(word);
+    }
+  });
+
+  it('the Linux helper wakes Chromium and finds the folder of the window in front', (t) => {
+    const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'print(1)'], { encoding: 'utf8' }).stdout?.trim() === '1');
+    if (!python) return t.skip();
+    const out = JSON.parse(spawnSync(python, ['tests/functional/linux_look.py'], { encoding: 'utf8' }).stdout) as Record<string, unknown>;
+    expect(out).toEqual({
+      'woken once': 1, tabs: '/home/me/Tax/2026', 'other window': '/srv/a, b', 'not a file manager': '', 'save window': true, 'folder that is gone': 'Gone',
+      'open windows': [{ title: 'W', processName: 'A', bounds: { x: 9, y: 0, width: 102, height: 60 } }, { title: 'B', processName: 'B' }],
+      'password': [true, false],
+    });
+  });
+
   it('uses the same role names everywhere', () => {
     for (const role of ['Button', 'Hyperlink', 'Edit', 'CheckBox', 'ComboBox', 'MenuItem', 'TabItem']) {
       for (const file of ['macos/main.swift', 'windows/worker.ps1', 'linux/helper.py']) expect(read(file), `${role} in ${file}`).toContain(`"${role}"`);
