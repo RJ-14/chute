@@ -59,6 +59,7 @@ describe('the sentences', () => {
     ['The bar while working', 'rolls up into the orb', { autoOrbMode: true }],
     ['Captions', 'no captions', { liveCaptionsEnabled: false }],
     ['Orb style', 'Cyber Neko', { orbStyle: 'cyber-cat' }],
+    ['Size', 'very large', { size: 'larger' }],
     ['Speaking', 'stays silent', { voiceFeedback: false }],
   ])('%s can be changed in its sentence', async (name, choice, patch) => {
     settings({ dryRun: false });

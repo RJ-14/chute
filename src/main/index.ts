@@ -44,7 +44,7 @@ import { nextExecutionMode } from '../shared/modes';
 import { LocalStore } from './db/store';
 import { SecretVault } from './security/vault';
 import { VaultClient, VaultProcess } from './identity/client';
-import { SignInDeps } from './identity/pages';
+import { sameOn, SignInDeps } from './identity/pages';
 import { SignIn } from './identity/signIn';
 import { SignUp } from './identity/signUp';
 import { Person, PERSON_KEYS } from '../shared/person';
@@ -56,7 +56,7 @@ import { createStaleGrantCleaner } from './system/macPermissions';
 import { RuleBook } from './rules/ruleBook';
 import { RuleInput } from '../shared/rules';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
-import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW } from './hudWindow';
+import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW, scaleFor, sizeKey } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
 import { AutomationService } from './automation/service';
 import { AutomationState, Draft } from '../shared/automation';
@@ -67,6 +67,7 @@ import { LocalModelManager } from './ai/localModels';
 import { TTSService } from './ai/tts';
 import { SkillManager } from './skills/manager';
 import { SessionOrchestrator } from './engine/orchestrator';
+import { Learner } from './engine/learner';
 import { TelemetryService } from './analytics/telemetry';
 import { AutoUpdaterService } from './updater/autoUpdater';
 import { SystemIntegrationService } from './system/systemIntegration';
@@ -93,6 +94,7 @@ let localModels: LocalModelManager;
 let ttsService: TTSService;
 let skillManager: SkillManager;
 let orchestrator: SessionOrchestrator;
+let learner: Learner;
 let telemetry: TelemetryService;
 let updater: AutoUpdaterService;
 let systemIntegration: SystemIntegrationService;
@@ -288,13 +290,22 @@ const HUD_LEVEL = process.platform === 'win32' ? 'screen-saver' : 'floating';
 
 const barArea = (row: BarPosition): Electron.Rectangle => ({ x: row.x, y: row.y, width: BAR_WIDTH, height: ORB_WINDOW });
 
+/** Makes the window and what is drawn in it the size of the setting. */
+function applySize(): void {
+  if (!hudWindow || hudWindow.isDestroyed()) return;
+  const scale = scaleFor(store.getSettings().size, screen.getDisplayMatching(hudWindow.getBounds()).workArea);
+  hudPlacement?.setScale(scale);
+  hudWindow.webContents.setZoomFactor(scale);
+}
+
 function createHudWindow(): void {
-  const { hudLevel, barPosition } = store.getSettings();
+  const { hudLevel, barPosition, size } = store.getSettings();
   const display = barPosition && !isOrb(hudLevel) ? screen.getDisplayMatching(barArea(barPosition)) : screen.getPrimaryDisplay();
   const appIcon = getAppIcon();
+  const scale = scaleFor(size, display.workArea);
 
   hudWindow = new BrowserWindow({
-    ...HudPlacement.initialBounds(hudLevel, display.workArea, barPosition),
+    ...HudPlacement.initialBounds(hudLevel, display.workArea, barPosition, scale),
     icon: appIcon,
     // A panel takes keystrokes without pulling the user's app to the background.
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
@@ -335,7 +346,20 @@ function createHudWindow(): void {
     (row) => {
       hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, store.updateSettings({ barPosition: row }));
     },
+    scale,
   );
+
+  // Chromium keeps a zoom of its own for the page; only the setting counts, so there is never one the user cannot see.
+  hudWindow.webContents.on('did-navigate', applySize);
+  hudWindow.webContents.on('before-input-event', (event, input) => {
+    const now = store.getSettings().size;
+    const next = sizeKey(input, now);
+    if (!next) return;
+    event.preventDefault();
+    if (next === now) return;
+    hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, store.updateSettings({ size: next }));
+    applySize();
+  });
 
   // Dragging sends a stream of these; the place counts when it ends.
   let moving: NodeJS.Timeout | undefined;
@@ -573,6 +597,7 @@ function registerIpcHandlers(): void {
       systemIntegration?.setLaunchAtStartup(patch.launchAtStartup);
     }
     if (patch.vaultLockMinutes) identities.configure();
+    if (patch.size) applySize();
     registerShortcuts();
     return updated;
   });
@@ -680,6 +705,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.HISTORY_DELETE_SESSION, async (_ev, sessionId: string) => {
     store.deleteSession(sessionId);
+    learner.forgetSession(sessionId);
     return { ok: true };
   });
 
@@ -840,6 +866,14 @@ function registerIpcHandlers(): void {
     return updater.quitAndInstall();
   });
 
+  ipcMain.handle(IPC_CHANNELS.LEARNED_LIST, () => learner.list());
+  ipcMain.handle(IPC_CHANNELS.LEARNED_FORGET, (_ev, id: string) => learner.forget(id));
+
+  ipcMain.handle(IPC_CHANNELS.APP_QUIT, () => {
+    app.quit();
+    return { ok: true };
+  });
+
   ipcMain.handle(IPC_CHANNELS.SYSTEM_INTEGRATION_STATUS, async () => {
     return systemIntegration.getStatus();
   });
@@ -980,6 +1014,10 @@ async function bootstrap(): Promise<void> {
   skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
   mcpClient = new McpClientManager(store);
   const { signIn, signUp } = createSigning();
+  learner = new Learner(store, (system, prompt) => {
+    const { autoFailover, activeProvider } = store.getSettings();
+    return providers.askJson(system, prompt, autoFailover, activeProvider);
+  });
   orchestrator = new SessionOrchestrator(
     store,
     osDriver,
@@ -989,6 +1027,13 @@ async function bootstrap(): Promise<void> {
       captureScreenshotWithMeta: captureScreen,
       getGeometry: (bounds) => geometryOf(displayFor(bounds)),
       aroundInput,
+      learner: {
+        recall: (prompt) => learner.recall(prompt),
+        // The user does not wait for this.
+        finished: (run) => void learner.finished(run).then((learned) => {
+          if (learned) hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, { sessionId: run.sessionId, mode: store.getSettings().activeMode, status: 'idle', learned, timestamp: Date.now() });
+        }).catch((err: unknown) => console.error('[chute] Learning:', err)),
+      },
       signIn: (req) => signIn.run(req),
       signUp: (req) => signUp.run(req),
       scrub: async (text) => (await identities.scrub([text]))[0],
@@ -1098,7 +1143,7 @@ function createSigning(): { signIn: SignIn; signUp: SignUp } {
     identify: osDriver.identify && (() => osDriver.identify!()),
     names,
     press: async (what) => {
-      const node = (await names()).find((n) => n.role === what.role && n.name === what.name);
+      const node = sameOn(await names(), what);
       if (!node) throw new Error('The button is gone.');
       const { x, y, width, height } = node.bounds;
       const action: ComputerAction = { type: 'click', x: Math.round(x + width / 2), y: Math.round(y + height / 2), label: node.name };
@@ -1114,6 +1159,7 @@ function createSigning(): { signIn: SignIn; signUp: SignUp } {
         return identities.fill(r);
       },
       allow: async (id, where) => void (await ask({ do: 'allow', id, where })),
+      confirmed: async (id) => void (await ask({ do: 'confirmed', id })),
     },
   };
   const act = (action: ComputerAction) => aroundInput(action, () => osDriver.execute(action));
@@ -1125,7 +1171,6 @@ function createSigning(): { signIn: SignIn; signUp: SignUp } {
       ...deps.vault,
       people: async () => (await ask<Person[]>({ do: 'people' })).map((p) => ({ id: p.id, label: p.label, has: PERSON_KEYS.filter((k) => p[k]) })),
       begin: (r) => ask<ItemView>({ do: 'begin', ...r }),
-      confirmed: async (id) => void (await ask({ do: 'confirmed', id })),
       confirmation: (r) => ask<Confirmation>({ do: 'confirmation', ...r }),
     },
   });

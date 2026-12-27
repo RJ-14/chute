@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow, Rectangle } from 'electron';
-import { BAR_WIDTH, HudPlacement, ORB_WINDOW } from '../src/main/hudWindow';
+import { BAR_WIDTH, HudPlacement, ORB_WINDOW, scaleFor, sizeKey } from '../src/main/hudWindow';
 import type { BarPosition, HudDisplayLevel } from '../src/shared/types';
 
 const area: Rectangle = { x: 100, y: 25, width: 1440, height: 875 };
@@ -112,5 +112,59 @@ describe('window placement', () => {
     const small = setup('full', { x: 0, y: 25, width: 1024, height: 500 });
     small.placement.setBarHeight(900);
     expect(small.get()).toMatchObject({ y: 25, height: 500 });
+  });
+});
+
+describe('the size of Chute', () => {
+  const big: Rectangle = { x: 0, y: 0, width: 2560, height: 1400 };
+
+  it('is as chosen, but never more than the screen has room for', () => {
+    expect((['small', 'normal', 'large', 'larger'] as const).map((s) => scaleFor(s, big))).toEqual([0.85, 1, 1.2, 1.45]);
+    expect(scaleFor('larger', { ...big, width: 968 })).toBeCloseTo(1.1);
+    // An open panel fits too.
+    expect(scaleFor('larger', { ...big, height: 672 }) * 630).toBeLessThanOrEqual(672);
+    expect(scaleFor('huge' as never, big)).toBe(1);
+  });
+
+  it('sizes the window with it, and keeps the height of an open panel', () => {
+    const { placement, get } = setup('full', big);
+    placement.setBarHeight(TALL);
+    placement.setScale(1.2);
+    expect(get()).toEqual({ x: (2560 - 1056) / 2, y: 0, width: 1056, height: 672 });
+    placement.setBarHeight(ORB_WINDOW);
+    expect(get()).toMatchObject({ width: 1056, height: 144 });
+    placement.setScale(1);
+    expect(get()).toEqual({ x: (2560 - BAR_WIDTH) / 2, y: 0, width: BAR_WIDTH, height: ORB_WINDOW });
+  });
+
+  it('is no drag: a bar the user moved stays there and comes back to it', () => {
+    const { placement, get, drag, onMoved } = setup('full', big);
+    drag(1600, 1200);
+    onMoved.mockClear();
+    placement.setScale(1.45);
+    expect(get()).toEqual({ x: 2560 - 1276, y: 1200, width: 1276, height: 174 });
+    placement.userMoved();
+    placement.setScale(1);
+    placement.userMoved();
+    expect(get()).toMatchObject({ x: 1600, y: 1200 });
+    expect(onMoved).not.toHaveBeenCalled();
+  });
+
+  it('holds for the orb, and for the bar it opens into', async () => {
+    const { placement, get } = setup('edge-pill', big);
+    placement.setScale(1.45);
+    expect(get()).toEqual({ x: 2560 - 174 - 16, y: 18, width: 174, height: 174 });
+    await placement.setLevel('full');
+    expect(get()).toMatchObject({ width: 1276, height: 174 });
+    await placement.setLevel('edge-pill');
+    expect(get()).toMatchObject({ width: 174, height: 174 });
+  });
+
+  it('follows the zoom keys, step by step', () => {
+    const key = (k: string, more = {}) => ({ type: 'keyDown', key: k, control: true, meta: false, alt: false, ...more });
+    expect([sizeKey(key('+'), 'normal'), sizeKey(key('='), 'large'), sizeKey(key('-'), 'normal'), sizeKey(key('0'), 'larger')]).toEqual(['large', 'larger', 'small', 'normal']);
+    expect([sizeKey(key('+'), 'larger'), sizeKey(key('-'), 'small')]).toEqual(['larger', 'small']);
+    expect(sizeKey(key('-', { control: false, meta: true }), 'large')).toBe('normal');
+    for (const other of [key('+', { control: false }), key('a'), key('0', { alt: true }), key('0', { type: 'keyUp' })]) expect(sizeKey(other, 'normal')).toBeUndefined();
   });
 });

@@ -3,7 +3,7 @@ import { SignInAsk } from '../../shared/types';
 import { Person, PERSON_WORDS, PersonInput, PersonKey } from '../../shared/person';
 import { CANCEL, SIGN_IN_ANSWER } from '../../shared/approval';
 import { PersonFields, usePeople, useVaultList } from '../panels/people';
-import { Problem } from '../panels/VaultGate';
+import { Problem, SecretInput } from '../panels/VaultGate';
 import { ask, useWork } from '../panels/vault';
 
 type Answer = (value: string) => void;
@@ -19,6 +19,10 @@ const Given: React.FC<{ person: Person; keys: PersonKey[] }> = ({ person, keys }
       </div>
     ))}
   </dl>
+);
+
+const Handle: React.FC<{ value: string; onChange: (text: string) => void }> = ({ value, onChange }) => (
+  <input type="text" aria-label="Username" placeholder="Username you want" autoComplete="off" spellCheck={false} className="field w-full" value={value} onChange={(e) => onChange(e.target.value)} />
 );
 
 /** Saves what was added on the card, so the next site does not ask for it again. */
@@ -64,7 +68,7 @@ export const SignUpCard: React.FC<{ about: Of<'signup'>; answer: Answer }> = ({ 
       )}
       {person && <Given person={person} keys={about.keys} />}
       {missing.length > 0 && <PersonFields value={more} keys={missing} onChange={setMore} autoFocus />}
-      {about.handle && <input type="text" aria-label="Username" placeholder="Username you want" autoComplete="off" spellCheck={false} className="field w-full" value={handle} onChange={(e) => setHandle(e.target.value)} />}
+      {about.handle && <Handle value={handle} onChange={setHandle} />}
       <p className="text-[13px] text-slate-400">
         {`Chute makes a password of 20 characters and keeps it in your vault. By going on you accept the terms of ${about.place}; read them on the page first. Newsletters stay off.`}
         {boxes && email && !boxes.some((b) => b.address.toLowerCase() === email.toLowerCase()) && ' You confirm the mail yourself; connect this mailbox in Accounts to let Chute do it.'}
@@ -81,18 +85,55 @@ export const SignUpCard: React.FC<{ about: Of<'signup'>; answer: Answer }> = ({ 
 export const ShareCard: React.FC<{ about: Of<'share'>; answer: Answer }> = ({ about, answer }) => {
   const [people] = usePeople();
   const [more, setMore] = useState<PersonInput>({ label: '' });
-  const { busy, problem, run } = useWork();
+  const [handle, setHandle] = useState('');
+  const { busy, problem, run, setProblem } = useWork();
   const person = people?.find((p) => p.id === about.person.id);
   if (!person) return null;
   const missing = about.keys.filter((k) => !person[k]);
   return (
-    <form className="space-y-3" onSubmit={(e) => (e.preventDefault(), void run(async () => (await complete(person, more), answer(SIGN_IN_ANSWER.yes))))}>
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (busy) return;
+        if (about.handle && !handle.trim()) return setProblem('Choose a username.');
+        void run(async () => {
+          await complete(person, more);
+          if (about.handle) await ask({ do: 'hold', key: 'handle', text: handle });
+          answer(SIGN_IN_ANSWER.yes);
+        });
+      }}
+    >
       <Given person={person} keys={about.keys} />
       {missing.length > 0 && <PersonFields value={more} keys={missing} onChange={setMore} autoFocus />}
+      {about.handle && <Handle value={handle} onChange={setHandle} />}
       <Problem>{problem}</Problem>
       <Row>
         <button type="button" className="btn" onClick={() => answer(CANCEL)}>Stop</button>
         <button type="submit" className="btn-primary" disabled={busy}>Give this too</button>
+      </Row>
+    </form>
+  );
+};
+
+/** After a refused form. A password the user chose instead goes straight to the vault, or the login there would be wrong. */
+export const CorrectCard: React.FC<{ about: Of<'correct'>; answer: Answer }> = ({ about, answer }) => {
+  const [password, setPassword] = useState('');
+  const { busy, problem, run } = useWork();
+  const done = async () => {
+    if (!password) return answer(SIGN_IN_ANSWER.ready);
+    await ask({ do: 'change', id: about.login, patch: { password } });
+    setPassword('');
+    answer(SIGN_IN_ANSWER.changed);
+  };
+  return (
+    <form className="space-y-3" onSubmit={(e) => (e.preventDefault(), busy || void run(done))}>
+      <p className="text-[15px] text-slate-300">{`${about.what}. Did you choose another password there? Put it here too, so your vault has the right one.`}</p>
+      <SecretInput label="The other password" value={password} onChange={setPassword} />
+      <Problem>{problem}</Problem>
+      <Row>
+        <button type="button" className="btn" onClick={() => answer(CANCEL)}>Stop</button>
+        <button type="submit" className="btn-primary" disabled={busy}>{password ? 'Keep it and go on' : 'Go on'}</button>
       </Row>
     </form>
   );

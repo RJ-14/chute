@@ -288,7 +288,10 @@ export type SignInAsk = { place: string; note?: string } & (
   | { step: 'yours'; what: string }
   /** Which identity, and yes to these details and the terms. The answer is the id of the identity. */
   | { step: 'signup'; keys: PersonKey[]; handle: boolean }
-  | { step: 'share'; keys: PersonKey[]; person: { id: string; label: string } }
+  /** `handle`: a username is wanted too. */
+  | { step: 'share'; keys: PersonKey[]; person: { id: string; label: string }; handle?: true }
+  /** The user corrects a form with a password in it; `login` gets the password if they chose another one. */
+  | { step: 'correct'; what: string; login: string }
   /** Questions nobody here knows the answer to. The answer says which of them were filled in. */
   | { step: 'extra'; fields: Array<{ key: string; name: string }> }
 );
@@ -302,6 +305,22 @@ export interface TaskShortcut {
   createdAt: number;
   runs: number;
   lastRunAt?: number;
+}
+
+/** A task that worked, with only the steps that made it work. */
+export interface LearnedTask {
+  id: string;
+  goal: string;
+  steps: string[];
+  /** The task these steps come from. */
+  sessionId: string;
+  runs: number;
+  /** Failures in a row; see engine/learner.ts. */
+  misses: number;
+  firstMs: number;
+  lastMs: number;
+  createdAt: number;
+  lastUsedAt: number;
 }
 
 /** One thing a task changed, as part of the sentence "Chute …". */
@@ -404,6 +423,8 @@ export interface BarPosition {
   /** Panels unfold away from this edge of the screen. */
   edge: 'top' | 'bottom';
 }
+
+export type ChuteSize = 'small' | 'normal' | 'large' | 'larger';
 
 export type OrbStyleId =
   | 'chute-pilot'
@@ -617,6 +638,8 @@ export interface AppSettings {
   guardrailsEnabled: boolean;
   /** Ask before sending, publishing, paying or deleting. */
   confirmRisky: boolean;
+  /** Remember the steps of tasks that worked, and use them again. */
+  learnTasks: boolean;
   /** The first-run check of permissions, microphone and model has been completed or skipped. */
   setupDone: boolean;
   /** new: show the tour; news: one line on what changed; done: neither. */
@@ -627,6 +650,8 @@ export interface AppSettings {
   liveCaptionsEnabled: boolean;
   hudLevel: HudDisplayLevel;
   orbStyle: OrbStyleId;
+  /** How large the bar, its panels and the orb are. */
+  size: ChuteSize;
   /** Roll up into the orb during a task. */
   autoOrbMode: boolean;
   /** null: the top centre. */
@@ -641,6 +666,7 @@ export interface AppSettings {
   ttsStreamSentences: boolean;
   voiceConversationMode: boolean;
   voiceBargeIn: boolean;
+  /** Higher hears softer voices; see voiceFloor. */
   voiceVadSensitivity: number;
   voiceSilenceMs: number;
   voiceLanguage: string;
@@ -785,6 +811,8 @@ export interface SessionStreamEvent {
   dryRun?: boolean;
   /** Something to say aloud right away, while the run continues. */
   speak?: string;
+  /** What Chute learned from the task of this session, or how much that helped. */
+  learned?: string;
   /** The automation this is a run of, in words. */
   automation?: string;
   timestamp: number;

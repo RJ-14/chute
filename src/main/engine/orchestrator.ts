@@ -35,6 +35,8 @@ import { UndoJournal } from './undo';
 import { ALWAYS_HERE, CANCEL, readApproval } from '../../shared/approval';
 import { CHECK_FIRST, PowerAction } from '../../shared/automation';
 import type { SignInRequest, SignInResult } from '../identity/signIn';
+import { Did, FinishedRun, Recalled } from './learner';
+import { describeStep } from '../../shared/describe';
 import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 
 /** What the engine needs from the part that does things later; see automation/service.ts. */
@@ -56,6 +58,8 @@ export interface OrchestratorHooks {
   signIn?: (req: SignInRequest) => Promise<SignInResult>;
   /** Makes an account on the form in front; see identity/signUp.ts. */
   signUp?: (req: SignInRequest) => Promise<SignInResult>;
+  /** Remembers which steps made a task work; see learner.ts. */
+  learner?: { recall(prompt: string): Recalled | undefined; finished(run: FinishedRun): void };
   /** Takes used passwords out of text from a page or tool before it is kept. */
   scrub?: (text: string) => Promise<string>;
   onSessionEvent?: (event: SessionStreamEvent) => void;
@@ -81,6 +85,10 @@ const MAX_VERIFIER_VETOES = 2;
 const MAX_FAILED_STEPS = 3;
 
 const INPUT_ACTIONS = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'scroll', 'drag']);
+/** Doing these again when an automation starts over changes nothing. */
+const REPEATABLE = new Set<ComputerAction['type']>(['move', 'scroll', 'focus_window', 'open_url', 'fetch_url', 'wait', 'speak', 'annotate', 'highlight_element']);
+/** Nothing to do again the next time. */
+const PASSING = new Set<ComputerAction['type']>(['wait', 'move', 'speak', 'ask_user', 'annotate', 'highlight_element', 'remember', 'automate', 'power']);
 /** These either throw or have worked; looking at the screen again adds nothing. */
 const SELF_EVIDENT = new Set<ComputerAction['type']>([
   'open_url', 'focus_window', 'open_file', 'save_document', 'clipboard_write', 'remember', 'speak', 'annotate', 'wait',
@@ -161,6 +169,7 @@ const SIGN_IN_QUESTION: Record<SignInAsk['step'], (place: string) => string> = {
   signup: (p) => `Make an account at ${p}?`,
   share: (p) => `${p} also asks for this`,
   extra: (p) => `${p} wants to know more`,
+  correct: (p) => `${p} did not accept the form`,
 };
 
 const BUSY = 'Chute is working on a task. Try again when it is done.';
@@ -531,7 +540,15 @@ export class SessionOrchestrator {
 
     this.undo = new UndoJournal();
     if (!automation) this.ownUndo = this.undo;
-    const knownSteps = req.shortcutId ? this.store.markShortcutRun(req.shortcutId)?.steps : undefined;
+    const shortcut = req.shortcutId ? this.store.markShortcutRun(req.shortcutId) : undefined;
+    // Other programs neither teach Chute anything nor hear what it learned.
+    const learner = origin && !automation ? undefined : this.hooks.learner;
+    const recalled = learner?.recall(req.prompt);
+    const known = recalled?.same || (recalled && !shortcut) ? { steps: recalled.steps, goal: recalled.same ? undefined : recalled.goal } : shortcut && { steps: shortcut.steps };
+    const done: Did[] = [];
+    let corrected = false;
+    /** Somebody looked at the result and it was right. */
+    let sure = false;
     /** Apps and sites the user has said yes to during this task. */
     const allowed = new Set<string>();
     let askedAboutMoney = false;
@@ -559,6 +576,7 @@ export class SessionOrchestrator {
 
     emit({ status: 'thinking', message: `Gathering context in ${modeDef.name} mode...` });
     pushOverlay({ active: true, status: 'thinking' });
+    if (recalled) emit({ status: 'thinking', headline: recalled.same ? 'Chute has done this before' : 'Chute has done something like this before', step: 0 });
 
     try {
       const MAX_STEPS = Math.max(1, Math.min(20, settings.maxAgentSteps || 12));
@@ -572,6 +590,10 @@ export class SessionOrchestrator {
       let needsVault = false;
       let notSignedIn: string | undefined;
       let madeAccount = false;
+      /** Which passwords went where, for all sign-ins of this task together. */
+      const given = new Set<string>();
+      /** Something was done that must not be done again. Looking and opening pages is not. */
+      let acted = false;
       const scrub = async (text: string) => (this.hooks.scrub ? this.hooks.scrub(text) : text);
       this.liveSteeringQueue = [];
       let verifierFeedback: string | undefined;
@@ -659,6 +681,10 @@ export class SessionOrchestrator {
 
         // Drain any live user steering notes queued without interrupting flow
         const liveSteering = this.liveSteeringQueue.splice(0, this.liveSteeringQueue.length);
+        for (const note of liveSteering) {
+          corrected ||= !note.startsWith('User answered');
+          done.push({ text: `[The user said]: ${note.slice(0, 200)}`, ok: false });
+        }
 
         // Phase 1: observe
         if (settings.verbosity !== 'minimal' || step === 1) {
@@ -858,6 +884,10 @@ export class SessionOrchestrator {
           }
 
           const actionStart = performance.now();
+          let placeNow = frontView && targetOf(placeOfScreen(frontView));
+          /** Only clicking and typing happen in the window in front. */
+          const inWindow = (a: ComputerAction) => (INPUT_ACTIONS.has(a.type) ? placeNow : undefined);
+          let worked = true;
           const failAction = (failed: ComputerAction, reason: string) => {
             const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
             previousSteps.push(`[${failed.type} FAILED, later actions of this step were skipped]: ${reason}`);
@@ -870,6 +900,7 @@ export class SessionOrchestrator {
               action: { id: crypto.randomUUID(), action: failed, status: 'failed', durationMs, error: reason, timestamp: Date.now() },
             });
             actionFailed = true;
+            if (!PASSING.has(failed.type)) done.push({ text: describeStep(failed), ok: false, place: inWindow(failed) });
           };
 
           let action: ComputerAction;
@@ -880,6 +911,7 @@ export class SessionOrchestrator {
             return 'stop';
           }
           const front = await frontNow();
+          placeNow = front && targetOf(placeOfScreen(front));
           let verdict = this.rules.check(action, front);
           if (touched && front && verdict.recipient && verdict.risk?.kind === 'send') {
             verdict = this.rules.check(action, front, (await lookAgain()) ?? { ...front, nodes: [], windowTitle: '' });
@@ -1017,6 +1049,7 @@ export class SessionOrchestrator {
               mcpNeedsRetry = true; // Continue to next step so the LLM summarizes the fetched text
             } catch (fetchErr) {
               const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+              worked = false;
               previousSteps.push(`[fetch_url failed for ${action.url}]: ${msg}`);
               mcpNeedsRetry = true;
             }
@@ -1024,6 +1057,7 @@ export class SessionOrchestrator {
             const targetPath = this.resolveDocumentPath(action.path);
             if (!dryRun) {
               if (!fs.existsSync(targetPath)) {
+                worked = false;
                 previousSteps.push(`[open_file failed]: File not found at ${targetPath}`);
               } else if (!isOpenableDocument(targetPath)) {
                 failAction(action, `"${path.basename(targetPath)}" is not a document; Chute does not start programs this way`);
@@ -1077,6 +1111,7 @@ export class SessionOrchestrator {
               action.arguments ??
               (action as unknown as { args?: Record<string, unknown> }).args ??
               {};
+            acted = true;
             const mcpRes = await this.mcpClient.callTool(
               action.serverId,
               action.toolName,
@@ -1208,6 +1243,7 @@ export class SessionOrchestrator {
                   // Only what the user said themselves may choose a login.
                   as: action.type === 'sign_in' && typeof action.as === 'string' && action.as.trim() && said.includes(action.as.trim().toLowerCase()) ? action.as : undefined,
                   automation: Boolean(automation),
+                  given,
                   signal,
                   ask: (signIn) => this.waitForUserAnswer(
                     { id: crypto.randomUUID(), sessionId, question: SIGN_IN_QUESTION[signIn.step](signIn.place), kind: 'signin', suggestions: [], createdAt: Date.now(), signIn },
@@ -1223,15 +1259,16 @@ export class SessionOrchestrator {
               if (!result.ok) {
                 failAction(action, result.why);
                 if (result.next === 'look') return 'stop';
-                needsVault = Boolean(result.locked) && !this.undo.changes().length;
+                needsVault = Boolean(result.locked) && !acted;
                 actionFailed = false;
                 userCancelledQuestion = true;
                 lastPlanAnswer = result.why;
                 notSignedIn = result.why;
                 return 'stop';
               }
-              previousSteps.push(making ? `[An account was made as ${result.as}; the login is kept in the vault. Continue from what is on the screen; use sign_in if it asks for a login]` : `[Signed in as ${result.as}]`);
-              this.undo.did(`${making ? 'made an account' : 'signed in'} ${front ? `${isBrowser(front.processName) ? 'on' : 'to'} ${targetOf(placeOfScreen(front))}` : ''} as ${result.as}`.replace('  ', ' '), making ? 'Remove the account on the site itself' : 'Sign out on the page itself');
+              const unsure = result.ok && result.unsure;
+              previousSteps.push(unsure ? `[The form for a new account was sent as ${result.as}, but Chute cannot tell whether the account was made. Read the screen and tell the user what it says; do not say that it worked unless the screen does]` : making ? `[An account was made as ${result.as}; the login is kept in the vault. Continue from what is on the screen; use sign_in if it asks for a login]` : `[Signed in as ${result.as}]`);
+              this.undo.did(`${unsure ? 'sent a form for a new account' : making ? 'made an account' : 'signed in'} ${front ? `${isBrowser(front.processName) ? 'on' : 'to'} ${targetOf(placeOfScreen(front))}` : ''} as ${result.as}`.replace('  ', ' '), making ? 'Remove the account on the site itself' : 'Sign out on the page itself');
               madeAccount ||= making;
               // What the model planned after this was written without seeing the page.
               mcpNeedsRetry = true;
@@ -1255,6 +1292,7 @@ export class SessionOrchestrator {
                 await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
               }
               targetFocused = true;
+              acted ||= !REPEATABLE.has(action.type);
               const target = action;
               const input = () => this.osDriver.execute(target);
               await (this.hooks.aroundInput ? this.hooks.aroundInput(target, input) : input());
@@ -1276,6 +1314,8 @@ export class SessionOrchestrator {
             }
           }
           actionTypes.add(action.type);
+          if (!PASSING.has(action.type)) done.push({ text: describeStep(action), ok: worked, place: inWindow(action) });
+          acted ||= !REPEATABLE.has(action.type);
 
           const durationMs = Math.max(1, Math.round(performance.now() - actionStart));
           const planned = action.type === 'automate';
@@ -1345,7 +1385,7 @@ export class SessionOrchestrator {
               activeSkills,
               mcpTools: this.mcpClient?.getAllTools(),
               recentTurns,
-              knownSteps,
+              known,
               asksBeforeRisk,
               onSummary: (summary) => {
                 streamedSummary = summary;
@@ -1506,6 +1546,7 @@ export class SessionOrchestrator {
 
           if (!canVerify) {
             finished = true;
+            sure = (sawTheResult || selfEvident) && vetoes < MAX_VERIFIER_VETOES;
             break;
           }
 
@@ -1540,6 +1581,7 @@ export class SessionOrchestrator {
 
           if (check.achieved) {
             verified = !check.skipped;
+            sure = verified;
             if (check.answer) lastPlanAnswer = check.answer;
             finished = true;
             break;
@@ -1550,6 +1592,7 @@ export class SessionOrchestrator {
           verifierFeedback =
             check.steering ||
             'The user goal is not yet achieved on screen. Inspect the current screen carefully and take the next required actions.';
+          done.push({ text: `[Checked, and it was not done yet]: ${verifierFeedback.slice(0, 200)}`, ok: false });
           previousSteps.push(`[Verifier ${check.verifierModelLabel || 'Critic'} steering]: ${verifierFeedback}`);
           if (reasoningTrace.length > 0) {
             reasoningTrace[reasoningTrace.length - 1].verifierNote = `Verifier (${check.verifierModelLabel || 'Critic'}): ${verifierFeedback}`;
@@ -1654,6 +1697,12 @@ export class SessionOrchestrator {
 
       if (this.currentAbort === abortController) {
         this.currentAbort = null;
+      }
+
+      if (learner && !dryRun && !laterAnswer) {
+        const end = declined || notSignedIn ? 'unsure' : incomplete ? 'failed' : sure ? 'worked' : 'unsure';
+        const clean = await Promise.all(done.map(async (d) => ({ ...d, text: await scrub(d.text) })));
+        learner.finished({ prompt: req.prompt, sessionId, end, answer: finalAnswer, ms: totalMs, done: clean, corrected, used: recalled });
       }
 
       return {

@@ -14,7 +14,7 @@ import { matching } from './match';
 import { recentTexts } from './texts';
 import { Scrubber } from './scrub';
 import { TypeInto } from './typer';
-import { IdentityVault, viewOf } from './vault';
+import { IdentityVault, Item, viewOf } from './vault';
 
 /** What only the main process sends, never a page. */
 export type OwnRequest =
@@ -27,7 +27,7 @@ export type OwnRequest =
   | { do: 'allow'; id: string; where: FocusIdentity }
   | { do: 'scrub'; texts: string[] }
   /** A login for a new account, with a new password, kept before anything is sent. */
-  | { do: 'begin'; person: string; title: string; host?: string; app?: AppRef }
+  | { do: 'begin'; person: string; title: string; handle: boolean; host?: string; app?: AppRef }
   | { do: 'confirmed'; id: string }
   /** Looks once for what confirms the account. A code is kept here, as if the user had typed it. */
   | { do: 'confirmation'; id: string; host: string; since: number; from: 'mail' | 'phone'; want: 'code' | 'link' };
@@ -69,6 +69,8 @@ export interface ServeDeps {
 const LOOKING = new Set<string>(['people', 'mailboxes', 'state', 'list', 'health', 'configure', 'made', 'exportLosses']);
 const LOOK_EVERY = 5000;
 const HELD_FOR = 2 * 60_000;
+/** A username is no secret, and can be wanted on more than one page. */
+const HANDLE_FOR = 30 * 60_000;
 
 /** Answers for the vault, and locks it after a while. Knows nothing about Electron, so it can be tested as it is. */
 export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => void) => void; send: (m: FromVault) => void }, deps: ServeDeps): void {
@@ -117,8 +119,9 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
     let text = r.field === 'username' ? item.username : r.field === 'password' ? item.password : undefined;
     if (r.field === 'held') {
       const kept = held.get(r.key ?? '');
-      text = kept && deps.now() - kept.at < HELD_FOR ? kept.text : undefined;
-      held.delete(r.key ?? '');
+      text = kept && deps.now() - kept.at < (r.key === 'handle' ? HANDLE_FOR : HELD_FOR) ? kept.text : undefined;
+      if (r.key !== 'handle') held.delete(r.key ?? '');
+      else if (text) noteHandle(item, text);
     }
     if (r.field === 'person') {
       const person = vault.people().find((p) => p.id === r.person?.id);
@@ -137,11 +140,18 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
     return deps.typeInto({ text, ref: r.ref, where: r.where, password: r.hides, enter: r.enter, moves: r.field === 'code' || (r.field === 'held' && !r.key) });
   }
 
+  /** Chosen on a later page, the login does not have it yet. */
+  function noteHandle({ id, username, notes }: Item, handle: string): void {
+    const line = `Username: ${handle}`;
+    if (username !== handle && !notes?.split('\n').includes(line)) vault.change(id, { notes: [notes, line].filter(Boolean).join('\n') });
+  }
+
   async function confirmation(r: Extract<OwnRequest, { do: 'confirmation' }>): Promise<Confirmation> {
     if (r.from === 'phone') {
       const texts = await (deps.texts ?? recentTexts)(r.since);
       if (!texts) return { got: 'no way' };
       const code = fromTexts(texts, r.host, r.since);
+      stillOpen();
       if (!code) return { got: 'nothing' };
       held.set('', { text: code, at: deps.now() });
       return { got: 'code' };
@@ -149,20 +159,30 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
     const { username = '' } = vault.item(r.id);
     const box = vault.mailboxes().find((b) => b.address.toLowerCase() === username.toLowerCase());
     if (!box) return { got: 'no way' };
-    const found = fromMail(await mail.recent(box, r.since), r.host, r.since, r.want);
+    const found = fromMail(await mail.recent(box, r.since, r.host), r.host, r.since, r.want);
+    stillOpen();
     if (!found) return { got: 'nothing' };
     if ('link' in found) {
       // What makes the link work is as good as a code.
-      for (const value of new URL(found.link).searchParams.values()) if (value.length >= 12) scrubber.remember(value);
+      const { searchParams, pathname, hash } = new URL(found.link);
+      const parts = [...pathname.split('/'), ...hash.split(/[/#=&]/)].filter((p) => p.length >= 16 && /\d/.test(p));
+      for (const value of [...searchParams.values()].filter((v) => v.length >= 12).concat(parts)) scrubber.remember(value);
       return { got: 'link', url: found.link };
     }
     held.set('', { text: found.code, at: deps.now() });
     return { got: 'code' };
   }
 
+  /** It may have been locked while waiting for the answer of a server. */
+  const stillOpen = () => {
+    if (!vault.isOpen) throw new Say('The vault is locked.');
+  };
+
   function begin(r: Extract<OwnRequest, { do: 'begin' }>): ItemView {
     const person = vault.people().find((p) => p.id === r.person);
     if (!person) throw new Say('This identity no longer exists.');
+    // One that was typed for another site is not for this one.
+    if (!r.handle) held.delete('handle');
     const handle = held.get('handle')?.text;
     return vault.add({
       kind: 'login', title: r.title, username: person.email ?? handle, password: newPassword('characters'), unconfirmed: true,
@@ -207,6 +227,7 @@ export function serve(vault: IdentityVault, port: { on: (fn: (m: Envelope) => vo
       case 'add':
         return vault.add(r.item);
       case 'change':
+        if (r.patch.password) scrubber.remember(r.patch.password);
         return vault.change(r.id, r.patch);
       case 'remove':
         vault.remove(r.id);

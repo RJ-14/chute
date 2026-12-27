@@ -1,7 +1,7 @@
 import { CANCEL, SIGN_IN_ANSWER } from '../../shared/approval';
 import { hostFrom, ItemView, VaultState } from '../../shared/identity';
 import { Place } from '../../shared/rules';
-import { SignInAsk } from '../../shared/types';
+import { BoundingBox, SignInAsk } from '../../shared/types';
 import { FocusIdentity } from '../os/driver';
 import type { FillRequest } from './serve';
 
@@ -11,19 +11,28 @@ export interface Control {
   name: string;
   checked?: boolean;
   enabled?: boolean;
+  bounds?: BoundingBox;
+}
+
+/** The control that was meant, on the screen as it is now: a page can have more than one with the same name. */
+export function sameOn<T extends Control>(nodes: T[], what: Pick<Control, 'role' | 'name' | 'bounds'>): T | undefined {
+  const far = (n: T) => (n.bounds && what.bounds ? Math.hypot(n.bounds.x - what.bounds.x, n.bounds.y - what.bounds.y) : 0);
+  return nodes.filter((n) => n.role === what.role && n.name === what.name).reduce<T | undefined>((best, n) => (best && far(best) <= far(n) ? best : n), undefined);
 }
 
 export interface SignInDeps {
   identify?: () => Promise<FocusIdentity | null>;
   /** Names on the screen, after the rules; only to find a "Continue with Google" button or a step for the user. */
   names(): Promise<Control[]>;
-  press(what: Pick<Control, 'role' | 'name'>): Promise<void>;
+  press(what: Pick<Control, 'role' | 'name' | 'bounds'>): Promise<void>;
   rule(places: Place[]): { answer: 'yes' | 'ask' | 'never'; reason?: string };
   vault: {
     state(): Promise<VaultState>;
     logins(): Promise<ItemView[]>;
     fill(r: Omit<FillRequest, 'do'>): Promise<'all' | 'stopped'>;
     allow(id: string, where: FocusIdentity): Promise<void>;
+    /** The login works. */
+    confirmed(id: string): Promise<void>;
   };
   sleep?(ms: number): Promise<void>;
   /** False once the user said "Not now" to making a vault. */
@@ -33,6 +42,8 @@ export interface SignInDeps {
 export interface SignInRequest {
   as?: string;
   automation: boolean;
+  /** What was sent where in this task, over all its sign-ins: the same password never goes to the same site twice. */
+  given: Set<string>;
   signal: AbortSignal;
   ask(question: SignInAsk): Promise<string>;
   /** Puts the program the user was in back in front; an answer had put Chute there. */
@@ -40,20 +51,26 @@ export interface SignInRequest {
 }
 
 export type SignInResult =
-  | { ok: true; as: string }
+  /** `unsure`: the form was sent, but nothing shows that it worked. */
+  | { ok: true; as: string; unsure?: true }
   /** `look`: the model may go on and see for itself. `user`: this is up to the user. `stop`: do not try again. */
   | { ok: false; why: string; next: 'look' | 'user' | 'stop'; locked?: boolean };
 
 export const SETTLE_MS = 8000;
 export const LOOK_EVERY = 250;
 
+/** How long a form may stay away before that counts as an answer, at the same address and at another one. */
+const GONE_FOR = { same: 20, other: 6 };
+
+/** Questions only. "Protected by reCAPTCHA" is a notice that stays. */
+const PERSON = /not a robot|geen robot|kein roboter|i am human|are you (a )?human|you are (a )?human|(bent u|ik ben) een mens|(solve|complete|enter|type|los|vul|voer).{0,30}captcha|captcha.{0,20}(characters|tekens|code)|select all (images|squares)/i;
 const YOURS: Array<[RegExp, string]> = [
-  [/captcha|not a robot|geen robot|kein roboter|are you human|verify you are human|bent u een mens/i, 'Show that you are a person'],
+  [PERSON, 'Show that you are a person'],
   [/\b(passkey|security key|toegangssleutel|beveiligingssleutel|passwortschlüssel)/i, 'Confirm with your passkey or security key'],
 ];
 export const ROBOTS = YOURS[0][1];
 
-const addressOf = (w: FocusIdentity): string => [w.app.id, w.page?.top, w.page?.frame].join('|');
+export const addressOf = (w: FocusIdentity): string => [w.app.id, w.page?.top, w.page?.frame].join('|');
 /** Without what is in the fields, for that changes while Chute fills them in. */
 export const shapeOf = (w: FocusIdentity | null): string => (w ? `${addressOf(w)}|${w.fields.map((f) => `${f.kind}:${f.ref}`).join()}` : '');
 export const placeName = (w: FocusIdentity): string => (w.page && hostFrom(w.page.frame)) || w.app.name;
@@ -133,7 +150,10 @@ export abstract class Walk {
   }
 
   protected async userStep(): Promise<string | undefined> {
-    const names = (await this.deps.names()).map((n) => n.name).join('\n');
+    const nodes = await this.deps.names();
+    // A box the user has ticked is answered.
+    const answered = nodes.some((n) => n.role === 'CheckBox' && n.checked && PERSON.test(n.name));
+    const names = nodes.map((n) => (n.role === 'Edit' && /captcha/i.test(n.name) ? 'Enter the captcha' : n.name)).filter((n) => !(answered && PERSON.test(n))).join('\n');
     return YOURS.find(([sign]) => sign.test(names))?.[1];
   }
 
@@ -141,6 +161,17 @@ export abstract class Walk {
     if (this.req.automation || ++this.handedOver > 2) throw stop(`${what}: only you can do this step.`);
     await this.ask({ step: 'yours', place: placeName(where), what });
     return this.look();
+  }
+
+  /** Many forms go away while they wait for the site. The page that asks again after all, or undefined when it stays gone. */
+  protected async returns(where: FocusIdentity, sentFrom: string, asks: (now: FocusIdentity) => boolean): Promise<FocusIdentity | undefined> {
+    for (let i = addressOf(where) === sentFrom ? GONE_FOR.same : GONE_FOR.other; i > 0; i--) {
+      await this.sleep(LOOK_EVERY);
+      this.alive();
+      const now = await this.deps.identify!().catch(() => null);
+      if (now && !between(now) && asks(now)) return this.look();
+    }
+    return undefined;
   }
 
   protected async byHand(place: string, what: string): Promise<undefined> {

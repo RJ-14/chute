@@ -32,6 +32,15 @@ describe('confirming by mail', () => {
   it('two different links leave the choice to the user', () => {
     expect(fromMail([mail({ links: ['a', 'b'].map((t) => ({ url: `https://example.com/verify/${t}`, words: 'Verify' })) })], 'example.com', 50)).toBeUndefined();
   });
+  it('a link only from the site itself; a mail that merely names it can only give a code', () => {
+    expect(fromMail([mail({ from: 'x@other.net', fromName: 'Example', links: [{ url: 'https://example.com/verify?token=1', words: 'Verify' }] })], 'example.com', 50)).toBeUndefined();
+  });
+  it('a mail made to be slow is not slow', () => {
+    const start = performance.now();
+    for (const evil of ['<a ', '<a href="x">', '<style ', '<a href="x"><style ', '<', '<a href=', '<!--']) linksOf(evil.repeat(400_000 / evil.length), '');
+    fromMail([mail({ links: [{ url: `https://example.com/${'complete'.repeat(40_000)}`, words: 'complete'.repeat(20) }] })], 'example.com', 0);
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
   it('reads links from both kinds of mail, and knows the servers', () => {
     expect(linksOf('<a class="b" href="https://e.com/v?a=1&amp;b=2"><b>Verify</b> now</a>', '')).toEqual([{ url: 'https://e.com/v?a=1&b=2', words: 'Verify now' }]);
     expect(linksOf('', 'Confirm here: https://e.com/confirm/x.')[0].url).toBe('https://e.com/confirm/x');
@@ -85,6 +94,8 @@ describe('reading a form', () => {
     const b = (name: string, enabled = true) => ({ role: 'Button', name, enabled });
     expect(submitOf([b('Continue with Google'), b('Create account'), b('Help')])?.name).toBe('Create account');
     expect(submitOf([b('Create account', false), b('Pay now')])).toBeUndefined();
+    for (const news of ['I agree to receive emails about products', 'I agree to be contacted by phone and SMS', 'Ik ga akkoord met het ontvangen van commerciële e-mails', 'I accept personalised advertising and profiling']) expect([news, TERMS.test(news), NEWS.test(news)]).toEqual([news, false, true]);
+    expect(['Place of birth', 'Country of birth', 'Geboorteplaats'].map((n) => readForm([field(n)]).slots)).toEqual([[], [], []]);
     expect([TERMS.test('I agree to the Terms'), NEWS.test('Send me offers and news'), TERMS.test('Ik ga akkoord met de voorwaarden')]).toEqual([true, true, true]);
     const form = readForm([field('Email'), field('Password', 'password')]);
     expect([isForSigningIn(form, [b('Log in')]), isForSigningIn(form, [b('Sign up')])]).toEqual([true, false]);

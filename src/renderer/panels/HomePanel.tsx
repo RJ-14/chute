@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { ExecutionModeId, OrbStyleId, ProviderId, VerbosityLevel } from '../../shared/types';
+import { ChuteSize, ExecutionModeId, OrbStyleId, ProviderId, VerbosityLevel } from '../../shared/types';
 import { ChuteOrb, ORB_STYLES } from '../components/ChuteOrb';
 import { PanelId, useChuteStore } from '../store/useChuteStore';
 import { accountNote } from './accounts';
@@ -19,6 +19,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Detail while working', 'verbosity', 'While working'],
   ['Password managers and banks', 'app rules hidden never look privacy', 'Hidden from the start'],
   ['Orb style', 'appearance mascot character', 'Orb style'],
+  ['Size', 'bigger larger smaller zoom scale text', 'Size'],
   ['Shrink to the orb while working', 'roll up hide bar', 'The bar while working'],
   ['Captions on screen', 'subtitles', 'Captions'],
   ['Speak answers', 'voice feedback silent', 'Speaking'],
@@ -39,6 +40,8 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Find more skills', 'hub community', ['skills', 'find']],
   ['Learn an app', 'import skill', ['skills', 'learn']],
   ['Memory', 'remember knows facts', ['known']],
+  ['Tasks Chute learned', 'steps workflow faster improve', ['known', 'learned']],
+  ['Learning from tasks', 'remember steps workflow improve', 'Learning'],
   ['Connected tools', 'mcp servers', ['tools']],
   ['Control Chute from other programs', 'mcp server port', ['tools', 'manage']],
   ['Updates', 'version', ['computer', 'updates']],
@@ -46,6 +49,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Permissions, microphone and model', 'check test accessibility', ['computer', 'checks']],
   ['Speed and tokens', 'traces statistics', ['computer', 'stats']],
   ['What Chute sees', 'controls clear marks', ['computer', 'screen']],
+  ['Quit Chute', 'close exit stop shut down turn off', 'Quit Chute'],
 ];
 
 export interface Hit {
@@ -68,6 +72,12 @@ const DETAIL: Array<Choice & { value: VerbosityLevel }> = [
   { value: 'normal', label: 'the current step' },
   { value: 'detailed', label: 'every action' },
 ];
+const SIZES: Array<Choice & { value: ChuteSize }> = [
+  { value: 'small', label: 'small' },
+  { value: 'normal', label: 'normal' },
+  { value: 'large', label: 'large' },
+  { value: 'larger', label: 'very large', note: 'As far as your screen has room.' },
+];
 const SPEEDS: Array<[number, string]> = [[0.8, 'slowly'], [1, 'calmly'], [1.05, 'at a normal pace'], [1.25, 'fast'], [1.5, 'very fast']];
 const STEPS = [6, 12, 16, 20];
 
@@ -80,6 +90,40 @@ const yesNo = (name: string, on: boolean, yes: string, no: string, onChange: (on
 });
 
 const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => <h3 className="pb-1 text-[13px] font-medium text-slate-400">{children}</h3>;
+
+/** Quits at once, unless something would stop with it: that is said first. */
+const Quit: React.FC<{ found: boolean }> = ({ found }) => {
+  const busy = useChuteStore((s) => s.status === 'thinking' || s.status === 'acting');
+  const waiting = useChuteStore((s) => s.automations.some((a) => a.state === 'on'));
+  const [asked, setAsked] = useState(false);
+  const button = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (found) button.current?.focus();
+  }, [found]);
+  const stops = [busy && 'The task stops.', waiting && 'Your automations and reminders wait until you open Chute again.'].filter(Boolean).join(' ');
+  const quit = () => void window.chute?.quitChute();
+
+  if (asked && stops) {
+    return (
+      <section className="flex items-center gap-1">
+        <p role="status" className="min-w-0 flex-1 text-sm text-slate-300">{stops}</p>
+        <button type="button" className="btn-quiet" onClick={() => setAsked(false)}>
+          Stay
+        </button>
+        <button type="button" className="btn" autoFocus onClick={quit}>
+          Quit Chute
+        </button>
+      </section>
+    );
+  }
+  return (
+    <section>
+      <button ref={button} type="button" className="btn" onClick={() => (stops ? setAsked(true) : quit())}>
+        Quit Chute
+      </button>
+    </section>
+  );
+};
 
 /** The settings, to be read. Below them the ways down to everything that is more than a sentence. */
 export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void; openPhrase?: string }> = ({ hits, onHit, openPhrase }) => {
@@ -105,7 +149,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
 
   const providers = s.providers.filter((p) => p.id !== 'demo-instant').map((p) => ({ value: p.id, label: p.name.replace(/\s*\(.*?\)/g, '') }));
   const count = (n: number, one: string, many: string) => (n === 0 ? undefined : `${n} ${n === 1 ? one : many}`);
-  const facts = count(s.memories.length, 'thing', 'things');
+  const facts = count(s.memories.length + s.learnedTasks.length, 'thing', 'things');
   const down: Array<[PanelId, string, string | undefined]> = [
     ['did', 'What Chute did', count(s.sessions.length, 'task', 'tasks') ?? 'Nothing yet'],
     ['automations', 'Automations', automationNote(s)],
@@ -164,6 +208,8 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
               choices: [...new Set([...STEPS, settings.maxAgentSteps])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: `${n} steps` })),
               onChange: (n) => void save({ maxAgentSteps: Number(n) }),
             },
+            '. When a task worked, it ',
+            yesNo('Learning', settings.learnTasks !== false, 'remembers the steps', 'forgets the steps', (learnTasks) => void save({ learnTasks }), ['The next time it goes without the detours.']),
             '.',
           ]}
         />
@@ -181,6 +227,8 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
               choices: ORB_STYLES.map((o) => ({ value: o.id, label: o.name, picture: <ChuteOrb status="idle" style={o.id} preview /> })),
               onChange: (id) => void save({ orbStyle: id as OrbStyleId }),
             },
+            ' and its size is ',
+            { name: 'Size', label: SIZES.find((o) => o.value === settings.size)?.label ?? 'normal', value: settings.size, choices: SIZES, onChange: (v) => void save({ size: v as ChuteSize }) },
             '. During a task the bar ',
             yesNo('The bar while working', settings.autoOrbMode, 'rolls up into the orb', 'stays in view', (autoOrbMode) => void save({ autoOrbMode })),
             ' and shows ',
@@ -218,6 +266,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
           </button>
         ))}
       </section>
+      <Quit found={wanted === 'Quit Chute'} />
     </div>
   );
 };

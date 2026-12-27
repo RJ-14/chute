@@ -66,7 +66,8 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
   const hint = !busy && input.trim() ? (enterLabel ?? readLine(input, { settings, shortcuts, automations }).label) : '';
 
   const step = run?.steps.at(-1);
-  const count = run?.steps.length ?? 0;
+  // Step 0 only says that Chute knows this task.
+  const count = run?.steps.filter((s) => s.step > 0).length ?? 0;
 
   return (
     <form onSubmit={submit} className="drag-region flex min-h-16 items-center gap-2 py-2 pl-[72px] pr-2">

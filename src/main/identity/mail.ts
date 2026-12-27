@@ -1,6 +1,6 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
-import { Mail } from './confirm';
+import { isAbout, Mail } from './confirm';
 import { Say } from './say';
 
 export interface Mailbox {
@@ -54,8 +54,8 @@ export const tryMailbox = (box: Pick<Mailbox, 'address' | 'host' | 'password'>):
 
 const FOLDERS = 2;
 
-/** The newest mail since then, in the inbox and among the unwanted. Looks only: nothing is marked as read. */
-export const recentMail = (box: Mailbox, since: number): Promise<Mail[]> =>
+/** The newest mail about this site since then, in the inbox and among the unwanted. Looks only: nothing is marked as read. */
+export const recentMail = (box: Mailbox, since: number, site: string): Promise<Mail[]> =>
   open(box, async (client) => {
     const junk = (await client.list()).find((f) => f.specialUse === '\\Junk')?.path;
     const mails: Mail[] = [];
@@ -66,23 +66,63 @@ export const recentMail = (box: Mailbox, since: number): Promise<Mail[]> =>
       const ids = (await client.search({ since: new Date(since - 86_400_000) }, { uid: true })) || [];
       const last = ids.slice(-MOST);
       if (last.length === 0) continue;
-      for await (const m of client.fetch(last, { uid: true, internalDate: true, source: { maxLength: LARGEST } }, { uid: true })) {
-        const at = new Date(m.internalDate ?? 0).getTime();
-        if (at < since || !m.source) continue;
-        const mail = await simpleParser(m.source, { skipImageLinks: true, skipTextToHtml: true });
+      const wanted: number[] = [];
+      for await (const m of client.fetch(last, { uid: true, internalDate: true, envelope: true }, { uid: true })) {
+        const from = m.envelope?.from?.[0];
+        if (new Date(m.internalDate ?? 0).getTime() >= since && isAbout({ from: from?.address?.toLowerCase() ?? '', fromName: from?.name, subject: m.envelope?.subject ?? '' }, site)) wanted.push(m.uid);
+      }
+      if (wanted.length === 0) continue;
+      for await (const m of client.fetch(wanted, { uid: true, internalDate: true, source: { maxLength: LARGEST } }, { uid: true })) {
+        if (!m.source) continue;
+        const mail = await simpleParser(m.source, { skipImageLinks: true, skipTextToHtml: true, skipHtmlToText: true });
         const from = mail.from?.value[0];
         const html = typeof mail.html === 'string' ? mail.html : '';
-        mails.push({ from: from?.address?.toLowerCase() ?? '', fromName: from?.name, subject: mail.subject ?? '', text: (mail.text ?? strip(html)).slice(0, 20_000), links: linksOf(html, mail.text ?? ''), at });
+        const text = (mail.text ?? wordsOf(html)).slice(0, 20_000);
+        mails.push({ from: from?.address?.toLowerCase() ?? '', fromName: from?.name, subject: mail.subject ?? '', text, links: linksOf(html, text), at: new Date(m.internalDate ?? 0).getTime() });
       }
     }
     return mails;
   });
 
 const unescape = (s: string): string => s.replace(/&amp;/g, '&').replace(/&#x3D;|&#61;/gi, '=').replace(/&quot;/g, '"');
-const strip = (html: string): string => unescape(html.replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+const spaced = (s: string): string => unescape(s).replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+
+const LONGEST_TAG = 5000;
+const MOST_LINKS = 200;
+
+/** Goes through it once and never back, so no mail can keep the vault busy. */
+function readHtml(html: string): { text: string; links: Mail['links'] } {
+  const small = html.toLowerCase();
+  const text: string[] = [];
+  const links: Mail['links'] = [];
+  let link: { url: string; from: number } | undefined;
+  for (let at = 0; at < html.length; ) {
+    const open = html.indexOf('<', at);
+    text.push(html.slice(at, open < 0 ? undefined : open));
+    const close = open < 0 ? -1 : html.indexOf('>', open);
+    if (close < 0) break;
+    text.push(' ');
+    at = close + 1;
+    const tag = html.slice(open, Math.min(at, open + LONGEST_TAG));
+    const name = /^<\/?[a-z]+/i.exec(tag)?.[0].toLowerCase();
+    if (name === '<style' || name === '<script' || name === '<head') {
+      const end = small.indexOf(`</${name.slice(1)}`, at);
+      if (end < 0) break;
+      at = end;
+    } else if (name === '<a') {
+      const url = /\shref\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(tag);
+      link = url ? { url: unescape(url[1] ?? url[2]).trim(), from: text.length } : undefined;
+    } else if (name === '</a' && link && links.length < MOST_LINKS) {
+      links.push({ url: link.url, words: spaced(text.slice(link.from).join('')).slice(0, 200) });
+      link = undefined;
+    }
+  }
+  return { text: spaced(text.join('')), links };
+}
+const wordsOf = (html: string): string => readHtml(html).text;
 
 export function linksOf(html: string, text: string): Mail['links'] {
-  const links = [...html.matchAll(/<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)].map((m) => ({ url: unescape(m[1]).trim(), words: strip(m[2]).slice(0, 200) }));
+  const { links } = readHtml(html);
   if (links.length > 0) return links;
   return [...text.matchAll(/https:\/\/[^\s<>"')\]]+/g)].map((m) => ({ url: m[0].replace(/[.,]+$/, ''), words: text.slice(Math.max(0, m.index - 80), m.index).split('\n').pop() ?? '' }));
 }

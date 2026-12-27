@@ -46,8 +46,8 @@ export interface PlanRequest {
    * Return false to stop listening: what follows no longer matters (an earlier action failed).
    */
   onAction?: (action: ComputerAction) => boolean;
-  /** How this task was carried out before, when it is a saved shortcut. */
-  knownSteps?: string[];
+  /** How this was carried out before. With a goal, it was only something similar. */
+  known?: { steps: string[]; goal?: string };
   /** Chute itself asks the user before sending, paying or deleting. */
   asksBeforeRisk?: boolean;
   signal: AbortSignal;
@@ -470,9 +470,9 @@ function buildUserContext(req: PlanRequest): string {
     );
   }
   parts.push(`User Goal: ${req.prompt}`);
-  if (req.knownSteps && req.knownSteps.length > 0) {
+  if (req.known && req.known.steps.length > 0) {
     parts.push(
-      `This goal succeeded before with these steps. Reuse them and batch as many as you can, but trust the current screen over them:\n${req.knownSteps
+      `${req.known.goal ? `A similar goal succeeded before: ${JSON.stringify(req.known.goal.slice(0, 200))}. These steps did it; change names, texts and choices to fit the User Goal above, which is the only goal.` : 'This goal succeeded before with these steps.'} Reuse them and batch as many as you can, but trust the current screen over them:\n${req.known.steps
         .slice(0, 40)
         .map((s, i) => `${i + 1}. ${s.slice(0, 160)}`)
         .join('\n')}`,
@@ -1324,11 +1324,20 @@ export class AIProviderRegistry {
     return this.planSingle(providerId, req, cfg?.model, cfg?.baseUrl);
   }
 
-  async synthesizeSkillJson(
+  synthesizeSkillJson(prompt: string, screenshotBase64: string | undefined, autoFailover: boolean, preferredProviderId: ProviderId): Promise<Record<string, unknown> | null> {
+    return this.askJson(
+      'You are an expert UI analyst. Synthesize a concise, structured Chute App Skill JSON from the provided UI tree and optional screenshot. Return ONLY valid JSON.',
+      prompt, autoFailover, preferredProviderId, screenshotBase64,
+    );
+  }
+
+  /** One question outside a task; null when no model gives an answer that can be read. */
+  async askJson(
+    system: string,
     prompt: string,
-    screenshotBase64: string | undefined,
     autoFailover: boolean,
     preferredProviderId: ProviderId,
+    screenshotBase64?: string,
   ): Promise<Record<string, unknown> | null> {
     const providerMap = new Map(this.listProviders().map((p) => [p.id, p]));
     const candidates = autoFailover
@@ -1354,12 +1363,12 @@ export class AIProviderRegistry {
       try {
         const raw = await this.callModelRaw(
           c.providerId,
-          'You are an expert UI analyst. Synthesize a concise, structured Chute App Skill JSON from the provided UI tree and optional screenshot. Return ONLY valid JSON.',
+          system,
           prompt,
           { model: c.model, baseUrl: c.baseUrl, screenshotBase64, signal: controller.signal },
         );
-        const match = raw.match(/\{[\s\S]*\}/);
-        if (match) return JSON.parse(match[0]) as Record<string, unknown>;
+        const match = extractBalancedJsonObject(raw.replace(/<think>[\s\S]*?<\/think>/gi, ' '));
+        if (match) return JSON.parse(match) as Record<string, unknown>;
       } catch {
         // Try next candidate
       }
