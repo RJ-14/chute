@@ -31,12 +31,12 @@ describe('what may happen', () => {
     expect(rules.check(press('Next'), mail()).answer).toBe('yes');
     expect(rules.check(press('Sign in'), mail()).answer).toBe('yes');
     for (const label of ['Send', 'Pay €10', 'Delete', 'Post']) expect(rules.check(press(label), mail()).answer, label).toBe('ask');
-    store.updateSettings({ confirmRisky: false });
+    store.updateSettings({ level: 'permissive' });
     expect(rules.check(press('Send'), mail()).answer).toBe('yes');
   });
 
   it('a rule holds even when asking is switched off', () => {
-    store.updateSettings({ confirmRisky: false });
+    store.updateSettings({ level: 'permissive' });
     rules.save({ target: 'Mail', ability: 'send', answer: 'never' });
     rules.save({ target: 'Mail', ability: 'signin', answer: 'ask' });
     expect(rules.check(press('Send'), mail())).toMatchObject({ answer: 'never', reason: 'In Mail it never sends.' });

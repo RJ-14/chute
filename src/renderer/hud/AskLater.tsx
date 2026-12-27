@@ -85,7 +85,7 @@ export const AskLater: React.FC<{ what: Later }> = ({ what }) => {
     },
     act: {
       question: 'May Chute click and type?',
-      note: `So far it only showed what it would do.${settings.confirmRisky ? ' It still asks before sending, paying or deleting.' : ''}`,
+      note: `So far it only showed what it would do.${settings.level !== 'permissive' ? ' It still asks before sending, paying or deleting.' : ''}`,
       yes: (
         <button
           type="button"

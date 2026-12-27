@@ -31,7 +31,7 @@ async function setupHarness() {
 describe('SessionOrchestrator & Mode Switching', () => {
   it('fast-path skips screenshot capture and resolves A11y target coordinates', async () => {
     const { store, osDriver, orchestrator, captureScreenshotBase64, overlayUpdates } = await setupHarness();
-    store.updateSettings({ activeMode: 'fast-path', dryRun: false });
+    store.updateSettings({ activeMode: 'fast-path', dryRun: false, level: 'permissive' });
 
     const res = await orchestrator.runCommand({ prompt: 'Click Save', mode: 'fast-path' });
     expect(res.status).toBe('completed');
@@ -222,7 +222,7 @@ describe('SessionOrchestrator & Mode Switching', () => {
 
   it('blocks destructive commands when guardrails are enabled', async () => {
     const { store, osDriver, orchestrator } = await setupHarness();
-    store.updateSettings({ activeMode: 'fast-path', dryRun: false, guardrailsEnabled: true });
+    store.updateSettings({ activeMode: 'fast-path', dryRun: false });
 
     const res = await orchestrator.runCommand({ prompt: 'type rm -rf /tmp/test', mode: 'fast-path' });
     expect(res.status).toBe('completed');

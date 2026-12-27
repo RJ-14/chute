@@ -1,9 +1,10 @@
 import { Ability, RuleInput } from '../shared/rules';
 import { acts, Draft, inSentence, stepText, triggerText } from '../shared/automation';
 import type { AppSettings } from '../shared/types';
+import { SavedLevel, stricter } from '../shared/permissions';
 import { readWhen } from '../shared/when';
 
-export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts';
+export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts' | 'network';
 
 /** What Enter will do. `label` follows "Enter: "; `done` says what happened. */
 export type Intent =
@@ -31,7 +32,8 @@ const SWITCHES: Array<[key: keyof AppSettings, names: string, say: string, plura
 const PHRASES: Array<[RegExp, Partial<AppSettings>, label: string, done: string]> = [
   [/^(preview only|only preview|alleen (een )?voorbeeld|laat het alleen zien)$/, { dryRun: true }, 'only show what Chute would do', 'Chute now only shows what it would do.'],
   [/^(you may|let chute|chute may) click and type$|^(je|chute) mag klikken en typen$/, { dryRun: false }, 'let Chute click and type', 'Chute may click and type.'],
-  [/^(always )?ask( me)? before (sending|paying|deleting)$|^vraag (het )?(eerst|altijd) voor het (versturen|betalen|verwijderen)$/, { confirmRisky: true }, 'ask before sending, paying or deleting', 'Chute asks before sending, paying or deleting.'],
+  [/^(always )?ask( me)? before (sending|paying|deleting)$|^vraag (het )?(eerst|altijd) voor het (versturen|betalen|verwijderen)$/, { level: 'sensible' }, 'ask before sending, paying or deleting', 'Chute asks before sending, paying or deleting.'],
+  [/^(safe mode|be (very |extra )?careful|veilige modus|wees voorzichtig)$/, { level: 'safe' }, 'work at the level Safe', 'Chute works at “Safe”.'],
   [/^(roll up|hide the bar) while working$|^verberg de balk tijdens het werk$/, { autoOrbMode: true }, 'roll up into the orb while working', 'The bar rolls up while Chute works.'],
   [/^keep the bar (visible|open)$|^houd de balk zichtbaar$/, { autoOrbMode: false }, 'keep the bar in view', 'The bar stays while Chute works.'],
   [/^(be quiet|don['’]?t talk|wees stil|praat niet)$/, { voiceFeedback: false }, 'stop speaking answers', 'Chute no longer speaks its answers.'],
@@ -69,6 +71,7 @@ const PLACES: Array<[names: string, panel: PanelId, say: string, path?: string[]
   ['memory|memories|geheugen', 'known', 'What Chute knows'],
   ['automations|timers|reminders|automatiseringen|herinneringen', 'automations', 'Automations'],
   ['connected tools|mcp servers|gekoppelde tools', 'tools', 'Connected tools'],
+  ['network|devices on (?:the|my) network|netwerk|apparaten op (?:het|mijn) netwerk', 'network', 'your network'],
   ['vault|password vault|kluis|wachtwoordkluis', 'accounts', 'Accounts'],
   ['models?|model order|modellen', 'thinking', 'the order of models', ['order']],
   ['api keys?|api[- ]sleutels', 'thinking', 'the keys', ['keys']],
@@ -86,7 +89,7 @@ const BARE: typeof PLACES = [
 ];
 
 /** The whole sentence has to fit; anything more, anything else, is a task. Only ever makes rules stricter. */
-export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' | 'ttsVolume'>, now = new Date()): Intent {
+export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' | 'ttsVolume' | 'level'>, now = new Date()): Intent {
   const said = text.trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '').replace(/^(please|could you|can you|kun je|wil je) /i, '').replace(/ (please|alsjeblieft|graag)$/i, '');
   const low = said.toLowerCase();
   if (!low) return TASK;
@@ -107,7 +110,10 @@ export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' |
       done: `${say[0].toUpperCase()}${say.slice(1)} ${plural ? 'are' : 'is'} ${on ? 'on' : 'off'}.`,
     };
   }
-  for (const [re, patch, label, done] of PHRASES) if (re.test(low)) return { kind: 'setting', patch, label, done };
+  for (const [re, patch, label, done] of PHRASES) if (re.test(low)) {
+    // Words can make Chute more careful, never less.
+    return { kind: 'setting', patch: patch.level ? { level: stricter(settings.level, patch.level) as SavedLevel } : patch, label, done };
+  }
   for (const [re, key, by, label, done] of RELATIVE) {
     if (!re.test(low)) continue;
     const [min, max] = LIMITS[key];

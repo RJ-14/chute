@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowUp, GripVertical, Menu, Mic, Square, VolumeX, X } from 'lucide-react';
+import { godWords } from '../panels/Permissions';
 import { VoiceTranscript } from '../components/VoiceTranscript';
 import { PanelKeys } from '../panels/Panel';
 import { readLine, useChuteStore, vaultWaits } from '../store/useChuteStore';
@@ -20,7 +21,7 @@ interface CommandRowProps {
 export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps, panelKeys, enterLabel }) => {
   const {
     settings, status, statusMessage, run, shortcuts, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel, automations,
-    updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, updateSettings, installUpdateNow, vault, vaultStep,
+    god, setGodMode, updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, updateSettings, installUpdateNow, vault, vaultStep,
   } = useChuteStore();
   const [noting, setNoting] = useState(false);
   const busy = status === 'thinking' || status === 'acting';
@@ -103,12 +104,17 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
     
         </span>
           <span className="block truncate text-[13px] text-slate-400">
-            {[count > 0 && `Step ${count}`, run?.app && `in ${run.app}`, settings.dryRun && 'preview only'].filter(Boolean).join(', ') || run?.prompt}
+            {[count > 0 && `Step ${count}`, run?.app && `in ${run.app}`, settings.dryRun && 'preview only', god && 'God mode'].filter(Boolean).join(', ') || run?.prompt}
           </span>
         </button>
       )}
 
       <div className="no-drag flex shrink-0 items-center gap-1">
+        {god && (
+          <button type="button" className="btn-quiet text-rose-300" title={`Chute asks nothing, ${godWords(god)}. Click to turn it off.`} onClick={() => void setGodMode('off')}>
+            God mode
+          </button>
+        )}
         {settings.dryRun && !busy && !voice && (
           <button type="button" className="btn-quiet text-amber-300" title="Chute only shows what it would do. Click to let it click and type." onClick={() => void updateSettings({ dryRun: false })}>
             Preview only

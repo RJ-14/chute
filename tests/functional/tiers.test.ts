@@ -279,6 +279,7 @@ describe('Tier 5: judgement and conversation', () => {
     let checks = 0;
     const s = await startSim({
       desktop,
+      settings: { level: 'permissive' },
       plans: [
         { summary: 'Typed', done: true, actions: [{ type: 'click', elementId: 'ax-0' }, { type: 'type', text: 'draft' }] },
         { summary: 'Saved', done: true, actions: [{ type: 'click', elementId: 'ax-2' }] },

@@ -1,5 +1,6 @@
 import type { PowerAction } from './automation';
 import type { PersonKey } from './person';
+import type { SavedLevel } from './permissions';
 import type { RuleSuggestion } from './rules';
 export type ExecutionModeId = 'hybrid' | 'live-stream' | 'fast-path';
 
@@ -151,6 +152,8 @@ export interface A11ySnapshot {
   nodes: A11yNode[];
   openWindows?: OpenWindowInfo[];
   activeUrl?: string;
+  /** The folder a file manager, or a window to open or save, shows. Decides about permissions; a model does not get it. */
+  folder?: string;
   isForeground?: boolean;
   windowBounds?: BoundingBox;
   screen?: { width: number; height: number; scaleFactor?: number };
@@ -635,9 +638,8 @@ export interface AppSettings {
   verbosity: VerbosityLevel;
   skillHubUrl: string;
   dryRun: boolean;
-  guardrailsEnabled: boolean;
-  /** Ask before sending, publishing, paying or deleting. */
-  confirmRisky: boolean;
+  /** How free Chute is. God mode is not a setting: it ends by itself. */
+  level: SavedLevel;
   /** Remember the steps of tasks that worked, and use them again. */
   learnTasks: boolean;
   /** The first-run check of permissions, microphone and model has been completed or skipped. */
@@ -813,6 +815,8 @@ export interface SessionStreamEvent {
   speak?: string;
   /** What Chute learned from the task of this session, or how much that helped. */
   learned?: string;
+  /** News that belongs to no task. */
+  news?: string;
   /** The automation this is a run of, in words. */
   automation?: string;
   timestamp: number;

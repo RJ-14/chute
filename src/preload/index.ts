@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   ConfigureProviderRequest,
   ChuteBridgeAPI,
@@ -6,6 +6,8 @@ import type {
 } from '../shared/ipc';
 import type { AutomationState, Draft } from '../shared/automation';
 import type { VaultRequest, VaultState } from '../shared/identity';
+import type { NetworkState } from '../shared/network';
+import type { GodMode } from '../shared/permissions';
 import type {
   AppSettings,
   ChuteSkill,
@@ -33,6 +35,15 @@ const CHANNELS = {
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   SESSION_UNDO: 'chute:session:undo',
+  NETWORK_ASK: 'chute:network:ask',
+  NETWORK_OPEN: 'chute:network:open',
+  NETWORK_CHANGED: 'chute:network:changed',
+  PERMISSIONS_STATE: 'chute:permissions:state',
+  PERMISSIONS_SAVE: 'chute:permissions:save',
+  PERMISSIONS_REMOVE: 'chute:permissions:remove',
+  PERMISSIONS_PICK: 'chute:permissions:pick',
+  PERMISSIONS_GOD: 'chute:permissions:god',
+  PERMISSIONS_GOD_CHANGED: 'chute:permissions:god-changed',
   RULES_LIST: 'chute:rules:list',
   RULES_SAVE: 'chute:rules:save',
   RULES_REMOVE: 'chute:rules:remove',
@@ -148,6 +159,24 @@ const api: ChuteBridgeAPI = {
   listAnswers: () => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_JOURNAL),
   removeAnswers: (ids: string[]) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_FORGET, ids),
   reportBattery: (percent: number) => ipcRenderer.send(CHANNELS.AUTOMATIONS_BATTERY, percent),
+  network: (request) => ipcRenderer.invoke(CHANNELS.NETWORK_ASK, request),
+  openService: (deviceId, index) => ipcRenderer.invoke(CHANNELS.NETWORK_OPEN, deviceId, index),
+  onNetworkChanged: (cb) => {
+    const listener = (_: unknown, state: NetworkState) => cb(state);
+    ipcRenderer.on(CHANNELS.NETWORK_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.NETWORK_CHANGED, listener);
+  },
+  permissions: () => ipcRenderer.invoke(CHANNELS.PERMISSIONS_STATE),
+  savePermission: (rule) => ipcRenderer.invoke(CHANNELS.PERMISSIONS_SAVE, rule),
+  removePermission: (id: string) => ipcRenderer.invoke(CHANNELS.PERMISSIONS_REMOVE, id),
+  pickPath: (what) => ipcRenderer.invoke(CHANNELS.PERMISSIONS_PICK, what),
+  pathOf: (file) => webUtils.getPathForFile(file),
+  setGodMode: (on) => ipcRenderer.invoke(CHANNELS.PERMISSIONS_GOD, on),
+  onGodMode: (cb) => {
+    const listener = (_: unknown, god: GodMode | null) => cb(god);
+    ipcRenderer.on(CHANNELS.PERMISSIONS_GOD_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.PERMISSIONS_GOD_CHANGED, listener);
+  },
   listRules: () => ipcRenderer.invoke(CHANNELS.RULES_LIST),
   saveRule: (rule) => ipcRenderer.invoke(CHANNELS.RULES_SAVE, rule),
   removeRule: (id: string) => ipcRenderer.invoke(CHANNELS.RULES_REMOVE, id),

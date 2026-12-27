@@ -4,6 +4,8 @@ import {
   acts, Automation, AutomationState, Card, Draft, JournalEntry, MINUTE, PowerAction, Proposal, readDraft, sentence,
 } from '../../shared/automation';
 import { SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
+import { Need } from '../../shared/permissions';
+import { isPhone } from '../permissions/needs';
 import { LocalStore } from '../db/store';
 import { OSDriver } from '../os/driver';
 import { powerCommand } from '../system/power';
@@ -23,6 +25,8 @@ export interface AutomationHost {
   locked(): boolean;
   engine: { readonly busy: boolean; runCommand(req: SendCommandRequest): Promise<SendCommandResponse>; interrupt(): boolean };
   driver: OSDriver;
+  /** Why the user's permissions rule this out, or undefined. */
+  forbids?(need: Need): string | undefined;
   runSystem(command: string, args: string[]): Promise<void>;
   changed(state: AutomationState): void;
   attention(card?: Card): void;
@@ -56,8 +60,13 @@ export class AutomationService {
         preview: () => store.getSettings().dryRun,
         task: (prompt, automation, run) => this.task(prompt, automation, run.trigger),
         stopTask: () => void engine.interrupt(),
-        open: (target) => host.driver.execute(/^https:/i.test(target) ? { type: 'open_url', url: target } : { type: 'focus_window', appName: target }),
+        open: async (target) => {
+          const web = /^https:/i.test(target);
+          this.mayStill(web ? { kind: 'feature', id: 'openWeb' } : isPhone(target) ? { kind: 'device', id: 'phone' } : undefined);
+          return host.driver.execute(web ? { type: 'open_url', url: target } : { type: 'focus_window', appName: target });
+        },
         switchOff: async (what) => {
+          if (what === 'shutdown' || what === 'restart') this.mayStill({ kind: 'feature', id: 'power' });
           const { command, args } = powerCommand(what, host.platform, process.env.XDG_CURRENT_DESKTOP);
           await host.runSystem(command, args);
         },
@@ -94,6 +103,12 @@ export class AutomationService {
     this.signals.happened('started');
     this.stopClock = everySecond?.(() => void this.tick());
     this.changed();
+  }
+
+  /** An automation was approved when it was made; a "never" that came later still stops it. */
+  private mayStill(need?: Need): void {
+    const no = need && this.host.forbids?.(need);
+    if (no) throw new Error(no);
   }
 
   private ticking = false;

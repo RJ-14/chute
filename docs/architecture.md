@@ -138,7 +138,7 @@ flowchart LR
 ## 5. Human-in-the-Loop Safety & Security Model
 
 1. **Instant Interrupt (`Escape` or voice barge-in)**: Immediately cancels the `AbortController` on the AI stream, clears the action queue, and hides the AI cursor.
-2. **Action Guardrails**: Destructive actions (e.g., `rm`, formatting, password fields, checkout/delete confirmations) can require one-click confirmation when Guardrail Mode is enabled.
+2. **Levels and Permissions** (`src/shared/permissions.ts`, `src/main/permissions/`): `Permissions.check` is asked before every action, next to the app rules in `RuleBook`. `needs.ts` works out which files, features and devices an action touches, `paths.ts` where a path really leads, and `decideNeed` weighs the user's rules and the level. God mode lives in memory only and counts for the user's own task (`forUser`), never for automations or other programs.
 3. **Dry-Run / Simulation Mode**: Lets users preview AI cursor movements and annotations on screen without dispatching real OS clicks/keystrokes.
 4. **Secret Isolation**: Renderer has `contextIsolation: true`, `nodeIntegration: false`, and strict preload bridge. API keys never leave Main process memory/keychain.
 
@@ -164,7 +164,17 @@ The user's logins live in `identities/identities.vault`, not in SQLite and apart
 - `scrub.ts`: what was filled in is taken out of snapshots (`rules/shield.ts`), model and voice requests (`ai/wire.ts`) and results of pages and tools. When it does not answer within a second, the request is not sent. During filling there is no screenshot; afterwards password fields are painted black.
 - While the accounts are on the screen, Chute's window is protected from capture; on Linux Chute then takes no screenshot. While the master password is asked for, the bar starts no task and takes no focus: what is typed may be that password.
 
-## 8. Frontend Component Architecture
+## 8. Devices on the network (`src/main/network/`, `src/shared/network.ts`)
+
+`NetworkService` keeps the list; `process.ts` runs in a utility process of its own and does the talking, so answers of strangers are read apart from the keys and the models.
+
+- `addresses.ts`: `mayContact` is the one check before anything is sent: a private address of the network the computer is in, at most 1,024 of them, never through a VPN. `NetworkService.keep` applies it again to what comes back.
+- `listen.ts`: Bonjour, UPnP and WS-Discovery. A UPnP description is only read from the device that announced it.
+- `look.ts`: only on request. One knock on every address, then about 40 ports on the devices that are there. It reads greetings and page titles and signs in nowhere.
+- A network is recognized by the hardware address of its router and is asked about first. A device is recognized by its own.
+- `hostsOf` in `permissions/needs.ts` finds the device a link, path or tool goes to, so each device has a permission. `forTask` gives a model only the devices its task is about.
+
+## 9. Frontend Component Architecture
 
 - **`HudApp`** (Always-on-top compact floating bar, draggable, frameless):
   - `ModeSelectorPill` — 3-way segmented control (`Hybrid Turbo`, `Live Stream`, `Fast-Path`) with live latency badge

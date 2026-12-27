@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { readIntent } from '../src/renderer/intent';
 import { AppSettings } from '../src/shared/types';
 
-const now = { ttsRate: 1, ttsVolume: 0.5 } as AppSettings;
+const now = { ttsRate: 1, ttsVolume: 0.5, level: 'permissive' } as AppSettings;
 const read = (text: string) => readIntent(text, now);
 
 describe('settings', () => {
@@ -16,11 +16,18 @@ describe('settings', () => {
     ['preview only', { dryRun: true }],
     ['you may click and type', { dryRun: false }],
     ['je mag klikken en typen', { dryRun: false }],
-    ['ask before sending', { confirmRisky: true }],
+    ['ask before sending', { level: 'sensible' }],
+    ['safe mode', { level: 'safe' }],
+    ['wees voorzichtig', { level: 'safe' }],
     ['talk slower', { ttsRate: 0.85 }],
     ['praat sneller', { ttsRate: 1.15 }],
     ['talk louder', { ttsVolume: 0.65 }],
   ])('%s', (text, patch) => expect(read(text)).toMatchObject({ kind: 'setting', patch }));
+
+  it('words only make Chute more careful', () => {
+    expect(readIntent('ask before sending', { ...now, level: 'safe' })).toMatchObject({ patch: { level: 'safe' } });
+    for (const t of ['god mode', 'turn on god mode', 'level permissive', 'permissive mode', 'stop asking']) expect(read(t).kind).toBe('task');
+  });
 
   it('stays within what the voice can do', () => {
     expect(readIntent('talk faster', { ttsRate: 2, ttsVolume: 1 } as AppSettings)).toMatchObject({ patch: { ttsRate: 2 } });

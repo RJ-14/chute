@@ -8,10 +8,25 @@
 
 - **Dry-Run by Default**: Chute starts in `DRY-RUN` mode so actions are only simulated on the transparent overlay until you explicitly switch to `LIVE`.
 - **Instant Panic Stop**: Press `Esc` (or `Ctrl/Cmd+Shift+Esc` globally) to immediately abort in-flight AI streams, OS actions, and speech playback.
-- **Action Guardrails**: Blocks high-impact destructive patterns (`rm -rf`, `format`, `shutdown`, `Alt+F4`, etc.) when enabled.
+- **Levels and Permissions**: One level (Safe, Sensible, On a leash, Permissive) sets how free Chute is; rules for folders, files, features, devices, apps and websites make exceptions. See below.
+- **Destructive Commands**: Patterns such as `rm -rf`, `format`, `shutdown` and `Alt+F4` are blocked, and asked about at Permissive.
 - **Encrypted Key Storage**: API keys are stored via Electron `safeStorage` (Windows DPAPI / macOS Keychain / Linux Secret Service) and never exposed to the renderer process.
 - **Vault for Logins (preview)**: Kept in a separate process and encrypted with AES-256-GCM under a master password (scrypt, N=2^17). No model, log, history or MCP client gets a password from it. See below.
 - **Sandboxed Renderer**: All BrowserWindows run with `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`.
+
+## Permissions
+
+- Code decides, in one place, before every action: for tasks, automations, and programs that control Chute. A model is told what was refused and has no say.
+- Only the settings window raises the level or loosens a rule. A typed or spoken sentence, a model, a web page or another program can only make Chute more careful.
+- Paths are judged where they really lead, after links, `..` and other spellings.
+- **It is not a wall in the system.** What Chute opens, saves or gives to a tool itself is certain. In other apps it depends on what the window shows. A command in a terminal can reach any folder, and what a connected tool does by itself cannot be seen, so both have a permission of their own. Who needs a wall needs another user account.
+- **God mode** asks nothing. A web page or mail that tries to give Chute orders is then not stopped by a question. It is turned on by hand, ends after an hour or when the computer locks unless chosen otherwise, never survives a restart, and never counts for automations and other programs. The user's own "never" rules hold.
+
+## Devices on the Network
+
+- Off until it is turned on, and asked for each network. Only private addresses of the network the computer is in are contacted.
+- It listens to what devices announce. Trying ports happens only when the user starts it. Nothing signs in, tries passwords or looks for weak spots.
+- What devices say is untrusted text: shortened, cleaned, and marked as data for a model. The list stays on the computer.
 
 ## The Vault Is a Preview
 

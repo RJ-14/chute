@@ -52,6 +52,7 @@ public static class ChuteWorker {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
@@ -205,6 +206,43 @@ public static class ChuteWorker {
   }
   static string Cut(string s, int n) { return s.Length > n ? s.Substring(0, n) : s; }
 
+  static object Ask(object o, string member) {
+    return o == null ? null : o.GetType().InvokeMember(member, System.Reflection.BindingFlags.GetProperty | System.Reflection.BindingFlags.InvokeMethod, null, o, null);
+  }
+
+  /// The folder that Explorer, or a window to open or save, shows. A title only gives its name, and many folders share one.
+  static string FolderOf(Win t) {
+    string cls = Class(t.H);
+    if (cls == "#32770") {
+      string shown = "";
+      EnumChildWindows(t.H, delegate(IntPtr h, IntPtr l) {
+        if (Class(h) != "ToolbarWindow32") return true;
+        // "Address: C:\\Users\\me", in the language of Windows.
+        var m = Regex.Match(Title(h), @"^[^:\\]{2,20}: (.+)$");
+        if (m.Success && Class(GetParent(h)) == "Breadcrumb Parent") shown = m.Groups[1].Value;
+        return shown.Length == 0;
+      }, IntPtr.Zero);
+      return shown;
+    }
+    if (cls != "CabinetWClass") return "";
+    object shell = null;
+    try {
+      shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+      var here = new List<KeyValuePair<string, string>>();
+      foreach (object w in (System.Collections.IEnumerable)Ask(shell, "Windows")) {
+        try {
+          if (new IntPtr(Convert.ToInt64(Ask(w, "HWND"))) != t.H) continue;
+          string path = Ask(Ask(Ask(Ask(w, "Document"), "Folder"), "Self"), "Path") as string ?? "";
+          here.Add(new KeyValuePair<string, string>(Ask(w, "LocationName") as string ?? "", path));
+        } catch { }
+      }
+      // Every tab is in the list. The title belongs to the one in front.
+      var named = here.Where(p => p.Key.Length > 0 && (t.Title.StartsWith(p.Key, StringComparison.OrdinalIgnoreCase) || t.Title.StartsWith(p.Value, StringComparison.OrdinalIgnoreCase))).Select(p => p.Value).Distinct().ToArray();
+      var all = here.Select(p => p.Value).Distinct().ToArray();
+      return named.Length == 1 ? named[0] : all.Length == 1 ? all[0] : "";
+    } catch { return ""; } finally { if (shell != null) Marshal.ReleaseComObject(shell); }
+  }
+
   static Obj Inspect(Obj cmd) {
     int budget = Int(cmd, "budgetMs", 400), limit = Int(cmd, "limit", 90);
     var wins = Windows();
@@ -216,6 +254,7 @@ public static class ChuteWorker {
     };
     if (target == null) { res["isForeground"] = true; res["nodes"] = new Obj[0]; return res; }
     res["windowTitle"] = target.Title; res["processName"] = target.Proc; res["windowBounds"] = Rect(target.R);
+    res["folder"] = FolderOf(target);
 
     var clock = Stopwatch.StartNew();
     var found = new List<Found>();

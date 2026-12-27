@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { ABILITIES, Ability, AppRule, HIDDEN_BY_DEFAULT, isSite, RuleAnswer, ruleWords, sameTarget } from '../../shared/rules';
 import { useChuteStore } from '../store/useChuteStore';
+import { About, NewPermission, PermissionList } from './Permissions';
 import { Sentence } from './Sentence';
 
 const ABOUT: Record<Ability, string> = {
@@ -16,12 +17,36 @@ const note = (ability: Ability, answer: RuleAnswer) =>
 const choices = (r: Pick<AppRule, 'ability' | 'recipient'>) =>
   ANSWERS[r.ability].map((answer) => ({ value: answer, label: ruleWords({ ...r, answer }), note: note(r.ability, answer) }));
 
-const NewRule: React.FC<{ onDone: () => void }> = ({ onDone }) => {
+const ABOUTS: Array<[About | 'app', string]> = [['app', 'An app or website'], ['folder', 'A folder'], ['file', 'A file'], ['feature', 'A feature'], ['device', 'A device']];
+
+/** One place for every kind of rule. */
+const NewRule: React.FC<{ dropped?: string; onDone: () => void }> = ({ dropped, onDone }) => {
+  const [about, setAbout] = useState<About | 'app'>(dropped ? 'folder' : 'app');
+  return (
+    <div className="space-y-3 pt-2">
+      <div className="flex gap-2">
+        <select aria-label="Rule about" className="field" value={dropped ? 'folder' : about} onChange={(e) => setAbout(e.target.value as About | 'app')} disabled={Boolean(dropped)}>
+          {ABOUTS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {dropped ? 'What you dropped' : label}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="btn-quiet" onClick={onDone}>
+          Cancel
+        </button>
+      </div>
+      {about === 'app' && !dropped ? <NewAppRule onDone={onDone} /> : <NewPermission about={dropped ? 'folder' : (about as About)} dropped={dropped} onDone={onDone} />}
+    </div>
+  );
+};
+
+const NewAppRule: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   const { saveRule } = useChuteStore();
   const [target, setTarget] = useState('');
   const [ability, setAbility] = useState<Ability>('look');
   return (
-    <div className="space-y-3 pt-2">
+    <div className="space-y-3">
       <div className="flex gap-2">
         <input type="text" autoFocus aria-label="App or website" placeholder="App or website" className="field w-56" value={target} onChange={(e) => setTarget(e.target.value)} />
         <select aria-label="What it is about" className="field" value={ability} onChange={(e) => setAbility(e.target.value as Ability)}>
@@ -31,9 +56,6 @@ const NewRule: React.FC<{ onDone: () => void }> = ({ onDone }) => {
             </option>
           ))}
         </select>
-        <button type="button" className="btn-quiet" onClick={onDone}>
-          Cancel
-        </button>
       </div>
       {target.trim() && (
         <div role="radiogroup" aria-label={`Rule for ${target.trim()}`} className="flex flex-wrap gap-2">
@@ -63,10 +85,20 @@ const NewRule: React.FC<{ onDone: () => void }> = ({ onDone }) => {
 /** "In Mail it asks before sending." The user's own rules, what Chute learned, and what is hidden from the start. */
 export const RuleSentences: React.FC<{ openPhrase?: string }> = ({ openPhrase }) => {
   const { rules, saveRule, removeRule } = useChuteStore();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(openPhrase === 'Add a rule');
+  const [dropped, setDropped] = useState<string>();
+  const drop = (e: React.DragEvent) => {
+    const file = e.dataTransfer.files[0];
+    const where = file && window.chute?.pathOf(file);
+    if (!where) return;
+    e.preventDefault();
+    setDropped(where);
+    setAdding(true);
+  };
   const hidden = HIDDEN_BY_DEFAULT.filter((d) => !rules.some((r) => r.ability === 'look' && !r.recipient && sameTarget(r.target, d.target)));
   return (
-    <>
+    <div onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+      <PermissionList />
       {rules.map((r) => (
         <Sentence
           key={r.id}
@@ -115,12 +147,19 @@ export const RuleSentences: React.FC<{ openPhrase?: string }> = ({ openPhrase })
         ]}
       />
       {adding ? (
-        <NewRule onDone={() => setAdding(false)} />
+        <NewRule
+          key={dropped}
+          dropped={dropped}
+          onDone={() => {
+            setAdding(false);
+            setDropped(undefined);
+          }}
+        />
       ) : (
         <button type="button" className="btn-quiet -ml-3" onClick={() => setAdding(true)}>
           Add a rule
         </button>
       )}
-    </>
+    </div>
   );
 };

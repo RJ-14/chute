@@ -20,17 +20,24 @@ if (!observeOnly && process.env.CHUTE_LIVE !== '1') {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const timings = [];
+/** A step that waits for an answer nobody gives has to fail, not hold up everything until the job is stopped. */
+const CHECK_LIMIT = 120_000;
 async function check(name, fn) {
   const at = performance.now();
+  let limit;
   try {
-    await fn();
+    await Promise.race([fn(), new Promise((_r, reject) => (limit = setTimeout(async () => reject(new Error(`not finished after ${CHECK_LIMIT / 1000} s${await onScreen()}`)), CHECK_LIMIT)))]);
     results.push(true);
     console.log(`  ok    ${name} (${Math.round(performance.now() - at)} ms)`);
   } catch (err) {
     results.push(false);
     console.log(`  FAIL  ${name}: ${err.message}`);
+  } finally {
+    clearTimeout(limit);
   }
 }
+/** What Chute shows, once it runs: usually the question it waits for. */
+let onScreen = async () => '';
 const expect = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
@@ -231,6 +238,7 @@ if (exe) {
       waiting.set(++id, { resolve, reject });
       socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
     });
+  onScreen = () => Promise.race([js('document.body.innerText').then((t) => `; on the screen: ${t.replace(/\s+/g, ' ').slice(0, 600)}`), sleep(5000).then(() => '; the window does not answer')]).catch(() => '');
   await check('starts and shows its window', async () => {
     const target = await until(async () => {
       const list = await fetch(`http://127.0.0.1:${debugPort}/json`).then((r) => r.json(), () => []);
@@ -252,7 +260,7 @@ if (exe) {
     await js(`(async () => {
       await window.chute.configureProvider({ id: 'custom-openai', model: 'scripted-vision', baseUrl: 'http://127.0.0.1:${port}/v1' });
       await window.chute.setFailoverChain([{ providerId: 'custom-openai', model: 'scripted-vision', enabled: true }]);
-      await window.chute.updateSettings({ activeProvider: 'custom-openai', dryRun: ${observeOnly}, voiceFeedback: false, autoUpdateEnabled: false, analyticsEnabled: false, mcpServerEnabled: false, verifierEnabled: false, setupDone: true, tour: 'done', confirmRisky: false, autoOrbMode: false });
+      await window.chute.updateSettings({ activeProvider: 'custom-openai', dryRun: ${observeOnly}, voiceFeedback: false, autoUpdateEnabled: false, analyticsEnabled: false, mcpServerEnabled: false, verifierEnabled: false, setupDone: true, tour: 'done', level: 'permissive', autoOrbMode: false });
     })()`);
     // As after a restart: the page reads its settings afresh.
     await js('window.before = true; setTimeout(() => location.reload(), 30)');

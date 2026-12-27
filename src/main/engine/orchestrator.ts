@@ -24,7 +24,9 @@ import { OSDriver, ScreenFingerprint } from '../os/driver';
 import { AIProviderRegistry, ConversationTurn } from '../ai/providers';
 import { SkillManager } from '../skills/manager';
 import { McpClientManager } from '../mcp/mcpClient';
-import { evaluateGuardrail } from '../security/guardrails';
+import { showsFolder } from '../permissions/needs';
+import type { Ruling } from '../permissions/permissions';
+import { atLevel, PermissionRule } from '../../shared/permissions';
 import { isOpenableDocument } from '../security/urls';
 import { normalizeLabel, resolveTarget, toOverlayPoint } from './targeting';
 import { placeOfScreen, RuleBook, targetOf, Verdict } from '../rules/ruleBook';
@@ -32,7 +34,7 @@ import { hiddenView, Shield } from '../rules/shield';
 import { looksLikeMoney } from '../rules/money';
 import { isBrowser, isSite } from '../../shared/rules';
 import { UndoJournal } from './undo';
-import { ALWAYS_HERE, CANCEL, readApproval } from '../../shared/approval';
+import { ALWAYS, ALWAYS_HERE, CANCEL, NEVER, readApproval, THIS_TASK } from '../../shared/approval';
 import { CHECK_FIRST, PowerAction } from '../../shared/automation';
 import type { SignInRequest, SignInResult } from '../identity/signIn';
 import { Did, FinishedRun, Recalled } from './learner';
@@ -60,6 +62,8 @@ export interface OrchestratorHooks {
   signUp?: (req: SignInRequest) => Promise<SignInResult>;
   /** Remembers which steps made a task work; see learner.ts. */
   learner?: { recall(prompt: string): Recalled | undefined; finished(run: FinishedRun): void };
+  /** What the user's network offers for this task; see network/service.ts. */
+  devicesFor?: (prompt: string) => string[];
   /** Takes used passwords out of text from a page or tool before it is kept. */
   scrub?: (text: string) => Promise<string>;
   onSessionEvent?: (event: SessionStreamEvent) => void;
@@ -87,6 +91,8 @@ const MAX_FAILED_STEPS = 3;
 const INPUT_ACTIONS = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'scroll', 'drag']);
 /** Doing these again when an automation starts over changes nothing. */
 const REPEATABLE = new Set<ComputerAction['type']>(['move', 'scroll', 'focus_window', 'open_url', 'fetch_url', 'wait', 'speak', 'annotate', 'highlight_element']);
+/** Explorer needs a moment to show a folder that was opened. */
+const FOLDER_OPENS_MS = 300;
 /** Nothing to do again the next time. */
 const PASSING = new Set<ComputerAction['type']>(['wait', 'move', 'speak', 'ask_user', 'annotate', 'highlight_element', 'remember', 'automate', 'power']);
 /** These either throw or have worked; looking at the screen again adds nothing. */
@@ -205,6 +211,7 @@ export class SessionOrchestrator {
   /** Of the user's own last task: an automation does not take its Undo away. */
   private ownUndo = this.undo;
   readonly rules: RuleBook;
+  private programsLooking = 0;
 
   constructor(
     private store: LocalStore,
@@ -217,6 +224,9 @@ export class SessionOrchestrator {
   ) {
     this.osDriver = shield.driver;
     this.rules = shield.rules;
+    this.rules.permissions.forUser = () => Boolean(this.currentAbort) && !this.currentOrigin && this.programsLooking === 0;
+    this.rules.permissions.toolName = (id) => mcpClient?.listServers().find((s) => s.config.id === id)?.config.name;
+    if (hooks.documentsDir) this.rules.permissions.documentsDir = hooks.documentsDir;
     this.skills = skills;
     this.mcpClient = mcpClient;
     this.overlayState = {
@@ -394,8 +404,12 @@ export class SessionOrchestrator {
       const action = resolveTarget(raw, screen);
       const verdict = this.rules.check(action, screen);
       if (verdict.answer === 'never') throw new Error(`Not allowed: ${verdict.reason}`);
-      if (verdict.answer === 'ask') {
-        await this.askForExternal(verdict, screen, action, guard);
+      const rulings = await this.rules.permissions.check(action, screen, { resolve: (f) => this.resolveDocumentPath(f) });
+      const refused = rulings.find((r) => r.answer === 'never');
+      if (refused) throw new Error(`Not allowed: ${refused.reason}`);
+      if (verdict.answer === 'ask' || rulings.length > 0) {
+        if (verdict.answer === 'ask') await this.askForExternal(verdict, screen, action, guard);
+        for (const ruling of rulings) await this.askForExternal({ answer: 'ask', place: verdict.place, ability: 'act', learnable: false }, screen, action, guard, ruling);
         // Answering put Chute in front.
         await this.osDriver.execute({ type: 'focus_window', appName: screen.processName, titleContains: screen.hidden ? undefined : screen.windowTitle });
       }
@@ -406,11 +420,21 @@ export class SessionOrchestrator {
     }
   }
 
-  private async askForExternal(verdict: Verdict, screen: A11ySnapshot, action: ComputerAction, guard: AbortController): Promise<void> {
+  /** The screen for another program: also while the user's own task runs in God mode, it sees no more than usual. */
+  async seenByPrograms(): Promise<A11ySnapshot> {
+    this.programsLooking++;
+    try {
+      return await this.osDriver.inspectA11yTree();
+    } finally {
+      this.programsLooking--;
+    }
+  }
+
+  private async askForExternal(verdict: Verdict, screen: A11ySnapshot, action: ComputerAction, guard: AbortController, ruling?: Ruling): Promise<void> {
     const emit = (partial: Omit<SessionStreamEvent, 'sessionId' | 'mode' | 'timestamp'>) =>
       this.hooks.onSessionEvent?.({ sessionId: 'external', mode: this.store.getSettings().activeMode, timestamp: Date.now(), ...partial });
     const timer = setTimeout(() => guard.abort(new Error('No answer')), EXTERNAL_ANSWER_MS);
-    const question = { ...approvalQuestion('external', verdict, screen.processName, action.type === 'type' ? action.text : undefined), context: 'Another program asks for this.' };
+    const question = { ...approvalQuestion('external', verdict, screen.processName, action.type === 'type' ? action.text : undefined), context: ['Another program asks for this.', ruling?.detail].filter(Boolean).join('\n'), ...(ruling?.question && { question: ruling.question }) };
     let approved = false;
     try {
       approved = readApproval(await this.waitForUserAnswer(question, guard.signal, emit, () => {})).kind === 'approve';
@@ -554,7 +578,9 @@ export class SessionOrchestrator {
     let askedAboutMoney = false;
     let declined = false;
     // Nothing is sent or deleted in a simulation, so there is nothing to approve either.
-    const asksBeforeRisk = settings.confirmRisky !== false && !dryRun;
+    const asksBeforeRisk = atLevel(this.rules.permissions.level(), 'send') !== 'yes' && !dryRun;
+    /** Files, features and devices the user allowed for this task only. */
+    const forNow: PermissionRule[] = [];
 
     const startedAt = performance.now();
     this.store.recordInteraction(sessionId, 'user', req.prompt, mode, 0);
@@ -638,7 +664,7 @@ export class SessionOrchestrator {
       /** Nothing on a page with money reaches a model before the user has said so. */
       const cleared = async (view: ScreenView): Promise<ScreenView> => {
         const { front } = view;
-        if (!front || front.hidden || this.rules.knowsLook(placeOfScreen(front)) || !looksLikeMoney(front)) return view;
+        if (!front || front.hidden || this.rules.permissions.level() === 'god' || this.rules.knowsLook(placeOfScreen(front)) || !looksLikeMoney(front)) return view;
         const place = targetOf(placeOfScreen(front));
         if (allowed.has(`look|${place}`)) return view;
         const nothing: ScreenView = { ...view, a11y: view.a11y && hiddenView(front), front: hiddenView(front), screenshotBase64: undefined };
@@ -750,6 +776,7 @@ export class SessionOrchestrator {
         let targetFocused = frontView?.isForeground !== false;
         /** Set once an action may have brought another app or page to the front. */
         let screenMoved = false;
+        let didInput = false;
         /** Set once an action may have changed who a message goes to. */
         let touched = false;
         let movedTo: A11ySnapshot | undefined;
@@ -774,6 +801,12 @@ export class SessionOrchestrator {
 
         /** What is in front right now; the snapshot dates from the start of the step. */
         const frontNow = async (): Promise<A11ySnapshot | undefined> => {
+          if (frontView && didInput && showsFolder(frontView)) {
+            // The last click may have opened another folder in the same window.
+            await new Promise((r) => setTimeout(r, FOLDER_OPENS_MS));
+            const seen = await lookAgain();
+            if (seen?.processName === frontView.processName) return { ...frontView, windowTitle: seen.windowTitle, folder: seen.folder };
+          }
           if (!screenMoved || !frontView) return frontView;
           const now = await this.osDriver.fingerprint?.().catch(() => undefined);
           const activeUrl = visitedUrl ?? frontView.activeUrl;
@@ -856,6 +889,45 @@ export class SessionOrchestrator {
           return approved;
         };
 
+        /** Asks about a file, feature, device or new app. An answer can become a rule. */
+        const permit = async (ruling: Ruling, front: A11ySnapshot | undefined, appVerdict?: Verdict): Promise<'yes' | 'no' | 'stop'> => {
+          const { remember } = ruling;
+          const lasting = Boolean(remember || appVerdict);
+          const answer = await this.waitForUserAnswer(
+            {
+              id: crypto.randomUUID(), sessionId, question: ruling.question!, createdAt: Date.now(),
+              context: [ruling.detail, automation && `For: ${automation.name}`].filter(Boolean).join('\n') || undefined,
+              kind: lasting ? 'choice' : 'approval',
+              suggestions: lasting ? [THIS_TASK, ALWAYS, NEVER] : [],
+              ...(!lasting && { approval: { risk: 'act' as const, app: front?.processName } }),
+            },
+            signal, emit, pushOverlay,
+          );
+          targetFocused = false;
+          refocus = front;
+          const reply = readApproval(answer);
+          const { permissions } = this.rules;
+          if (appVerdict) {
+            const target = targetOf(appVerdict.place);
+            if (answer === ALWAYS || answer === NEVER) this.rules.save({ target, ability: 'act', answer: answer === ALWAYS ? 'yes' : 'never' });
+            else if (answer === THIS_TASK || reply.kind === 'approve') allowed.add(`act|${target}`);
+          } else if (remember) {
+            const { always, ...rule } = remember;
+            if (answer === ALWAYS || answer === NEVER) permissions.save({ ...rule, answer: answer === ALWAYS ? always : 'never' });
+            else if (answer === THIS_TASK || reply.kind === 'approve') forNow.push({ ...rule, id: crypto.randomUUID(), answer: always, createdAt: Date.now() });
+          }
+          if (answer === NEVER) return 'no';
+          if (answer === ALWAYS || answer === THIS_TASK || reply.kind === 'approve') return 'yes';
+          if (reply.kind === 'cancel') {
+            userCancelledQuestion = true;
+            lastPlanAnswer = 'Cancelled. Chute stopped before that last step.';
+            return 'stop';
+          }
+          askedUserThisStep = true;
+          previousSteps.push(`[The user did not allow "${ruling.question}" and said]: ${reply.text}`);
+          return 'stop';
+        };
+
         // Phase 3 runs alongside phase 2: actions are carried out in order while the model is still writing.
         const perform = async (rawAction: ComputerAction): Promise<'next' | 'stop'> => {
           if (signal.aborted) throw new Error('Interrupted');
@@ -916,8 +988,11 @@ export class SessionOrchestrator {
           if (touched && front && verdict.recipient && verdict.risk?.kind === 'send') {
             verdict = this.rules.check(action, front, (await lookAgain()) ?? { ...front, nodes: [], windowTitle: '' });
           }
-          const danger = evaluateGuardrail(action, settings.guardrailsEnabled);
-          const guardrail = danger.allowed && verdict.answer === 'never' ? { allowed: false, reason: verdict.reason } : danger;
+          const lastTyped = typedTexts.at(-1);
+          const permissions = this.rules.permissions;
+          const rulings = verdict.answer === 'never' ? [] : await permissions.check(action, front, { typed: lastTyped, forNow, resolve: (f) => this.resolveDocumentPath(f) });
+          const refused = verdict.answer === 'never' ? verdict : rulings.find((r) => r.answer === 'never');
+          const guardrail = { allowed: !refused, reason: refused?.reason };
 
           // Stuck-loop detection: clicking same spot or same label twice with unchanged screen
           if (action.type === 'click') {
@@ -963,7 +1038,30 @@ export class SessionOrchestrator {
 
           const named = verdict.risk?.kind === 'send' && !verdict.ruled && verdict.recipient !== undefined && automation?.sendTo().some((n) => n.toLowerCase() === verdict.recipient!.toLowerCase());
           const agreed = named || (verdict.ability === 'act' && allowed.has(`act|${targetOf(verdict.place)}`));
-          if (verdict.answer === 'ask' && !agreed && !dryRun) {
+          if (!dryRun) {
+            const asks: Ruling[] = [
+              ...(verdict.once && !agreed ? [{ answer: 'ask' as const, question: `May Chute click and type ${isSite(targetOf(verdict.place)) ? 'on' : 'in'} ${targetOf(verdict.place)}?` }] : []),
+              ...rulings,
+            ];
+            for (const [i, ruling] of asks.entries()) {
+              const isApp = i === 0 && Boolean(verdict.once) && !agreed;
+              const said = await permit(ruling, front, isApp ? verdict : undefined);
+              if (said === 'stop') return 'stop';
+              if (said === 'no') {
+                const reason = `The user did not allow this: ${ruling.question}`;
+                this.store.recordAction(interactionId, action, 'blocked', 0, reason);
+                emit({ interactionId, status: 'acting', action: { id: crypto.randomUUID(), action, status: 'blocked', durationMs: 0, error: reason, timestamp: Date.now() }, message: reason });
+                previousSteps.push(`[${action.type} BLOCKED by the user]: ${reason}`);
+                return 'next';
+              }
+            }
+            // Answering put Chute in front, and typing belongs in the app.
+            if (asks.length > 0 && front && INPUT_ACTIONS.has(action.type)) {
+              await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
+              targetFocused = true;
+            }
+          }
+          if (verdict.answer === 'ask' && !verdict.once && !agreed && !dryRun) {
             try {
               const approved = await approve(action, verdict, front);
               if (!approved) return 'stop';
@@ -1305,6 +1403,7 @@ export class SessionOrchestrator {
               touched = true;
               if (action.type === 'focus_window' || action.type === 'open_url' || action.type === 'click') screenMoved = true;
               if (action.type === 'open_url') visitedUrl = action.url;
+              if (INPUT_ACTIONS.has(action.type)) didInput = true;
             } catch (err) {
               if (signal.aborted) throw err;
               const reason = err instanceof Error ? err.message : String(err);
@@ -1386,6 +1485,7 @@ export class SessionOrchestrator {
               mcpTools: this.mcpClient?.getAllTools(),
               recentTurns,
               known,
+              devices: this.hooks.devicesFor?.(req.prompt),
               asksBeforeRisk,
               onSummary: (summary) => {
                 streamedSummary = summary;

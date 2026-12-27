@@ -26,6 +26,8 @@ interface ChuteOrbProps {
   isListeningVoice?: boolean;
   hasQuestion?: boolean;
   dryRun?: boolean;
+  /** Chute asks nothing at the moment. */
+  god?: boolean;
   preview?: boolean;
   /** What a click does. */
   hint?: string;
@@ -103,6 +105,7 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
   isListeningVoice,
   hasQuestion,
   dryRun,
+  god,
   preview = false,
   hint = 'Open Chute',
   onClick,
@@ -633,8 +636,8 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
           <circle
             cx="80"
             cy="80"
-            r="6"
-            fill={dryRun ? '#fbbf24' : '#34d399'}
+            r={god ? 10 : 6}
+            fill={dryRun ? '#fbbf24' : god ? '#f43f5e' : '#34d399'}
             stroke="#020617"
             strokeWidth="2.4"
           />

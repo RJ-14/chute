@@ -55,6 +55,7 @@ import { createOSDriver, OSDriver } from './os/driver';
 import { createStaleGrantCleaner } from './system/macPermissions';
 import { RuleBook } from './rules/ruleBook';
 import { RuleInput } from '../shared/rules';
+import { PermissionInput } from '../shared/permissions';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
 import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW, scaleFor, sizeKey } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
@@ -67,6 +68,10 @@ import { LocalModelManager } from './ai/localModels';
 import { TTSService } from './ai/tts';
 import { SkillManager } from './skills/manager';
 import { SessionOrchestrator } from './engine/orchestrator';
+import { NetworkService, Scanner } from './network/service';
+import { toOpenableUrl } from './security/urls';
+import { callIt, deviceTarget, NetworkRequest } from '../shared/network';
+import { decideNeed } from '../shared/permissions';
 import { Learner } from './engine/learner';
 import { TelemetryService } from './analytics/telemetry';
 import { AutoUpdaterService } from './updater/autoUpdater';
@@ -94,6 +99,7 @@ let localModels: LocalModelManager;
 let ttsService: TTSService;
 let skillManager: SkillManager;
 let orchestrator: SessionOrchestrator;
+let network: NetworkService;
 let learner: Learner;
 let telemetry: TelemetryService;
 let updater: AutoUpdaterService;
@@ -481,6 +487,10 @@ function registerShortcuts(): void {
   }
 }
 
+/** The old switches allowed more than asking, and became a level at this start. */
+let levelCarried = false;
+const fromHud = (ev: Electron.IpcMainInvokeEvent): boolean => Boolean(hudWindow) && ev.senderFrame === hudWindow!.webContents.mainFrame;
+
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.SESSION_SEND, async (_ev, req: SendCommandRequest) => {
     automations.userStarts();
@@ -571,6 +581,43 @@ function registerIpcHandlers(): void {
   });
   ipcMain.on(IPC_CHANNELS.AUTOMATIONS_BATTERY, (_ev, percent: number) => batteryHeard?.(percent));
 
+  const { permissions } = ruleBook;
+  const onlyHud = (ev: Electron.IpcMainInvokeEvent) => {
+    if (!fromHud(ev)) throw new Error('Not allowed.');
+  };
+  permissions.onGod = (god) => hudWindow?.webContents.send(IPC_CHANNELS.PERMISSIONS_GOD_CHANGED, god);
+  ipcMain.handle(IPC_CHANNELS.NETWORK_ASK, async (ev, request: NetworkRequest) => (onlyHud(ev), network.handle(request)));
+  ipcMain.handle(IPC_CHANNELS.NETWORK_OPEN, async (ev, deviceId: string, index: number) => {
+    onlyHud(ev);
+    const device = network.state().here?.devices.find((d) => d.id === deviceId);
+    const service = device?.services[index];
+    if (service?.url) return shell.openExternal(toOpenableUrl(service.url));
+    if (!service?.path) return undefined;
+    // On Windows a place on another computer opens in Explorer; elsewhere it is a link to connect to.
+    if (process.platform !== 'win32' && service.path.startsWith('\\\\')) await shell.openExternal(`smb://${device!.address}/`);
+    else await shell.openPath(service.path);
+    return undefined;
+  });
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_STATE, async () => {
+    const carried = levelCarried;
+    levelCarried = false;
+    return { rules: permissions.list(), god: permissions.god, ...(carried && { carried }) };
+  });
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_SAVE, async (ev, rule: PermissionInput) => (onlyHud(ev), permissions.save(rule)));
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REMOVE, async (ev, id: string) => (onlyHud(ev), permissions.remove(id)));
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_GOD, async (ev, on: 'hour' | 'forever' | 'off') => {
+    onlyHud(ev);
+    if (on === 'hour' || on === 'forever') return permissions.startGod(on === 'forever');
+    permissions.endGod();
+    return null;
+  });
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_PICK, async (ev, what: 'folder' | 'file') => {
+    onlyHud(ev);
+    const options: Electron.OpenDialogOptions = { title: what === 'folder' ? 'Choose a folder' : 'Choose a file', properties: [what === 'folder' ? 'openDirectory' : 'openFile', 'dontAddToRecent'] };
+    const picked = await (hudWindow ? dialog.showOpenDialog(hudWindow, options) : dialog.showOpenDialog(options));
+    return picked.canceled ? undefined : picked.filePaths[0];
+  });
+
   ipcMain.handle(IPC_CHANNELS.RULES_LIST, async () => ruleBook.list());
   ipcMain.handle(IPC_CHANNELS.RULES_SAVE, async (_ev, rule: RuleInput) => ruleBook.save(rule));
   ipcMain.handle(IPC_CHANNELS.RULES_REMOVE, async (_ev, id: string) => ruleBook.remove(id));
@@ -591,7 +638,9 @@ function registerIpcHandlers(): void {
     return store.getSettings();
   });
 
-  ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (_ev, patch: Partial<AppSettings>) => {
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (ev, { level, ...patch }: Partial<AppSettings>) => {
+    // How free Chute is, is chosen in its own window and nowhere else.
+    if (level !== undefined && fromHud(ev)) ruleBook.permissions.setLevel(level);
     const updated = store.updateSettings(patch);
     if (typeof patch.launchAtStartup === 'boolean') {
       systemIntegration?.setLaunchAtStartup(patch.launchAtStartup);
@@ -954,12 +1003,11 @@ function registerIpcHandlers(): void {
 
 async function bootstrap(): Promise<void> {
   if (session?.defaultSession?.setPermissionRequestHandler) {
-    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-      if (permission === 'media' || permission === 'mediaKeySystem') {
-        callback(true);
-        return;
-      }
-      callback(false);
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+      // Chute's own window listens when the user talks to it. It has no use for the camera.
+      const wants = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [];
+      const mic = !ruleBook?.permissions.list().some((r) => r.kind === 'device' && r.target === 'microphone' && r.answer === 'never');
+      callback(permission === 'mediaKeySystem' || (permission === 'media' && !wants.includes('video') && mic));
     });
   }
 
@@ -976,6 +1024,11 @@ async function bootstrap(): Promise<void> {
   await vault.load();
   identities = createVaultClient(path.join(userData, 'identities'));
   ruleBook = new RuleBook(store);
+  const before = store.getSettingValue<{ level?: unknown; confirmRisky?: boolean }>('app_settings', {});
+  if (before.level === undefined && before.confirmRisky !== undefined) {
+    levelCarried = before.confirmRisky === false;
+    store.updateSettings({});
+  }
   shield = new Shield(createOSDriver(), ruleBook, identities);
   setOutgoingFilter(async (text) => (await identities.scrub([text]))[0]);
   osDriver = shield.driver;
@@ -1014,6 +1067,17 @@ async function bootstrap(): Promise<void> {
   skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
   mcpClient = new McpClientManager(store);
   const { signIn, signUp } = createSigning();
+  network = new NetworkService({
+    store,
+    // Apart from the part that talks to models and knows the keys: strangers on the network answer there.
+    scanner: () => utilityProcess.fork(path.join(__dirname, 'network', 'process.js'), [], { serviceName: 'Chute network', stdio: 'ignore' }) as unknown as Scanner,
+    changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.NETWORK_CHANGED, state),
+    appeared: (devices) => {
+      const names = devices.slice(0, 3).map((d) => callIt(d) || d.address).join(', ');
+      hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, { sessionId: 'network', mode: store.getSettings().activeMode, status: 'idle', news: `New on your network: ${names}${devices.length > 3 ? ` and ${devices.length - 3} more` : ''}.`, timestamp: Date.now() });
+    },
+  });
+  ruleBook.permissions.deviceAt = (host) => network.at(host);
   learner = new Learner(store, (system, prompt) => {
     const { autoFailover, activeProvider } = store.getSettings();
     return providers.askJson(system, prompt, autoFailover, activeProvider);
@@ -1034,6 +1098,7 @@ async function bootstrap(): Promise<void> {
           if (learned) hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, { sessionId: run.sessionId, mode: store.getSettings().activeMode, status: 'idle', learned, timestamp: Date.now() });
         }).catch((err: unknown) => console.error('[chute] Learning:', err)),
       },
+      devicesFor: (prompt) => network.forTask(prompt, (d) => decideNeed(ruleBook.permissions.level(), ruleBook.permissions.list(), { kind: 'device', id: deviceTarget(d.id) }).says !== 'never'),
       signIn: (req) => signIn.run(req),
       signUp: (req) => signUp.run(req),
       scrub: async (text) => (await identities.scrub([text]))[0],
@@ -1085,6 +1150,7 @@ async function bootstrap(): Promise<void> {
   createSystemTray();
   registerShortcuts();
   updater.startBackgroundSchedule();
+  network.begin();
   void automations.begin((fn) => {
     const timer = setInterval(fn, 1000);
     return () => clearInterval(timer);
@@ -1180,7 +1246,10 @@ function createSigning(): { signIn: SignIn; signUp: SignUp } {
 const POWER_EVENTS = { locked: 'lock-screen', unlocked: 'unlock-screen', woken: 'resume', plugged: 'on-ac', unplugged: 'on-battery' } as const;
 
 function createAutomations(): AutomationService {
-  powerMonitor.on('lock-screen', () => (screenLocked = true));
+  powerMonitor.on('lock-screen', () => {
+    screenLocked = true;
+    ruleBook.permissions.locked();
+  });
   powerMonitor.on('unlock-screen', () => (screenLocked = false));
   return new AutomationService({
     store,
@@ -1206,6 +1275,7 @@ function createAutomations(): AutomationService {
     locked: () => screenLocked || powerMonitor.getSystemIdleState(3600) === 'locked',
     engine: orchestrator,
     driver: osDriver,
+    forbids: (need) => ruleBook.permissions.forbids(need),
     runSystem: async (command, args) => {
       // For trying it out without the computer going off.
       if (!app.isPackaged && process.env.CHUTE_SYSTEM_LOG) return fs.appendFileSync(process.env.CHUTE_SYSTEM_LOG, `${[command, ...args].join(' ')}\n`);
@@ -1311,6 +1381,7 @@ app.on('before-quit', () => {
 });
 
 app.on('will-quit', (event) => {
+  network?.end();
   if (identities?.state.status === 'open') {
     // A copied password still has to be cleared; then this comes round again.
     event.preventDefault();

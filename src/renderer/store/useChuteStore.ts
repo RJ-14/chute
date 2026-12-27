@@ -46,6 +46,8 @@ import {
   stopSpeechPlayback,
 } from '../audio/ttsPlayer';
 
+import { NetworkRequest, NetworkState } from '../../shared/network';
+import { GodMode, LEVELS, PermissionInput, PermissionRule } from '../../shared/permissions';
 import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
 import { acts, AutomationState, AutomationView, Card, CHECK_FIRST, Draft, inSentence, JournalEntry, Proposal, triggerText } from '../../shared/automation';
 import type { AutomationAction } from '../../shared/ipc';
@@ -118,6 +120,9 @@ interface ChuteUIState {
   /** Per subject, how far down the user was. */
   heights: Record<string, string[]>;
   rules: AppRule[];
+  network: NetworkState;
+  permissions: PermissionRule[];
+  god: GodMode | null;
   /** What a typed setting or rule has just changed. */
   notice: { text: string; undo?: () => void; choices?: Array<{ label: string; go: () => void }> } | null;
   automations: AutomationView[];
@@ -188,6 +193,14 @@ interface ChuteUIState {
   applyIntent: (intent: Intent) => Promise<void>;
   openAt: (panel: PanelId, path?: string[]) => void;
   setHeight: (subject: string, path: string[]) => void;
+  askNetwork: (request: NetworkRequest) => Promise<void>;
+  applyNetwork: (state: NetworkState) => void;
+  openService: (deviceId: string, index: number) => Promise<void>;
+  loadPermissions: () => Promise<void>;
+  savePermission: (rule: PermissionInput) => Promise<void>;
+  removePermission: (id: string) => Promise<void>;
+  setGodMode: (on: 'hour' | 'forever' | 'off') => Promise<void>;
+  applyGod: (god: GodMode | null) => void;
   saveRule: (rule: RuleInput) => Promise<void>;
   removeRule: (id: string) => Promise<void>;
   answerSuggestion: (id: string, yes: boolean) => Promise<void>;
@@ -248,8 +261,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   verbosity: 'normal',
   skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
   dryRun: true,
-  guardrailsEnabled: true,
-  confirmRisky: true,
+  level: 'sensible',
   learnTasks: true,
   setupDone: true,
   tour: 'done',
@@ -402,6 +414,9 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   expandedPanel: 'none',
   heights: {},
   rules: [],
+  network: { on: false, news: false, earlier: [] },
+  permissions: [],
+  god: null,
   notice: null,
   automations: [],
   proposals: [],
@@ -502,6 +517,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       mcpServers,
     });
     void get().loadLearned().catch(() => undefined);
+    void get().loadPermissions().catch(() => undefined);
+    void get().askNetwork({ do: 'state' }).catch(() => undefined);
     if (settings.tour === 'new') void get().checkModels();
     if ('vault' in api) void ask({ do: 'state' }).then(get().applyVault, () => undefined);
   },
@@ -1190,6 +1207,33 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     if (answers) set({ answers });
   },
 
+  askNetwork: async (request) => {
+    const network = await window.chute?.network?.(request);
+    if (network) set({ network });
+  },
+  applyNetwork: (network) => set({ network }),
+  openService: async (deviceId, index) => void (await window.chute?.openService(deviceId, index)),
+
+  loadPermissions: async () => {
+    const state = await window.chute?.permissions?.();
+    if (!state) return;
+    set({ permissions: state.rules, god: state.god });
+    if (state.carried) set({ notice: { text: 'Chute now works at “Permissive”, because it was set to go ahead without asking. You can change that in the settings.' } });
+  },
+  savePermission: async (rule) => {
+    const permissions = await window.chute?.savePermission(rule);
+    if (permissions) set({ permissions });
+  },
+  removePermission: async (id) => {
+    const permissions = await window.chute?.removePermission(id);
+    if (permissions) set({ permissions });
+  },
+  setGodMode: async (on) => {
+    const god = await window.chute?.setGodMode(on);
+    if (god !== undefined) set({ god });
+  },
+  applyGod: (god) => set((s) => ({ god, ...(s.god && !god && { notice: { text: `God mode is off. Chute works at “${LEVELS.find((l) => l.id === s.settings.level)?.name}” again.` } }) })),
+
   saveRule: async (rule) => {
     const rules = await window.chute?.saveRule(rule);
     if (rules) set({ rules });
@@ -1370,6 +1414,11 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       // Comes after the task, when another one may be running.
       set({ learnedNews: { sessionId: event.sessionId, text: event.learned } });
       void get().loadLearned();
+      return;
+    }
+    if (event.news) {
+      const text = event.news;
+      set({ notice: { text } });
       return;
     }
     if (event.speak) {

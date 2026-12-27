@@ -16,6 +16,7 @@ import type { Stop } from './Descent';
 import { accountStops } from './accounts';
 import { answerStops, automationStops } from './automations';
 import { KeysPanel } from './KeysPanel';
+import { networkStops } from './network';
 import { ScreenPanel } from './ScreenPanel';
 
 type Store = ReturnType<typeof useChuteStore.getState>;
@@ -506,7 +507,7 @@ function computer(s: Store): Subject {
 export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Subject {
   const s = useChuteStore();
   const [keyFor, setKeyFor] = useState<ProviderId | undefined>();
-  const { refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp, loadAnswers, loadLearned } = s;
+  const { refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp, loadAnswers, loadLearned, askNetwork, loadPermissions } = s;
   useEffect(() => {
     if (panel === 'thinking') void refreshLocalModels();
     if (panel === 'computer') {
@@ -514,11 +515,15 @@ export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Su
       void refreshNerdStats();
     }
     if (panel === 'tools') void refreshMcp();
+    if (panel === 'network') {
+      void loadPermissions();
+      void askNetwork({ do: 'listen' });
+    }
     if (panel === 'known') {
       void loadAnswers();
       void loadLearned();
     }
-  }, [panel, loadAnswers, loadLearned, refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp]);
+  }, [panel, loadAnswers, loadLearned, refreshLocalModels, refreshSystemStatus, refreshNerdStats, refreshMcp, askNetwork, loadPermissions]);
 
   switch (panel) {
     case 'did':
@@ -527,6 +532,8 @@ export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Su
       return skills(s);
     case 'known':
       return known(s);
+    case 'network':
+      return { title: 'My network', stops: networkStops(s) };
     case 'automations':
       return { title: 'Automations', empty: 'Say “remind me in an hour” or “every day at 20:00, ask how I feel”.', stops: automationStops(s) };
     case 'accounts':

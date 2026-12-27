@@ -2,6 +2,10 @@
 export const APPROVE = '__approve__';
 /** Yes, and from now on also without asking, for this recipient in this automation. */
 export const ALWAYS_HERE = 'Always in this automation';
+/** Answers to a question about a permission. */
+export const THIS_TASK = 'Only this task';
+export const ALWAYS = 'Always';
+export const NEVER = 'Never';
 export const CANCEL = '__cancel__';
 export const SIGN_IN_ANSWER = { yes: 'yes', always: 'always', ready: 'ready', myself: 'myself', changed: 'changed' } as const;
 export const EDIT_PREFIX = '__edit__:';
