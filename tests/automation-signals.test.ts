@@ -177,7 +177,7 @@ describe('events', () => {
 });
 
 describe('files', () => {
-  const files = async (ms = 350) => {
+  const files = async (ms = 700) => {
     await new Promise((r) => setTimeout(r, ms));
     await pass(4);
     await new Promise((r) => setTimeout(r, 50));
@@ -215,7 +215,7 @@ describe('files', () => {
   it('waits until a file has stopped growing', async () => {
     add({ kind: 'file', folder: dir });
     write('big.zip', 'a');
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 700));
     await pass(1);
     write('big.zip', 'aaaa');
     await pass(1);

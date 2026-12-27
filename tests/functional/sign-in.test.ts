@@ -96,7 +96,7 @@ describe('signing in', () => {
   it.each([['Invalid username or password', 1], ['Ongeldige gebruikersnaam of wachtwoord', 1], ['Das hat nicht geklappt', 4]])('does not send a password again when the page answers "%s" but keeps it in the field', async (said, after) => {
     const log: string[] = [];
     const [user, , button] = deaf({}, log);
-    const secret = password((d) => (log.push('enter'), d.navigate({ controls: [...d.front.controls, text(said)] }, after)), { y: 150 });
+    const secret = password((d) => (log.push('enter'), d.navigateAfter({ controls: [...d.front.controls, text(said)] }, after)), { y: 150 });
     await start({ window: web('https://example.com/login', [text('Welcome home!'), user, secret, button]) });
     await sim.run();
     expect(log).toEqual(['enter']);

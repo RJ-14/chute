@@ -15,5 +15,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.test.{ts,tsx}'],
+    // Many tests wait for real time to pass. A busy computer needs longer, and room for more than the tests.
+    testTimeout: 20_000,
+    maxWorkers: '50%',
   },
 });

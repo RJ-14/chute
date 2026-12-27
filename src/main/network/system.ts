@@ -23,7 +23,13 @@ export function networkId({ lan, neighbours }: Pick<Surroundings, 'lan' | 'neigh
   return router ? crypto.createHash('sha256').update(`net ${router}`).digest('hex').slice(0, 12) : undefined;
 }
 
-const run = (file: string, args: string[]) => new Promise<string>((resolve) => execFile(file, args, { timeout: 12_000, windowsHide: true, maxBuffer: 4e6, env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (_e, out) => resolve(String(out ?? ''))));
+const run = (file: string, args: string[], input = '') => new Promise<string>((resolve) => {
+  const child = execFile(file, args, { timeout: 12_000, windowsHide: true, maxBuffer: 4e6, env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (_e, out) => resolve(String(out ?? '')));
+  if (!input) return;
+  // A program that is not there, or does not read, is no reason to stop.
+  child.stdin?.on('error', () => undefined);
+  child.stdin?.end(input);
+});
 const hardware = (raw: string): string | undefined => {
   const mac = raw.split(/[:-]/).map((p) => p.padStart(2, '0')).join('').toLowerCase();
   return /^[0-9a-f]{12}$/.test(mac) && !/^(0{12}|f{12})$/.test(mac) && !mac.startsWith('01005e') ? mac : undefined;
@@ -85,11 +91,26 @@ export const sharesFrom = (mounts: string, opened: string[] = [], at = ''): InUs
 export const macRoutes = (table: string): Array<{ name: string; gateway: string }> =>
   [...table.matchAll(/^default\s+(\d+\.\d+\.\d+\.\d+)\s+\S+\s+(.*)$/gm)].map((m) => ({ gateway: m[1], name: m[2].split(/\s+/).find((w) => /^[a-z]+\d+$/.test(w)) ?? '' }));
 
+/** The router of each connection, as macOS keeps it with the settings of the network. */
+export const macRouters = (settings: string): Record<string, string> =>
+  Object.fromEntries(settings.split(/^<dictionary> \{/m).flatMap((one) => {
+    const [address, raw] = ['ARPResolvedIPAddress', 'ARPResolvedHardwareAddress'].map((key) => one.match(new RegExp(`^\\s*${key} : (\\S+)`, 'm'))?.[1]);
+    const mac = raw && hardware(raw);
+    return address && mac ? [[address, mac]] : [];
+  }));
+
+/** Since macOS 27 an app gets an empty list of devices nearby, also when it may use the local network. The settings still name the router. */
+async function routersFromSettings(): Promise<Record<string, string>> {
+  const listed = await run('/usr/sbin/scutil', [], 'list State:/Network/Service/.*/IPv4\n');
+  const keys = [...listed.matchAll(/= (State:\/Network\/Service\/[\w.-]+\/IPv4)$/gm)].map((m) => m[1]);
+  return keys.length > 0 ? macRouters(await run('/usr/sbin/scutil', [], keys.map((k) => `show ${k}\n`).join(''))) : {};
+}
+
 async function mac(): Promise<Surroundings> {
-  const [routes, arp, mounted, printers] = await Promise.all([run('/usr/sbin/netstat', ['-rn', '-f', 'inet']), run('/usr/sbin/arp', ['-an']), run('/sbin/mount', []), run('/usr/bin/lpstat', ['-v'])]);
+  const [routers, routes, arp, mounted, printers] = await Promise.all([routersFromSettings(), run('/usr/sbin/netstat', ['-rn', '-f', 'inet']), run('/usr/sbin/arp', ['-an']), run('/sbin/mount', []), run('/usr/bin/lpstat', ['-v'])]);
   return {
     lan: pickLan(macRoutes(routes)),
-    neighbours: Object.fromEntries([...arp.matchAll(/\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-f:]+)/gi)].flatMap((m) => (hardware(m[2]) ? [[m[1], hardware(m[2])!]] : []))),
+    neighbours: { ...routers, ...Object.fromEntries([...arp.matchAll(/\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-f:]+)/gi)].flatMap((m) => (hardware(m[2]) ? [[m[1], hardware(m[2])!]] : []))) },
     isPublic: false,
     inUse: [...[...mounted.matchAll(/^\/\/(?:[^@/]*@)?([^/]+)\/(\S+) on (.+) \(smbfs/gm)].map((m) => shared(m[1], decodeURIComponent(m[2]), m[3])), ...printersFrom(printers)],
   };
