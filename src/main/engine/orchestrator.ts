@@ -61,6 +61,8 @@ export interface OrchestratorHooks {
   signUp?: (req: SignInRequest) => Promise<SignInResult>;
   /** Remembers which steps made a task work; see learner.ts. */
   learner?: { recall(prompt: string): Recalled | undefined; finished(run: FinishedRun): void };
+  /** What the user's network offers for this task; see network/service.ts. */
+  devicesFor?: (prompt: string) => string[];
   /** Takes used passwords out of text from a page or tool before it is kept. */
   scrub?: (text: string) => Promise<string>;
   onSessionEvent?: (event: SessionStreamEvent) => void;
@@ -1472,6 +1474,7 @@ export class SessionOrchestrator {
               mcpTools: this.mcpClient?.getAllTools(),
               recentTurns,
               known,
+              devices: this.hooks.devicesFor?.(req.prompt),
               asksBeforeRisk,
               onSummary: (summary) => {
                 streamedSummary = summary;

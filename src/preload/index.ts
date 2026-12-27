@@ -6,6 +6,7 @@ import type {
 } from '../shared/ipc';
 import type { AutomationState, Draft } from '../shared/automation';
 import type { VaultRequest, VaultState } from '../shared/identity';
+import type { NetworkState } from '../shared/network';
 import type { GodMode } from '../shared/permissions';
 import type {
   AppSettings,
@@ -34,6 +35,9 @@ const CHANNELS = {
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   SESSION_UNDO: 'chute:session:undo',
+  NETWORK_ASK: 'chute:network:ask',
+  NETWORK_OPEN: 'chute:network:open',
+  NETWORK_CHANGED: 'chute:network:changed',
   PERMISSIONS_STATE: 'chute:permissions:state',
   PERMISSIONS_SAVE: 'chute:permissions:save',
   PERMISSIONS_REMOVE: 'chute:permissions:remove',
@@ -155,6 +159,13 @@ const api: ChuteBridgeAPI = {
   listAnswers: () => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_JOURNAL),
   removeAnswers: (ids: string[]) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_FORGET, ids),
   reportBattery: (percent: number) => ipcRenderer.send(CHANNELS.AUTOMATIONS_BATTERY, percent),
+  network: (request) => ipcRenderer.invoke(CHANNELS.NETWORK_ASK, request),
+  openService: (deviceId, index) => ipcRenderer.invoke(CHANNELS.NETWORK_OPEN, deviceId, index),
+  onNetworkChanged: (cb) => {
+    const listener = (_: unknown, state: NetworkState) => cb(state);
+    ipcRenderer.on(CHANNELS.NETWORK_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.NETWORK_CHANGED, listener);
+  },
   permissions: () => ipcRenderer.invoke(CHANNELS.PERMISSIONS_STATE),
   savePermission: (rule) => ipcRenderer.invoke(CHANNELS.PERMISSIONS_SAVE, rule),
   removePermission: (id: string) => ipcRenderer.invoke(CHANNELS.PERMISSIONS_REMOVE, id),

@@ -5,6 +5,7 @@ import { ChuteOrb, ORB_STYLES } from '../components/ChuteOrb';
 import { PanelId, useChuteStore } from '../store/useChuteStore';
 import { accountNote } from './accounts';
 import { automationNote } from './automations';
+import { networkNote } from './network';
 import { useLevelPhrase } from './Permissions';
 import { RuleSentences } from './RuleSentences';
 import { Choice, Phrase, Sentence } from './Sentence';
@@ -44,6 +45,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Tasks Chute learned', 'steps workflow faster improve', ['known', 'learned']],
   ['Learning from tasks', 'remember steps workflow improve', 'Learning'],
   ['Connected tools', 'mcp servers', ['tools']],
+  ['Devices on your network', 'nas printer router scan discover find ports web server database services', ['network']],
   ['Control Chute from other programs', 'mcp server port', ['tools', 'manage']],
   ['Updates', 'version', ['computer', 'updates']],
   ['Start at login', 'startup desktop start menu shortcuts usage statistics analytics', ['computer', 'updates']],
@@ -159,6 +161,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
     ['skills', 'Skills', count(s.skills.filter((k) => k.enabled).length, 'skill in use', 'skills in use')],
     ['known', 'What Chute knows', facts ?? 'Nothing yet'],
     ['tools', 'Connected tools', count(s.mcpServers.filter((m) => m.status === 'connected').length, 'connected', 'connected') ?? 'None connected'],
+    ['network', 'My network', networkNote(s.network)],
     ['thinking', 'Thinking and voice', s.failoverChain.find((e) => e.enabled)?.label],
     ['computer', 'This computer', s.updateState?.currentVersion && `Version ${s.updateState.currentVersion}`],
   ];

@@ -813,6 +813,8 @@ export interface SessionStreamEvent {
   speak?: string;
   /** What Chute learned from the task of this session, or how much that helped. */
   learned?: string;
+  /** News that belongs to no task. */
+  news?: string;
   /** The automation this is a run of, in words. */
   automation?: string;
   timestamp: number;

@@ -46,6 +46,7 @@ import {
   stopSpeechPlayback,
 } from '../audio/ttsPlayer';
 
+import { NetworkRequest, NetworkState } from '../../shared/network';
 import { GodMode, LEVELS, PermissionInput, PermissionRule } from '../../shared/permissions';
 import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
 import { acts, AutomationState, AutomationView, Card, CHECK_FIRST, Draft, inSentence, JournalEntry, Proposal, triggerText } from '../../shared/automation';
@@ -119,6 +120,7 @@ interface ChuteUIState {
   /** Per subject, how far down the user was. */
   heights: Record<string, string[]>;
   rules: AppRule[];
+  network: NetworkState;
   permissions: PermissionRule[];
   god: GodMode | null;
   /** What a typed setting or rule has just changed. */
@@ -191,6 +193,9 @@ interface ChuteUIState {
   applyIntent: (intent: Intent) => Promise<void>;
   openAt: (panel: PanelId, path?: string[]) => void;
   setHeight: (subject: string, path: string[]) => void;
+  askNetwork: (request: NetworkRequest) => Promise<void>;
+  applyNetwork: (state: NetworkState) => void;
+  openService: (deviceId: string, index: number) => Promise<void>;
   loadPermissions: () => Promise<void>;
   savePermission: (rule: PermissionInput) => Promise<void>;
   removePermission: (id: string) => Promise<void>;
@@ -409,6 +414,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   expandedPanel: 'none',
   heights: {},
   rules: [],
+  network: { on: false, news: false, earlier: [] },
   permissions: [],
   god: null,
   notice: null,
@@ -512,6 +518,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     });
     void get().loadLearned().catch(() => undefined);
     void get().loadPermissions().catch(() => undefined);
+    void get().askNetwork({ do: 'state' }).catch(() => undefined);
     if (settings.tour === 'new') void get().checkModels();
     if ('vault' in api) void ask({ do: 'state' }).then(get().applyVault, () => undefined);
   },
@@ -1200,6 +1207,13 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     if (answers) set({ answers });
   },
 
+  askNetwork: async (request) => {
+    const network = await window.chute?.network?.(request);
+    if (network) set({ network });
+  },
+  applyNetwork: (network) => set({ network }),
+  openService: async (deviceId, index) => void (await window.chute?.openService(deviceId, index)),
+
   loadPermissions: async () => {
     const state = await window.chute?.permissions?.();
     if (!state) return;
@@ -1400,6 +1414,11 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       // Comes after the task, when another one may be running.
       set({ learnedNews: { sessionId: event.sessionId, text: event.learned } });
       void get().loadLearned();
+      return;
+    }
+    if (event.news) {
+      const text = event.news;
+      set({ notice: { text } });
       return;
     }
     if (event.speak) {

@@ -3,6 +3,7 @@ import { A11ySnapshot, ComputerAction } from '../../shared/types';
 import { Need, toolFeature } from '../../shared/permissions';
 import { isBrowser } from '../../shared/rules';
 import { normalizeHotkey } from '../os/keys';
+import { isLocalHost } from '../network/addresses';
 import { pathsIn } from './paths';
 
 export interface Places {
@@ -90,6 +91,36 @@ function filesOnScreen(action: ComputerAction, screen: A11ySnapshot, places: Pla
   // In a browser, "Save" is a button of the page.
   if (saves && !isBrowser(screen.processName)) return [file(true, { name: title.split(/\s+[-–—|]\s+/)[0].replace(/^[*•●]\s*/, '') || screen.processName }, screen.processName)];
   return [];
+}
+
+const LINK = /\b(?:https?|ftp|smb|ssh|rtsp|wss?):\/\/[^\s"'<>]+/gi;
+const hostIn = (link: string): string | undefined => {
+  try {
+    return new URL(link).hostname;
+  } catch {
+    return undefined;
+  }
+};
+/** \\\\nas\\photos is on nas. */
+const hostOfPath = (p: string): string | undefined => p.match(/^(?:\\\\|\/\/)([^\\/?.][^\\/]*)/)?.[1];
+
+/** The devices on the local network that an action goes to, by name or address. */
+export function hostsOf(action: ComputerAction, screen: A11ySnapshot | undefined): string[] {
+  const texts = (v: unknown, depth = 0): string[] => (typeof v === 'string' ? [v] : depth < 8 && v && typeof v === 'object' ? Object.values(v).flatMap((x) => texts(x, depth + 1)) : []);
+  const found = new Set<string | undefined>();
+  const read = (text: string) => {
+    for (const link of text.match(LINK) ?? []) found.add(hostIn(link));
+    for (const p of pathsIn(text)) found.add(hostOfPath(p));
+  };
+  if (action.type === 'open_url' || action.type === 'fetch_url') found.add(hostIn(/^[a-z][a-z0-9+.-]*:\/\//i.test(action.url) ? action.url : `http://${action.url}`));
+  if (action.type === 'open_file') read(action.path);
+  if (action.type === 'mcp_call') for (const t of texts(action.arguments ?? (action as { args?: unknown }).args)) (read(t), t.length < 100 && /^[\w.-]+$/.test(t) && /\d+\.\d+\.\d+\.\d+|\.(local|lan)$/i.test(t) && found.add(t));
+  if (screen && ['click', 'type', 'hotkey', 'drag'].includes(action.type)) {
+    if (action.type === 'type') read(action.text);
+    if (isBrowser(screen.processName) && screen.activeUrl) found.add(hostIn(/^[a-z][a-z0-9+.-]*:\/\//i.test(screen.activeUrl) ? screen.activeUrl : `http://${screen.activeUrl}`));
+    if (FILE_MANAGER.test(screen.processName)) found.add(hostOfPath(folderOf(screen, '').path ?? ''));
+  }
+  return [...found].filter((h): h is string => Boolean(h) && isLocalHost(h!));
 }
 
 /** Everything one action touches that the user can have an opinion about. */

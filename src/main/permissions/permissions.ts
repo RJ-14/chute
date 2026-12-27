@@ -8,7 +8,7 @@ import {
 } from '../../shared/permissions';
 import { LocalStore } from '../db/store';
 import { evaluateGuardrail } from '../security/guardrails';
-import { needsOf } from './needs';
+import { hostsOf, needsOf } from './needs';
 import { driveKind, realPath } from './paths';
 
 /** What the user has to say about one thing an action touches. What is simply allowed gives no ruling. */
@@ -30,6 +30,8 @@ export class Permissions {
   forUser: () => boolean = () => false;
   onGod: (god: GodMode | null) => void = () => {};
   /** What the user calls a connected tool. */
+  /** The device on the network behind a name or address, when Chute knows it. */
+  deviceAt: (host: string) => { id: string; name: string } | undefined = () => undefined;
   toolName: (serverId: string) => string | undefined = () => undefined;
   private godMode: GodMode | null = null;
   private timer?: NodeJS.Timeout;
@@ -134,6 +136,10 @@ export class Permissions {
     const rules = [...(more.forNow ?? []), ...this.list()];
     const drives = rules.some((r) => r.kind === 'device' && (r.target === 'usb' || r.target === 'networkDrive'));
     const needs = needsOf(action, screen, { documents: this.documents, home: os.homedir(), resolve: more.resolve ?? ((f) => f) });
+    for (const host of hostsOf(action, screen)) {
+      const d = this.deviceAt(host) ?? { id: `net:${host.toLowerCase()}`, name: host };
+      if (!needs.some((n) => n.kind === 'device' && n.id === d.id)) needs.push({ kind: 'device', ...d });
+    }
     for (const raw of needs) {
       const need = raw.kind === 'file' && raw.path ? { ...raw, path: realPath(raw.path) } : raw;
       if (need.kind === 'feature' && action.type === 'mcp_call') need.name = `the tool ${this.toolName(action.serverId) ?? action.serverId}`;

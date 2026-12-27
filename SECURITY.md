@@ -22,6 +22,12 @@
 - **It is not a wall in the system.** What Chute opens, saves or gives to a tool itself is certain. In other apps it depends on what the window shows. A command in a terminal can reach any folder, and what a connected tool does by itself cannot be seen, so both have a permission of their own. Who needs a wall needs another user account.
 - **God mode** asks nothing. A web page or mail that tries to give Chute orders is then not stopped by a question. It is turned on by hand, ends after an hour or when the computer locks unless chosen otherwise, never survives a restart, and never counts for automations and other programs. The user's own "never" rules hold.
 
+## Devices on the Network
+
+- Off until it is turned on, and asked for each network. Only private addresses of the network the computer is in are contacted.
+- It listens to what devices announce. Trying ports happens only when the user starts it. Nothing signs in, tries passwords or looks for weak spots.
+- What devices say is untrusted text: shortened, cleaned, and marked as data for a model. The list stays on the computer.
+
 ## The Vault Is a Preview
 
 It has not been reviewed by an independent security expert. Keep your logins in another place too.

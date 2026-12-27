@@ -4,7 +4,7 @@ import type { AppSettings } from '../shared/types';
 import { SavedLevel, stricter } from '../shared/permissions';
 import { readWhen } from '../shared/when';
 
-export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts';
+export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts' | 'network';
 
 /** What Enter will do. `label` follows "Enter: "; `done` says what happened. */
 export type Intent =
@@ -71,6 +71,7 @@ const PLACES: Array<[names: string, panel: PanelId, say: string, path?: string[]
   ['memory|memories|geheugen', 'known', 'What Chute knows'],
   ['automations|timers|reminders|automatiseringen|herinneringen', 'automations', 'Automations'],
   ['connected tools|mcp servers|gekoppelde tools', 'tools', 'Connected tools'],
+  ['network|devices on (?:the|my) network|netwerk|apparaten op (?:het|mijn) netwerk', 'network', 'your network'],
   ['vault|password vault|kluis|wachtwoordkluis', 'accounts', 'Accounts'],
   ['models?|model order|modellen', 'thinking', 'the order of models', ['order']],
   ['api keys?|api[- ]sleutels', 'thinking', 'the keys', ['keys']],

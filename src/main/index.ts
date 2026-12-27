@@ -68,6 +68,10 @@ import { LocalModelManager } from './ai/localModels';
 import { TTSService } from './ai/tts';
 import { SkillManager } from './skills/manager';
 import { SessionOrchestrator } from './engine/orchestrator';
+import { NetworkService, Scanner } from './network/service';
+import { toOpenableUrl } from './security/urls';
+import { callIt, deviceTarget, NetworkRequest } from '../shared/network';
+import { decideNeed } from '../shared/permissions';
 import { Learner } from './engine/learner';
 import { TelemetryService } from './analytics/telemetry';
 import { AutoUpdaterService } from './updater/autoUpdater';
@@ -95,6 +99,7 @@ let localModels: LocalModelManager;
 let ttsService: TTSService;
 let skillManager: SkillManager;
 let orchestrator: SessionOrchestrator;
+let network: NetworkService;
 let learner: Learner;
 let telemetry: TelemetryService;
 let updater: AutoUpdaterService;
@@ -581,6 +586,18 @@ function registerIpcHandlers(): void {
     if (!fromHud(ev)) throw new Error('Not allowed.');
   };
   permissions.onGod = (god) => hudWindow?.webContents.send(IPC_CHANNELS.PERMISSIONS_GOD_CHANGED, god);
+  ipcMain.handle(IPC_CHANNELS.NETWORK_ASK, async (ev, request: NetworkRequest) => (onlyHud(ev), network.handle(request)));
+  ipcMain.handle(IPC_CHANNELS.NETWORK_OPEN, async (ev, deviceId: string, index: number) => {
+    onlyHud(ev);
+    const device = network.state().here?.devices.find((d) => d.id === deviceId);
+    const service = device?.services[index];
+    if (service?.url) return shell.openExternal(toOpenableUrl(service.url));
+    if (!service?.path) return undefined;
+    // On Windows a place on another computer opens in Explorer; elsewhere it is a link to connect to.
+    if (process.platform !== 'win32' && service.path.startsWith('\\\\')) await shell.openExternal(`smb://${device!.address}/`);
+    else await shell.openPath(service.path);
+    return undefined;
+  });
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_STATE, async () => {
     const carried = levelCarried;
     levelCarried = false;
@@ -1050,6 +1067,17 @@ async function bootstrap(): Promise<void> {
   skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
   mcpClient = new McpClientManager(store);
   const { signIn, signUp } = createSigning();
+  network = new NetworkService({
+    store,
+    // Apart from the part that talks to models and knows the keys: strangers on the network answer there.
+    scanner: () => utilityProcess.fork(path.join(__dirname, 'network', 'process.js'), [], { serviceName: 'Chute network', stdio: 'ignore' }) as unknown as Scanner,
+    changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.NETWORK_CHANGED, state),
+    appeared: (devices) => {
+      const names = devices.slice(0, 3).map((d) => callIt(d) || d.address).join(', ');
+      hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, { sessionId: 'network', mode: store.getSettings().activeMode, status: 'idle', news: `New on your network: ${names}${devices.length > 3 ? ` and ${devices.length - 3} more` : ''}.`, timestamp: Date.now() });
+    },
+  });
+  ruleBook.permissions.deviceAt = (host) => network.at(host);
   learner = new Learner(store, (system, prompt) => {
     const { autoFailover, activeProvider } = store.getSettings();
     return providers.askJson(system, prompt, autoFailover, activeProvider);
@@ -1070,6 +1098,7 @@ async function bootstrap(): Promise<void> {
           if (learned) hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, { sessionId: run.sessionId, mode: store.getSettings().activeMode, status: 'idle', learned, timestamp: Date.now() });
         }).catch((err: unknown) => console.error('[chute] Learning:', err)),
       },
+      devicesFor: (prompt) => network.forTask(prompt, (d) => decideNeed(ruleBook.permissions.level(), ruleBook.permissions.list(), { kind: 'device', id: deviceTarget(d.id) }).says !== 'never'),
       signIn: (req) => signIn.run(req),
       signUp: (req) => signUp.run(req),
       scrub: async (text) => (await identities.scrub([text]))[0],
@@ -1121,6 +1150,7 @@ async function bootstrap(): Promise<void> {
   createSystemTray();
   registerShortcuts();
   updater.startBackgroundSchedule();
+  network.begin();
   void automations.begin((fn) => {
     const timer = setInterval(fn, 1000);
     return () => clearInterval(timer);
@@ -1351,6 +1381,7 @@ app.on('before-quit', () => {
 });
 
 app.on('will-quit', (event) => {
+  network?.end();
   if (identities?.state.status === 'open') {
     // A copied password still has to be cleared; then this comes round again.
     event.preventDefault();

@@ -25,7 +25,7 @@ export const HudApp: React.FC = () => {
   const {
     settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice, cards: said, proposals,
     hydrate, setHudLevel, setExpandedPanel, answerQuestion, interrupt,
-    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, god,
+    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god,
   } = useChuteStore();
   const [input, setInput] = useState('');
   const [showSteps, setShowSteps] = useState(false);
@@ -53,6 +53,7 @@ export const HudApp: React.FC = () => {
       window.chute?.onAutomationsChanged?.(applyAutomations),
       window.chute?.onVaultChanged?.(applyVault),
       window.chute?.onGodMode?.(applyGod),
+      window.chute?.onNetworkChanged?.(applyNetwork),
       window.chute?.onSettingsUpdated?.((s) => {
         applySettings(s);
         // Opened with the shortcut or from the menu: ready to type.
@@ -63,7 +64,7 @@ export const HudApp: React.FC = () => {
       }),
     ];
     return () => off.forEach((fn) => fn?.());
-  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod]);
+  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork]);
 
   // The window follows the height of the bar: at once when it grows, a moment later when it shrinks.
   useEffect(() => {

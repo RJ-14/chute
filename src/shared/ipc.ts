@@ -45,6 +45,7 @@ import {
 
 import { AutomationState, Draft, JournalEntry } from './automation';
 import { VaultAnswers, VaultReply, VaultRequest, VaultState } from './identity';
+import { NetworkRequest, NetworkState } from './network';
 import { GodMode, PermissionInput, PermissionRule, PermissionsView } from './permissions';
 import { AppRule, RuleInput, RuleSuggestion } from './rules';
 
@@ -55,6 +56,9 @@ export const IPC_CHANNELS = {
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   SESSION_UNDO: 'chute:session:undo',
+  NETWORK_ASK: 'chute:network:ask',
+  NETWORK_OPEN: 'chute:network:open',
+  NETWORK_CHANGED: 'chute:network:changed',
   PERMISSIONS_STATE: 'chute:permissions:state',
   PERMISSIONS_SAVE: 'chute:permissions:save',
   PERMISSIONS_REMOVE: 'chute:permissions:remove',
@@ -226,6 +230,10 @@ export interface ChuteBridgeAPI {
   /** Without an id: everything that can be put back. */
   undoLastRun: (changeId?: string) => Promise<UndoResult>;
   /** The user's own and learned rules; the built-in ones are in shared/rules.ts. */
+  network: (request: NetworkRequest) => Promise<NetworkState>;
+  /** Opens the page or shared folder of a service. */
+  openService: (deviceId: string, index: number) => Promise<void>;
+  onNetworkChanged: (callback: (state: NetworkState) => void) => () => void;
   permissions: () => Promise<PermissionsView>;
   savePermission: (rule: PermissionInput) => Promise<PermissionRule[]>;
   removePermission: (id: string) => Promise<PermissionRule[]>;
