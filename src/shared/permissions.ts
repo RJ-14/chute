@@ -44,6 +44,16 @@ export interface PermissionRule {
   asked?: true;
   createdAt: number;
 }
+/** God mode; until: null means until it is turned off. */
+export interface GodMode {
+  until: number | null;
+}
+export interface PermissionsView {
+  rules: PermissionRule[];
+  god: GodMode | null;
+  /** Once, after an update: the old switches became this level. */
+  carried?: true;
+}
 export type PermissionInput = Pick<PermissionRule, 'kind' | 'target' | 'answer' | 'name' | 'asked'>;
 
 export type Need =
@@ -58,7 +68,7 @@ export const FEATURES: Array<{ id: string; name: string; topic?: Topic; asks?: t
   { id: 'clipboard', name: 'the clipboard' },
   { id: 'readWeb', name: 'web pages it reads by itself' },
   { id: 'openWeb', name: 'opening websites' },
-  { id: 'power', name: 'shutting down the computer', asks: true },
+  { id: 'power', name: 'shutting down the computer', topic: 'forGood', asks: true },
   { id: 'automations', name: 'making automations', asks: true },
   { id: 'signIn', name: 'signing in', asks: true },
   { id: 'signUp', name: 'making accounts', asks: true },
@@ -133,10 +143,13 @@ export const answersFor = (r: Pick<PermissionRule, 'kind' | 'target'>): Permissi
     : r.target === 'microphone' || r.target === 'memory' ? ['never', 'yes']
       : FEATURES.find((f) => f.id === r.target)?.asks ? ['never', 'ask'] : ['never', 'ask', 'yes'];
 
+/** Things Chute does, not things it uses. */
+const DOING = new Set(['openWeb', 'power', 'automations', 'signIn', 'signUp', 'memory']);
 /** The part of the sentence that can be changed; the name of what it is about follows it. */
-export const answerWords = (r: Pick<PermissionRule, 'kind'>, answer: PermissionAnswer): string =>
-  r.kind === 'file'
-    ? { never: 'never touches', read: 'may only open', ask: 'asks before using', yes: 'may open and change' }[answer]
-    : { never: 'never uses', read: 'may use', ask: 'asks before using', yes: 'may use' }[answer];
+export const answerWords = (r: Pick<PermissionRule, 'kind' | 'target'>, answer: PermissionAnswer): string => {
+  if (r.kind === 'file') return { never: 'never touches', read: 'may only open', ask: 'asks before using', yes: 'may open and change' }[answer];
+  if (DOING.has(r.target)) return { never: 'has no permission for', read: 'has permission for', ask: 'asks before', yes: 'has permission for' }[answer];
+  return { never: 'never uses', read: 'may use', ask: 'asks before using', yes: 'may use' }[answer];
+};
 
 export const permissionSentence = (r: PermissionRule): string => `It ${answerWords(r, r.answer)} ${targetName(r)}.`;

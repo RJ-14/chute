@@ -15,7 +15,7 @@ export interface Phrase {
   value?: string;
   choices?: Choice[];
   onChange?: (value: string) => void;
-  body?: React.ReactNode;
+  body?: React.ReactNode | ((close: () => void) => React.ReactNode);
   onOpen?: () => void;
 }
 
@@ -86,7 +86,7 @@ export const Sentence: React.FC<{ parts: Array<string | Phrase | false | undefin
       </p>
       {phrase && (
         <div id={id} className="pb-3 pt-2">
-          {phrase.body ?? (
+          {(typeof phrase.body === 'function' ? phrase.body(close) : phrase.body) ?? (
             <div role="radiogroup" aria-label={phrase.name} className="flex flex-wrap gap-2">
               {phrase.choices?.map((c) => (
                 <button

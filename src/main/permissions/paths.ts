@@ -21,6 +21,8 @@ const expand = (raw: string): string => {
 export function realPath(raw: string): string {
   // Windows also knows \\?\C:\x and \\.\C:\x for C:\x.
   let rest = path.resolve(expand(raw).replace(/^\\\\[?.]\\(?:UNC\\)?/i, (all) => (/unc/i.test(all) ? '\\\\' : '')));
+  // Another computer that does not answer would hold up everything, and its links cannot be followed from here anyway.
+  if (/^[\\/]{2}/.test(rest)) return rest;
   const missing: string[] = [];
   for (;;) {
     try {

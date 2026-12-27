@@ -220,6 +220,7 @@ export class SessionOrchestrator {
     this.osDriver = shield.driver;
     this.rules = shield.rules;
     this.rules.permissions.forUser = () => Boolean(this.currentAbort) && !this.currentOrigin && this.programsLooking === 0;
+    this.rules.permissions.toolName = (id) => mcpClient?.listServers().find((s) => s.config.id === id)?.config.name;
     if (hooks.documentsDir) this.rules.permissions.documentsDir = hooks.documentsDir;
     this.skills = skills;
     this.mcpClient = mcpClient;

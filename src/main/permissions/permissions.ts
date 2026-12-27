@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { A11ySnapshot, ComputerAction } from '../../shared/types';
 import {
-  answersFor, appFiles, atLevel, baseName, decideNeed, isLevel, Level, LEVELS, Need, PermissionInput, PermissionRule, permissionSentence, SavedLevel, samePath, targetName,
+  answersFor, appFiles, atLevel, baseName, decideNeed, GodMode, isLevel, Level, LEVELS, Need, PermissionInput, PermissionRule, permissionSentence, SavedLevel, samePath, targetName,
 } from '../../shared/permissions';
 import { LocalStore } from '../db/store';
 import { evaluateGuardrail } from '../security/guardrails';
@@ -22,11 +22,6 @@ export interface Ruling {
   remember?: Omit<PermissionInput, 'answer'> & { always: PermissionInput['answer'] };
 }
 
-export interface GodMode {
-  /** null: until it is turned off. */
-  until: number | null;
-}
-
 const HOUR_MS = 3_600_000;
 
 /** The one place that knows the level and the user's rules for files, features and devices. */
@@ -34,6 +29,8 @@ export class Permissions {
   /** Whether the user's own task is running: automations and other programs never work in God mode. */
   forUser: () => boolean = () => false;
   onGod: (god: GodMode | null) => void = () => {};
+  /** What the user calls a connected tool. */
+  toolName: (serverId: string) => string | undefined = () => undefined;
   private godMode: GodMode | null = null;
   private timer?: NodeJS.Timeout;
 
@@ -139,9 +136,12 @@ export class Permissions {
     const needs = needsOf(action, screen, { documents: this.documents, home: os.homedir(), resolve: more.resolve ?? ((f) => f) });
     for (const raw of needs) {
       const need = raw.kind === 'file' && raw.path ? { ...raw, path: realPath(raw.path) } : raw;
+      if (need.kind === 'feature' && action.type === 'mcp_call') need.name = `the tool ${this.toolName(action.serverId) ?? action.serverId}`;
       if (need.kind === 'file' && need.path && drives) need.drive = await driveKind(need.path);
       const { says, rule } = decideNeed(level, rules, need);
       if (says === 'yes') continue;
+      // Switching off counts down in view, with a button to stop it. That is the question.
+      if (action.type === 'power' && says === 'ask') continue;
       if (says === 'never') return [{ answer: 'never', reason: this.why(need, rule) }];
       const about = this.about(need, action, more.typed, rule);
       rulings.push({ answer: 'ask', question: about.question, detail: about.detail, ...(says === 'once' && about.remember && { remember: about.remember }) });
@@ -185,6 +185,7 @@ export class Permissions {
 
 /** A question is about the folder, not about one file in it. */
 function folderFor(where: string): string {
+  if (/^[\\/]{2}/.test(where)) return path.extname(where) ? path.dirname(where) : where;
   try {
     return fs.statSync(where).isDirectory() ? where : path.dirname(where);
   } catch {

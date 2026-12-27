@@ -110,7 +110,7 @@ export function needsOf(action: ComputerAction, screen: A11ySnapshot | undefined
     case 'automate':
       return [feature('automations')];
     case 'power':
-      return [feature('power')];
+      return action.what === 'shutdown' || action.what === 'restart' ? [feature('power')] : [];
     case 'sign_in':
       return [feature('signIn')];
     case 'sign_up':

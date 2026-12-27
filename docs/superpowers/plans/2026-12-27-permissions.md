@@ -23,6 +23,8 @@
 - **Changing files at Safe** is asked each time also in a folder with "open and change". Otherwise that cell of the table could never happen.
 - **"Other apps"** are asked about only when a file is plainly involved: a window to open or save, Ctrl+S, or a Save button. Asking once for every app would make Sensible unusable.
 - **A terminal** is asked about when a command is sent off, not at every key.
+- **Shutting down** already counts down in view with a button to stop it. That is the question; there is no second one.
+- **Saving in an app that does not show the folder** is asked about once per app, and "Always" is remembered for that app.
 - **Automations** were approved when they were made, so at run time only "never" stops them.
 
 ## Review Focus

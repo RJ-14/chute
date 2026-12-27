@@ -73,7 +73,7 @@ describe('folders and files', () => {
     expect(s.opened).toEqual([path.join('Work', 'a.txt'), path.join('Work', 'b.txt')]);
     expect(s.permissions.list()[0]).toMatchObject({ kind: 'file', target: at('Work'), answer: 'read' });
     // Opening was allowed; about changing nothing was said yet.
-    expect((await s.permissions.check({ type: 'mcp_call', serverId: 'x', toolName: 'write_file', arguments: { path: at('Work', 'a.txt') } }, undefined)).map((r) => r.question)).toEqual(['May Chute use x?', 'May Chute change files in Work?']);
+    expect((await s.permissions.check({ type: 'mcp_call', serverId: 'x', toolName: 'write_file', arguments: { path: at('Work', 'a.txt') } }, undefined)).map((r) => r.question)).toEqual(['May Chute use the tool x?', 'May Chute change files in Work?']);
   });
 
   it('"Only this task" is forgotten afterwards, and "Never" stays', async () => {
@@ -106,6 +106,15 @@ describe('folders and files', () => {
 
 describe('features and apps', () => {
   const command = (text: string) => step({ type: 'click', elementId: 'ax-0' }, { type: 'type', text, pressEnter: true });
+  it('shutting down is out of the question at Safe', async () => {
+    const s = await start([done], { level: 'safe' });
+    const off = { type: 'power', what: 'shutdown' } as const;
+    expect((await s.permissions.check(off, undefined))[0].reason).toContain('no permission for shutting down');
+    s.permissions.setLevel('sensible');
+    expect(await s.permissions.check(off, undefined)).toEqual([]);
+    s.permissions.save({ kind: 'feature', target: 'power', answer: 'never' });
+    expect(s.permissions.forbids({ kind: 'feature', id: 'power' })).toBe('It has no permission for shutting down the computer.');
+  });
   it('shows every command before it runs in a terminal', async () => {
     const s = await start([command('dir'), command('whoami'), done], { windows: [terminal()], replies: [APPROVE, CANCEL] });
     await s.run();

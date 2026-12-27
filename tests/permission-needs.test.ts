@@ -22,8 +22,8 @@ describe('what Chute does itself', () => {
   it('names the file or feature', () => {
     expect(needs({ type: 'save_document', filename: '../../evil.md', content: 'x' })).toEqual([{ kind: 'file', change: true, path: path.join(places.documents, 'evil.md') }]);
     expect(needs({ type: 'open_file', path: 'a.pdf' })).toEqual([{ kind: 'file', change: false, path: path.join('/home/me/Documents/Chute', 'a.pdf') }]);
-    for (const [action, id] of [[{ type: 'clipboard_write', text: 'x' }, 'clipboard'], [{ type: 'fetch_url', url: 'https://a.nl' }, 'readWeb'], [{ type: 'open_url', url: 'https://a.nl' }, 'openWeb'], [{ type: 'power', what: 'sleep' }, 'power'], [{ type: 'sign_in' }, 'signIn'], [{ type: 'sign_up' }, 'signUp'], [{ type: 'remember', content: 'x' }, 'memory'], [{ type: 'automate', when: 1, steps: 1 }, 'automations']] as Array<[ComputerAction, string]>) expect(needs(action)).toEqual([{ kind: 'feature', id }]);
-    expect(needs({ type: 'wait', ms: 1 })).toEqual([]);
+    for (const [action, id] of [[{ type: 'clipboard_write', text: 'x' }, 'clipboard'], [{ type: 'fetch_url', url: 'https://a.nl' }, 'readWeb'], [{ type: 'open_url', url: 'https://a.nl' }, 'openWeb'], [{ type: 'power', what: 'shutdown' }, 'power'], [{ type: 'sign_in' }, 'signIn'], [{ type: 'sign_up' }, 'signUp'], [{ type: 'remember', content: 'x' }, 'memory'], [{ type: 'automate', when: 1, steps: 1 }, 'automations']] as Array<[ComputerAction, string]>) expect(needs(action)).toEqual([{ kind: 'feature', id }]);
+    expect([needs({ type: 'wait', ms: 1 }), needs({ type: 'power', what: 'sleep' })]).toEqual([[], []]);
   });
   it('finds every path a tool is given, however deep', () => {
     const call = (toolName: string, args: Record<string, unknown>): ComputerAction => ({ type: 'mcp_call', serverId: 'files', toolName, arguments: args });

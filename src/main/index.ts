@@ -55,6 +55,7 @@ import { createOSDriver, OSDriver } from './os/driver';
 import { createStaleGrantCleaner } from './system/macPermissions';
 import { RuleBook } from './rules/ruleBook';
 import { RuleInput } from '../shared/rules';
+import { PermissionInput } from '../shared/permissions';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
 import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW, scaleFor, sizeKey } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
@@ -481,6 +482,10 @@ function registerShortcuts(): void {
   }
 }
 
+/** The old switches allowed more than asking, and became a level at this start. */
+let levelCarried = false;
+const fromHud = (ev: Electron.IpcMainInvokeEvent): boolean => Boolean(hudWindow) && ev.senderFrame === hudWindow!.webContents.mainFrame;
+
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.SESSION_SEND, async (_ev, req: SendCommandRequest) => {
     automations.userStarts();
@@ -571,6 +576,31 @@ function registerIpcHandlers(): void {
   });
   ipcMain.on(IPC_CHANNELS.AUTOMATIONS_BATTERY, (_ev, percent: number) => batteryHeard?.(percent));
 
+  const { permissions } = ruleBook;
+  const onlyHud = (ev: Electron.IpcMainInvokeEvent) => {
+    if (!fromHud(ev)) throw new Error('Not allowed.');
+  };
+  permissions.onGod = (god) => hudWindow?.webContents.send(IPC_CHANNELS.PERMISSIONS_GOD_CHANGED, god);
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_STATE, async () => {
+    const carried = levelCarried;
+    levelCarried = false;
+    return { rules: permissions.list(), god: permissions.god, ...(carried && { carried }) };
+  });
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_SAVE, async (ev, rule: PermissionInput) => (onlyHud(ev), permissions.save(rule)));
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REMOVE, async (ev, id: string) => (onlyHud(ev), permissions.remove(id)));
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_GOD, async (ev, on: 'hour' | 'forever' | 'off') => {
+    onlyHud(ev);
+    if (on === 'hour' || on === 'forever') return permissions.startGod(on === 'forever');
+    permissions.endGod();
+    return null;
+  });
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_PICK, async (ev, what: 'folder' | 'file') => {
+    onlyHud(ev);
+    const options: Electron.OpenDialogOptions = { title: what === 'folder' ? 'Choose a folder' : 'Choose a file', properties: [what === 'folder' ? 'openDirectory' : 'openFile', 'dontAddToRecent'] };
+    const picked = await (hudWindow ? dialog.showOpenDialog(hudWindow, options) : dialog.showOpenDialog(options));
+    return picked.canceled ? undefined : picked.filePaths[0];
+  });
+
   ipcMain.handle(IPC_CHANNELS.RULES_LIST, async () => ruleBook.list());
   ipcMain.handle(IPC_CHANNELS.RULES_SAVE, async (_ev, rule: RuleInput) => ruleBook.save(rule));
   ipcMain.handle(IPC_CHANNELS.RULES_REMOVE, async (_ev, id: string) => ruleBook.remove(id));
@@ -591,7 +621,9 @@ function registerIpcHandlers(): void {
     return store.getSettings();
   });
 
-  ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (_ev, patch: Partial<AppSettings>) => {
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (ev, { level, ...patch }: Partial<AppSettings>) => {
+    // How free Chute is, is chosen in its own window and nowhere else.
+    if (level !== undefined && fromHud(ev)) ruleBook.permissions.setLevel(level);
     const updated = store.updateSettings(patch);
     if (typeof patch.launchAtStartup === 'boolean') {
       systemIntegration?.setLaunchAtStartup(patch.launchAtStartup);
@@ -954,12 +986,11 @@ function registerIpcHandlers(): void {
 
 async function bootstrap(): Promise<void> {
   if (session?.defaultSession?.setPermissionRequestHandler) {
-    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-      if (permission === 'media' || permission === 'mediaKeySystem') {
-        callback(true);
-        return;
-      }
-      callback(false);
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+      // Chute's own window listens when the user talks to it. It has no use for the camera.
+      const wants = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [];
+      const mic = !ruleBook?.permissions.list().some((r) => r.kind === 'device' && r.target === 'microphone' && r.answer === 'never');
+      callback(permission === 'mediaKeySystem' || (permission === 'media' && !wants.includes('video') && mic));
     });
   }
 
@@ -976,6 +1007,11 @@ async function bootstrap(): Promise<void> {
   await vault.load();
   identities = createVaultClient(path.join(userData, 'identities'));
   ruleBook = new RuleBook(store);
+  const before = store.getSettingValue<{ level?: unknown; confirmRisky?: boolean }>('app_settings', {});
+  if (before.level === undefined && before.confirmRisky !== undefined) {
+    levelCarried = before.confirmRisky === false;
+    store.updateSettings({});
+  }
   shield = new Shield(createOSDriver(), ruleBook, identities);
   setOutgoingFilter(async (text) => (await identities.scrub([text]))[0]);
   osDriver = shield.driver;
@@ -1180,7 +1216,10 @@ function createSigning(): { signIn: SignIn; signUp: SignUp } {
 const POWER_EVENTS = { locked: 'lock-screen', unlocked: 'unlock-screen', woken: 'resume', plugged: 'on-ac', unplugged: 'on-battery' } as const;
 
 function createAutomations(): AutomationService {
-  powerMonitor.on('lock-screen', () => (screenLocked = true));
+  powerMonitor.on('lock-screen', () => {
+    screenLocked = true;
+    ruleBook.permissions.locked();
+  });
   powerMonitor.on('unlock-screen', () => (screenLocked = false));
   return new AutomationService({
     store,
@@ -1206,6 +1245,7 @@ function createAutomations(): AutomationService {
     locked: () => screenLocked || powerMonitor.getSystemIdleState(3600) === 'locked',
     engine: orchestrator,
     driver: osDriver,
+    forbids: (need) => ruleBook.permissions.forbids(need),
     runSystem: async (command, args) => {
       // For trying it out without the computer going off.
       if (!app.isPackaged && process.env.CHUTE_SYSTEM_LOG) return fs.appendFileSync(process.env.CHUTE_SYSTEM_LOG, `${[command, ...args].join(' ')}\n`);

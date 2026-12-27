@@ -45,6 +45,7 @@ import {
 
 import { AutomationState, Draft, JournalEntry } from './automation';
 import { VaultAnswers, VaultReply, VaultRequest, VaultState } from './identity';
+import { GodMode, PermissionInput, PermissionRule, PermissionsView } from './permissions';
 import { AppRule, RuleInput, RuleSuggestion } from './rules';
 
 export const IPC_CHANNELS = {
@@ -54,6 +55,12 @@ export const IPC_CHANNELS = {
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   SESSION_UNDO: 'chute:session:undo',
+  PERMISSIONS_STATE: 'chute:permissions:state',
+  PERMISSIONS_SAVE: 'chute:permissions:save',
+  PERMISSIONS_REMOVE: 'chute:permissions:remove',
+  PERMISSIONS_PICK: 'chute:permissions:pick',
+  PERMISSIONS_GOD: 'chute:permissions:god',
+  PERMISSIONS_GOD_CHANGED: 'chute:permissions:god-changed',
   RULES_LIST: 'chute:rules:list',
   RULES_SAVE: 'chute:rules:save',
   RULES_REMOVE: 'chute:rules:remove',
@@ -219,6 +226,15 @@ export interface ChuteBridgeAPI {
   /** Without an id: everything that can be put back. */
   undoLastRun: (changeId?: string) => Promise<UndoResult>;
   /** The user's own and learned rules; the built-in ones are in shared/rules.ts. */
+  permissions: () => Promise<PermissionsView>;
+  savePermission: (rule: PermissionInput) => Promise<PermissionRule[]>;
+  removePermission: (id: string) => Promise<PermissionRule[]>;
+  /** The system's own window to choose a folder or file; undefined when nothing was chosen. */
+  pickPath: (what: 'folder' | 'file') => Promise<string | undefined>;
+  /** Where a file or folder that was dropped on Chute is. */
+  pathOf: (file: File) => string;
+  setGodMode: (on: 'hour' | 'forever' | 'off') => Promise<GodMode | null>;
+  onGodMode: (callback: (god: GodMode | null) => void) => () => void;
   listRules: () => Promise<AppRule[]>;
   saveRule: (rule: RuleInput) => Promise<AppRule[]>;
   removeRule: (id: string) => Promise<AppRule[]>;

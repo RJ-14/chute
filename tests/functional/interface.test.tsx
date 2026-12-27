@@ -50,8 +50,7 @@ describe('the sentences', () => {
 
   it.each([
     ['Clicking and typing', 'only shows what it would do', { dryRun: true }],
-    ['Before sending, paying or deleting', 'goes ahead', { confirmRisky: false }],
-    ['Dangerous commands', 'allows', { guardrailsEnabled: false }],
+    ['Level', 'Permissive', { level: 'permissive' }],
     ['What Chute looks at', 'only a picture of the screen', { activeMode: 'live-stream' }],
     ['Checking the result', 'does not check', { verifierEnabled: false }],
     ['Most steps', '20 steps', { maxAgentSteps: 20 }],
