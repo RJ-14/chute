@@ -145,10 +145,11 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .writing.done::after { visibility: hidden; }
 .steps { flex: 1; padding-top: 20px; border-top: 1px solid var(--night-2); }
 .steps li { display: flex; gap: 12px; padding: 5px 0; color: var(--muted); font-size: 17px; }
-.steps li::before { content: ''; flex: none; width: 18px; height: 18px; margin-top: 4px; border: 2.5px solid #7ea2ff; border-radius: 50%; }
+.steps li::before { content: ''; flex: none; width: 18px; height: 18px; margin-top: 4px; border: 2.5px solid #7ea2ff; border-radius: 50%; background: radial-gradient(circle, #7ea2ff 3px, transparent 3.5px); }
 .steps li.ok { color: var(--pale); }
 .steps li.ok::before { border: 0; background: #3a3f49 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 10.5l2.7 2.7L14 7.5' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E") center / cover; }
-.again { align-self: start; color: var(--muted); font-size: 16px; text-decoration: underline; text-underline-offset: 0.22em; }
+.again { align-self: start; min-height: 42px; margin-left: -14px; padding: 0 14px; border-radius: 14px; color: var(--muted); font-size: 16px; font-weight: 500; }
+.again:hover { background: var(--night-2); color: var(--pale); }
 
 .talk { min-height: 240px; }
 .talk p { padding: 6px 0; }

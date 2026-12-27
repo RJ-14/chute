@@ -32,6 +32,7 @@
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
     "build:website": "node website/build.mjs",
+    "pictures": "electron website/pictures/take.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
     "test:functional": "vitest run tests/functional",
