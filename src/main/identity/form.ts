@@ -90,6 +90,7 @@ const MAKE = "sign ?up|create( an| your| my)?( free)? account|register|join( now
 const NEXT = 'continue|next|submit|verder|volgende|doorgaan|weiter|continuer|suivant|continuar|siguiente|verify|confirm|verifiëren|bevestigen|bestätigen';
 const LOG_IN = 'sign ?in|log ?in|inloggen|anmelden|einloggen|se connecter|iniciar sesión';
 const words = (...w: string[]) => new RegExp(`^(${w.join('|')})$`, 'i');
+const SENDS_LOGIN = words(LOG_IN, NEXT, 'aanmelden');
 const MAKES = words(MAKE), GOES_ON = words(MAKE, NEXT), LOGS_IN = words(LOG_IN), MAKES_OR_LOGS_IN = words(MAKE, LOG_IN);
 const BY_OTHERS = /google|apple|facebook|microsoft|github|linkedin/i;
 
@@ -128,6 +129,12 @@ export function submitOf<T extends Pressable>(nodes: T[], fields: IdentityField[
   return button?.enabled === false ? undefined : button;
 }
 
+/** The button that sends a login. Undefined when it cannot be pressed: the site may be busy with it. */
+export function logInOf<T extends Pressable>(nodes: T[], fields: IdentityField[]): T | undefined {
+  const button = buttonOf(nodes, fields, SENDS_LOGIN);
+  return button?.enabled === false ? undefined : button;
+}
+
 /** A page to sign in on, perhaps with a way to the page for a new account. */
 export function isForSigningIn(form: Form, nodes: Pressable[]): boolean {
   if (form.passwords.length !== 1 || !form.slots.every((s) => s.slot === 'email' || s.slot === 'handle')) return false;
@@ -138,6 +145,8 @@ export function isForSigningIn(form: Form, nodes: Pressable[]): boolean {
 export const MAIL_SENT = /(check|verify|confirm|open) your (e-?mail|inbox)|we(['’]ve| have)? (just )?(sent|emailed)|(mail|link|message) (has been|was) sent|(click|follow|open) (on )?the link in|(confirmation|activation|verification) (link|e-?mail)|(bevestig|controleer|bekijk|check|open) (je|uw) (e-?mail|inbox)|hebben (je|u) een e?-?mail|(mail|link|bericht) (is )?(verstuurd|verzonden|gestuurd)|klik op de link in|e-?mail bestätigen|bestätigungs-?(mail|link)|link in der e-?mail/i;
 /** The page says that it did not work. */
 export const FAILED = /already (in use|exists|registered|taken|been used)|went wrong|try again|\b(error|failed|invalid|expired)\b|could ?n[o'’]t|unable to|al in gebruik|bestaat al|ging (er )?(iets )?(mis|fout)|probeer (het )?opnieuw|ongeldig|verlopen|mislukt|\bfout\b|bereits (vergeben|registriert|verwendet)|fehler|ungültig|abgelaufen|déjà utilisé|erreur|ya está en uso/i;
+/** The page says that a login is wrong. */
+export const REFUSED = new RegExp(`${FAILED.source}|\\b(incorrect|wrong (password|user|e-?mail)|not (match|recogni[sz]ed)|too many|locked|blocked|onjuist|incorrecte?|verkeerd|geblokkeerd|falsch|gesperrt)\\b`, 'i');
 /** What one only sees with an account. */
 export const SIGNED_IN = /\b(log|sign) ?out\b|\b(uitloggen|afmelden|abmelden|ausloggen|déconnexion|cerrar sesión|welcome|welkom|willkommen|bienvenue|bienvenid[oa])\b|account (is |has been |was |wurde |werd )?(created|ready|aangemaakt|gemaakt|erstellt)|my account|mijn account|mein konto|mon compte|mi cuenta/i;
 export const BY_PHONE = /\bsms\b|text message|texted|to your phone|phone number ending|sms-?bericht|naar (je|uw) telefoon|mobiele nummer/i;

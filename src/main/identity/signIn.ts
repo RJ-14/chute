@@ -2,13 +2,15 @@ import { SIGN_IN_ANSWER } from '../../shared/approval';
 import { hostFrom, ItemView } from '../../shared/identity';
 import { FocusIdentity, IdentityField } from '../os/driver';
 import { Match, matching } from './match';
-import { NEWS } from './form';
+import { logInOf, NEWS, REFUSED } from './form';
 import { addressOf, between, Control, LOOK_EVERY, placeName, ROBOTS, SETTLE_MS, shapeOf, SignInDeps, SignInRequest, SignInResult, Stop, stop, Walk } from './pages';
 import type { FillRequest } from './serve';
 
 export type { SignInDeps, SignInRequest, SignInResult } from './pages';
 
 const PAGES = 6;
+/** Enter gets this long to do something, before the button of the form is pressed. */
+const ENTER_MS = 2000;
 
 const CODE = /\b(code|otp|2fa|mfa|token|verification|authenticator|one.?time|eenmalig|verificatie|bevestigings|einmal|pincode|digit|cijfer|ziffer)/i;
 const PASS = /pass ?word|passwort|wachtwoord|mot de passe|contraseña|password/i;
@@ -114,7 +116,7 @@ class Attempt extends Walk {
         await this.deps.press(press);
       } else if (need) await this.fill(login, need, now);
       else throw stop('There is no field for a login on this screen.', 'look');
-      where = await this.after(now);
+      where = await this.after(now, need !== undefined && need.kind !== 'code');
     }
     throw stop('I filled it in, but cannot tell whether it worked.', 'look');
   }
@@ -205,12 +207,13 @@ class Attempt extends Walk {
     return put('held', need.field, true);
   }
 
-  /** Waits until the page is another one and stays that way. */
-  private async after(before: FocusIdentity): Promise<FocusIdentity> {
+  /** Waits until the page is another one and stays that way. With `button`, that is pressed when Enter does nothing. */
+  private async after(before: FocusIdentity, button: boolean): Promise<FocusIdentity> {
     const old = shapeOf(before);
     const refs = new Set(before.fields.filter((f) => f.kind === 'password').map((f) => f.ref));
     let last = '';
     let seen = before;
+    let said: Set<string> | undefined;
     for (let waited = 0; waited < SETTLE_MS; waited += LOOK_EVERY) {
       await this.sleep(LOOK_EVERY);
       this.alive();
@@ -222,6 +225,19 @@ class Attempt extends Walk {
       const refused = shape === old && now.fields.some((f) => refs.has(f.ref) && f.empty);
       if ((shape !== old || refused) && shape === last) return now;
       last = shape;
+      if (!button || shape !== old) continue;
+      const late = waited + LOOK_EVERY >= ENTER_MS;
+      if (said && !late) continue;
+      const nodes = await this.deps.names();
+      const texts = nodes.filter((n) => n.role === 'Text' || n.role === 'Header').map((n) => n.name);
+      // Not from before Enter: a browser may still be reading out a new page then.
+      if (!late) said = new Set(texts);
+      else {
+        // A password extension in the browser can keep Enter from the page. New words are an answer: a refused password is not sent again.
+        button = false;
+        const send = said && texts.every((t) => said!.has(t) && !REFUSED.test(t)) ? logInOf(nodes, now.fields) : undefined;
+        if (send) await this.deps.press(send).catch(() => undefined);
+      }
     }
     // Still the same, with everything still in it.
     if (needOf(seen.fields)?.kind === needOf(before.fields)?.kind && !(await this.userStep())) throw stop('I filled it in, but cannot tell whether it worked.', 'look');
