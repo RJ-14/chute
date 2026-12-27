@@ -1,255 +1,199 @@
-<div align="center">
+<h1 align="center">
+  <img src="docs/assets/hero.png" alt="Chute. Tell your computer what to do." width="100%" />
+</h1>
 
-<img src="docs/assets/logo.svg" alt="Chute Logo" width="88" height="88" />
+<p align="center">
+  Chute is a free, open-source assistant that uses your computer for you.<br />
+  Inspired by OpenAI’s Skydive, for Windows, macOS and Linux, with the AI model you choose.
+</p>
 
-# Chute
-
-### Cross-platform real-time computer-use assistant engineered for **speed of thought**
-
-[![Release](https://img.shields.io/github/v/release/RJ-14/chute?include_prereleases&style=flat-square&color=38bdf8)](https://github.com/RJ-14/chute/releases)
-[![Build & Release](https://img.shields.io/github/actions/workflow/status/RJ-14/chute/release.yml?style=flat-square&label=Cross-Platform%20Builds)](https://github.com/RJ-14/chute/actions)
-[![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](LICENSE)
-[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-a78bfa?style=flat-square)](#-download--releases)
-
-[Website](https://chute.omnisyncfi.nl) · [Download](#-download--releases) · [Screenshots](#-screenshots) · [Features](#-features) · [Skill Hub](https://skills.chute.omnisyncfi.nl/api/skills) · [Build From Source](#-building-from-source) · [Security](SECURITY.md)
-
-</div>
+<p align="center">
+  <a href="https://chute.omnisyncfi.nl">Website</a> &nbsp;&nbsp;
+  <a href="#download">Download</a> &nbsp;&nbsp;
+  <a href="#models">Models</a> &nbsp;&nbsp;
+  <a href="#build-it-yourself">Build it yourself</a> &nbsp;&nbsp;
+  <a href="SECURITY.md">Security</a>
+</p>
 
 > [!WARNING]
-> **Highly Experimental Software — Use at Your Own Risk.**
-> Chute is an early-stage, experimental open-source project (`v0.7.x-alpha`). When switched from `DRY-RUN` to `LIVE` mode, AI models can directly control your mouse, keyboard, active windows, and browser. Always supervise live sessions, keep Safety Guardrails enabled, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) at any time to immediately halt all actions. The authors assume no liability for unintended actions or data loss.
+> **This is an early alpha (`v0.7.x-alpha`) that can move your mouse and type for you.** It starts in preview, so nothing happens until you allow it. Stay with it, keep the block on dangerous commands on, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) to stop everything. You use it at your own risk: the authors are not liable for unintended actions or lost data.
 
----
+## What it does
 
-## ✨ What Is Chute?
+Type or say what you want. Chute looks at the screen, clicks and types in your own apps, and looks again until it is done.
 
-Inspired by real-time multimodal desktop agents like OpenAI's Skydive, **Chute** brings live screen awareness, voice & text computer control, on-screen AI cursor annotations, and cinema-grade **Live Captions** to **Windows, macOS, and Linux** — with a focus on **speed of thought**, **provider freedom** (free cloud tiers + local Ollama), and **autonomous goal verification**.
+<img src="docs/assets/result.png" alt="The bar after a task: the answer, what Chute changed, and buttons to undo it or save it as a shortcut" width="100%" />
 
----
+- **It starts before it’s done talking.** The first click happens as soon as the model has written it, not when the whole answer is in.
+- **It knows a button is a button.** It reads the names of the controls on screen as well as the picture, also in browsers and on very wide or very sharp screens.
+- **It checks its own work.** When a task seems done, a second model looks at the screen. If you are not there yet, it says what to do next. Up to 12 steps, or as many as you set. When a click changes nothing, it tries another way.
+- **Change your mind halfway.** Click **Add a note** while it works. Enter uses it at the next step, **Change now** at once.
+- **It writes things down.** Ask it to read a page and save a summary: `.md`, `.txt` and `.json` files go to `~/Documents/Chute/`.
+- **It stays out of the way.** One bar at the top of the screen, or wherever you drag it. It rolls up into an orb, in eight styles, and comes back when it has a question. You choose how much it shows while it works.
 
-## 📸 Screenshots
+You choose what it looks at, in the settings or with **`Ctrl/Cmd+Shift+M`**:
 
-### One Bar, One Orb, Settings in One Place
-<p align="center">
-  <img src="docs/assets/screenshot-interface.png" alt="Chute's bar with the settings open, showing the eight animated orbs" width="820" />
-</p>
+| It looks at | Good for |
+|---|---|
+| **The controls and a picture of the screen** (`Hybrid`, the default) | Most tasks |
+| **Only a picture of the screen** (`Live Stream`) | Games, drawings and apps that hide their controls, or working by voice |
+| **Only the names of controls** (`Fast-Path`) | Speed. No picture leaves your computer, and it suits small local models |
 
-### Minimalist Live Captions, AI Cursor & Verified Answers
-<p align="center">
-  <img src="docs/assets/screenshot-live-caption.png" alt="Chute Live Captions and AI Cursor Overlay" width="820" />
-</p>
+### Later, again, or when something happens
 
-### Configurable Realistic Voice & Live Captions
-<p align="center">
-  <img src="docs/assets/screenshot-voice-captions.png" alt="Chute Voice and Live Captions Settings" width="820" />
-</p>
+<img src="docs/assets/later.png" alt="Chute shows an automation as a sentence you can change, before it starts" width="100%" />
 
----
-
-## 🚀 Features
-
-### ⚡ 3-Way Speed-of-Thought Mode Selector
-Switch execution methods instantaneously in the sentence “It looks at …” (menu button) or with **`Ctrl/Cmd+Shift+M`**:
-| Mode | How It Works | Best For |
-|---|---|---|
-| **Hybrid Turbo** *(Default)* | Speculatively inspects the OS Accessibility Tree while streaming adaptive screen frames when visual context is needed. | Fastest accuracy across browsers, IDEs, and desktop apps. |
-| **Live Stream** | Continuous visual frame context + voice barge-in + live on-screen AI cursor and annotations. | Hands-free voice collaboration, visual dashboards, and canvases. |
-| **Fast-Path (A11y / Local)** | Skips video encoding entirely — operates strictly on structured OS UI trees for sub-second dispatch. | Instant navigation, low bandwidth, and local Ollama privacy mode. |
-
-### 🧠 Autonomous Actor–Verifier Steering Loop
-- Runs multi-step **Observe → Plan → Act → Re-Observe** cycles (up to 12 configurable steps).
-- A **separate Supervisor/Verifier model** automatically checks the updated screen whenever the primary model claims to be done — if your goal isn't achieved yet, it steers the primary model with concrete next instructions until the outcome is verified (`✓ Verified`).
-
-### 🤖 Best AI Providers & Models (Honest Guide)
-
-> [!IMPORTANT]
-> **Reality Check on Free AI Providers:** Chute ships with free cloud failover tiers so anyone can try it for \$0, **but free providers noticeably hurt the day-to-day experience.** Multi-step computer use fires screenshots and accessibility trees back-to-back, which quickly hits free-tier `HTTP 429` rate limits, triggers 5–20s+ queue latency per step, and forces mid-task failovers that lose context or fail clicks. **If you want Chute to feel genuinely fast and reliable (like Skydive), use a paid API key, an OpenCode Go subscription, or a local GPU model.**
-
-| Provider | Recommended Model(s) | Experience & Reliability | Honest Trade-off |
-|---|---|---|---|
-| **Anthropic (Paid API)** | `claude-sonnet-4` / `claude-opus-4` | **Best overall** for GUI, browser & multi-step reasoning | Paid per token, but fewest wasted steps & misclicks |
-| **OpenAI (Paid API)** | `gpt-4.1` / `gpt-4o` | **Snappiest** strict JSON + fast low-latency vision | Paid per token; ultra-consistent tool & schema compliance |
-| **OpenCode Go (Subscription)** | `deepseek-v4.1-flash`, `claude-haiku-5-5`, `gpt-6-luna`, `kimi-k3.1-pro` | **Best value** — 30+ frontier models under one subscription | Far more reliable than free tiers without per-request 429 walls |
-| **Google Gemini (Paid / Billing)** | `gemini-2.5-pro` / `gemini-3-flash-preview` | **Strong vision & huge context** once off free-tier quotas | Cheap & fast on paid tier; free tier throttles aggressively |
-| **Local Ollama (GPU / Apple Silicon)** | `qwen2.5vl:7b` (Hybrid) / `qwen2.5:14b` (Fast-Path) | **Free, private, zero rate limits** | Needs 16GB+ Apple Silicon or dedicated GPU; slow on CPU-only |
-| **Free Cloud Tiers** *(Gemini Free, Groq Free, OpenRouter `:free`, GitHub Models)* | Auto-chained via Failover | **Testing & quick single-step tasks only** | Frequent `429` limits, long latency spikes & vision caps hurt multi-step flows |
-
-### 🔁 User-Definable Pro & Free-Model Failover Chain
-- **Auto-Populated Model Dropdowns & Live Health Checks**: Pick models directly from each provider's live `/models` catalog, click **Test** to measure latency, view live health pills (`Healthy`, `Cooldown`, `Degraded`), and click **Use this model first**.
-- **Built-in Multi-Protocol OpenCode Go & Zen Support**: Automatically routes `chat-completions`, Anthropic `messages`, and OpenAI `responses` models with session-sticky headers (`x-opencode-session`).
-- **Default Free Fallback Order** (when no paid/sub key is configured): Google Gemini Free → Groq Free → GitHub Models → OpenRouter `:free` → Local Ollama → Chute Instant Heuristic.
-- One-click **`Get Key ↗`** buttons inside Settings open each provider's exact API key page, and keys are encrypted locally in your OS keychain (`safeStorage`).
-
-### 🎯 App Learning, Skills System & Cloudflare D1 Skill Hub
-- **Built-in Starter Skills**: Ships with ready-to-use UI & shortcut skills for **Logic Pro (macOS)**, **Final Cut Pro (macOS)**, **Browser & Simple Games** (with `drag` and sustained `key_hold` actions), and **Web Reader & Document Saver**.
-- **Learn Active App**: Click **Learn & Save Skill** under **Settings → Skills** to inspect any open desktop app's UI tree & screen and synthesize a reusable skill automatically.
-- **Community Skill Hub (`https://skills.chute.omnisyncfi.nl`)**: Export/Import portable Skill JSON, share learned skills to the Cloudflare Workers + D1 community hub, and browse/1-click install community skills right inside Chute.
-
-### 🧭 Live Mid-Flight Steering, Save-to-Document & Persistent Memory
-- **Steer Without Interrupting Flow**: While Chute is actively running, click **Add a note** — press **Enter** to apply it on the next step, or click **Change now** to redirect immediately.
-- **Read Screen & Save to Document**: Ask Chute to visit a site, summarize what's visible, and write clean `.md`, `.txt`, or `.json` files straight to `~/Documents/Chute/` (`save_document` + `clipboard_write`).
-- **Persistent Memory**: SQLite-backed memory (`preference`, `fact`, `app-note`, `workflow`) editable in **Knowledge → Memory** and automatically injected into every session.
-
-### ⏰ Later, Again, or When Something Happens
-- **Plain sentences**: "remind me to call Tom in an hour", "ask me how I feel every day at 20:00", "shut down my computer when nothing has happened for 30 minutes", "when a file arrives in Downloads, rename it". Timers and reminders start at once and need no model.
-- **You see it first**: anything that clicks, types, opens or switches off is shown as a sentence you can change, and starts after one yes. Paying and deleting for good are asked every time.
-- **Out of your way**: automations wait until you have not touched the computer for 20 seconds, and never interrupt a task of yours. Type or say something else while one is working and it stops for you. Shutdown counts down for a minute and any key or movement stops it.
+- **Say it in a sentence.** “Remind me to call Tom in an hour”, “ask me how I feel every day at 20:00”, “shut down my computer when nothing has happened for 30 minutes”, “when a file arrives in Downloads, rename it”. Timers and reminders start at once and need no model.
+- **You see it first.** Anything that clicks, types, opens or switches off is shown as a sentence you can change, and starts after one yes. Paying and deleting for good are asked every time.
+- **You go first.** Automations wait until you have not touched the computer for 20 seconds, and never interrupt a task of yours. Type or say something else while one is working and it stops for you. Shutting down counts down for a minute; any key or movement stops it.
 - Chute has to be running for this. New email cannot start an automation yet.
 
-### 🔐 Accounts (Preview)
+## How it listens
 
-- **A vault for your logins, codes and notes**: type `passwords` in the bar. One master password, a recovery code for on paper, AES-256-GCM on your own computer. No model sees any of it, and nothing is sent to us.
-- **Bring your logins in, or take them along**: Chrome, Edge, Brave, Firefox, Apple Passwords, 1Password, Bitwarden, LastPass, Dashlane, Proton Pass, KeePass (XML) and the FIDO exchange format. Chute shows what is new or different before anything changes.
-- **Looks after them**: strong new passwords, one-time codes, old passwords kept, weak and reused ones listed, and a leak check that sends five characters of a fingerprint and only when you ask.
-- **Makes accounts for you**: keep identities such as Personal and Work in the vault, open a sign-up page and say "make an account for me". Chute shows what the site gets, makes a strong password, fills in the form, and confirms with the code or link from your mailbox, or a code from Messages on a Mac. Robot checks, payment details and drop-down lists stay with you.
-- **Signs in for you**: on websites in Chrome, Edge, Firefox, Brave, Opera and Vivaldi, and in signed apps. It asks the first time; choose *Always here* to skip that. The model can only say "sign in here", never which password or where.
-- Chute never fills in a password on a page that is not secure or belongs to another site. Robot checks, passkeys and administrator prompts stay with you. On Linux it needs X11. It has not been tried on a Mac yet.
-- The vault has not been checked by an outside expert, so keep your logins in another place too.
+Talk to it, and talk over it. It stops when you do.
 
-### 💬 Stylish Live Captions, Realistic TTS, Verbosity & Full History
-- Direct textual answers (e.g., analytics visits, dashboard summaries, saved file paths) appear in a frosted-glass **Live Captions** pill at the bottom of your screen.
-- Configurable natural conversation voice pipeline with **10 TTS engines** (Edge Neural v2, Groq Orpheus, Gemini TTS, ElevenLabs Flash v2.5, Cartesia Sonic 2, Deepgram Aura 2, OpenAI `gpt-4o-mini-tts`, local Kokoro-82M, local ultra-light Piper, and OS System Voices), **sentence-chunked streaming**, **live mic VAD barge-in**, **hands-free conversation mode**, and **Whisper STT** (Web Speech / Groq / OpenAI / Local).
-- **Ultrawide & HiDPI Precision Browsing**: Deep Windows browser UIA indexing, active URL extraction, automatic `image`/`norm1000` coordinate scaling, A11y label snapping, stuck-loop detection, and a built-in Universal Web & Dashboard Navigator skill.
-- **MCP Server & Client**: Control Chute remotely over MCP or connect external MCP servers directly inside Settings.
-- **One bar, one orb**: a single bar at the top of the screen, or wherever you drag it, that rolls up into an animated orb (eight styles) and unrolls again when you click it or when Chute has a question.
-- **Acts while the model answers**: the first click happens as soon as the model has written it, not when the whole answer is in.
-- **Asks first**: sending, publishing, paying and deleting need your approval, and you can edit the text before it goes out.
-- **Undo and shortcuts**: undo the last run where possible, or save it under a name and run it again by saying that name.
-- **Verbosity Levels & Full History Trace**: Choose how much you see while Chute works, and open any past task under **Activity** to read what it did in plain words — with **Run again**, **Edit first**, and **Delete**.
+<img src="docs/assets/caption.png" alt="Chute’s cursor on the screen, and its answer in a caption at the bottom" width="100%" />
 
----
+- **You see your words while you’re still saying them.** Answers appear as captions on screen, and Chute’s own cursor shows what it is doing.
+- **Hands-free, if you like.** Have a conversation without touching anything, and interrupt whenever you want.
+- **Ten kinds of voices.** Edge Neural v2, Groq Orpheus, Gemini TTS, ElevenLabs Flash v2.5, Cartesia Sonic 2, Deepgram Aura 2, OpenAI `gpt-4o-mini-tts`, and three that never leave your computer: Kokoro-82M, Piper and the voices of your system. It starts speaking after the first sentence.
+- **Speech recognition** with Web Speech, Groq, OpenAI or a local Whisper.
 
-## 📦 Download & Releases
+## Who decides
 
-Prebuilt installers for **Windows**, **macOS**, and **Linux** are automatically built via GitHub Actions and published on the [**Releases Page**](https://github.com/RJ-14/chute/releases):
+You do.
 
-| Platform | Artifacts | Requirements / Notes |
+<img src="docs/assets/asks.png" alt="Chute asks before it sends a message, and the text can be changed" width="100%" />
+
+- **It asks first.** Sending, publishing, paying and deleting need your yes, and you can change the text before it goes out.
+- **It starts out only pretending.** Until you click **Preview only** in the bar, Chute shows what it would do and does nothing.
+- **It can take things back.** Undo one change or the whole task, where that is possible.
+- **It refuses some things.** Commands that wipe files and shortcuts that log you out are blocked, and it does not look at password managers and banks. You can change both.
+- **Your keys stay yours.** They are encrypted on your computer, with Windows DPAPI, the macOS Keychain or the Linux Secret Service.
+
+The settings are sentences. Click the underlined words to change them, or type what you are looking for in the bar.
+
+<img src="docs/assets/settings.png" alt="The settings of Chute, written as sentences with underlined words you can change" width="100%" />
+
+### Accounts (preview)
+
+- **A vault for your logins, codes and notes.** Type `passwords` in the bar. One master password, a recovery code for on paper, AES-256-GCM on your own computer. No model sees any of it, and nothing is sent to us.
+- **Bring your logins in, or take them along.** Chrome, Edge, Brave, Firefox, Apple Passwords, 1Password, Bitwarden, LastPass, Dashlane, Proton Pass, KeePass (XML) and the FIDO exchange format. Chute shows what is new or different before anything changes.
+- **It looks after them.** Strong new passwords, one-time codes, old passwords kept, weak and reused ones listed, and a leak check that sends five characters of a fingerprint and only when you ask.
+- **It makes accounts for you.** Keep identities such as Personal and Work in the vault, open a sign-up page and say “make an account for me”. Chute shows what the site gets, makes a strong password, fills in the form, and confirms with the code or link from your mailbox, or a code from Messages on a Mac.
+- **It signs in for you.** On websites in Chrome, Edge, Firefox, Brave, Opera and Vivaldi, and in signed apps. It asks the first time; choose *Always here* to skip that. The model can only say “sign in here”, never which password or where.
+- **What stays with you.** Robot checks, passkeys, administrator prompts, payment details and drop-down lists. Chute never fills in a password on a page that is not secure or belongs to another site.
+- On Linux it needs X11. It has not been tried on a Mac yet. The vault has not been checked by an outside expert, so keep your logins in another place too.
+
+[SECURITY.md](SECURITY.md) has the details.
+
+## What it learns
+
+- **Explain it once.** Save a finished task under a name. Next time, saying the name is enough.
+- **Give it an app it has never seen.** Open **Skills**, then **Learn an app**: Chute looks at the app and writes a skill for it. Logic Pro, Final Cut Pro, browsers with simple games, web pages with dashboards, and reading and saving pages are already in there.
+- **Share what it learned.** Skills are JSON files you can export and import. The [Skill Hub](https://skills.chute.omnisyncfi.nl/api/skills) has those of other people, one click away, and you can add yours.
+- **It remembers what you tell it.** Preferences, facts, notes about apps and ways of working. Read and remove them under **What Chute knows**.
+- **You can look back.** **What Chute did** has every task in plain words, with **Run again**, **Edit first** and **Delete**.
+- **It works with other programs.** Connect MCP servers to Chute, or control Chute over MCP, under **Connected tools**.
+
+## Download
+
+Everything is on the [releases page](https://github.com/RJ-14/chute/releases).
+
+| | File | Good to know |
 |---|---|---|
 | **Windows** | `Chute-*-win-x64.exe` (NSIS Installer & Portable) | Windows 10/11 (x64). Uses native Win32 `EnumWindows` + `UIAutomation`. |
 | **macOS** | `Chute-*-mac-*.dmg` / `.zip` | macOS 13+. Not signed by Apple (see Gatekeeper note below). Grant **Accessibility** & **Screen Recording** permissions in System Settings. |
 | **Linux** | `Chute-*-linux-x86_64.AppImage` / `.deb` | X11 (`xdotool`) or Wayland (`ydotool`), with `python3-gi` and `gir1.2-atspi-2.0` to read what is in a window. Chute turns on the desktop's accessibility setting; restart a browser that was already open once, so that it shows its pages. |
 
-> [!TIP]
-> **macOS Gatekeeper ("App is damaged and can't be opened"):** Because this experimental alpha build is not signed by Apple, macOS may flag `Chute.app` as damaged/broken on first launch. After dragging Chute to `/Applications`, clear the quarantine flag in Terminal:
-> ```bash
-> xattr -cr /Applications/Chute.app
-> ```
+**macOS says Chute is damaged.** It is not, but it is not signed by Apple either. Move Chute to Applications, then run this once in Terminal:
 
----
+```bash
+xattr -cr /Applications/Chute.app
+```
 
-## 🛠️ Building From Source
+## Before you jump
 
-### 1. Prerequisites
+**Pick a paid model for real work.** Chute comes with free models so anyone can try it for $0, but they keep it waiting. A task sends picture after picture, so you soon run into limits (`HTTP 429`), waits of 5 to 20 seconds or more for each step, and changes of model halfway that lose the thread. A paid key, an OpenCode Go subscription or a model on a strong computer of your own feels very different.
 
-- **Node.js** `24` or `26` (LTS)
-- **pnpm** `10+` (`npm install -g pnpm` or `corepack enable`)
-- **Git**
+| Key | What it does |
+|---|---|
+| `Ctrl/Cmd + Shift + Space` | Open Chute |
+| `Ctrl/Cmd + Shift + M` | Change what it looks at |
+| `Esc` or `Ctrl/Cmd + Shift + Esc` | Stop everything: thinking, clicking and talking |
 
-**OS-Specific Runtime Tools (for `LIVE` OS Control):**
-- **Windows**: None required — uses built-in Win32 + `.NET UIAutomation` out of the box.
-- **macOS**: Xcode Command Line Tools (`xcode-select --install`). Grant **Accessibility** and **Screen Recording** permissions to your terminal / Chute in *System Settings → Privacy & Security*.
-- **Linux**:
-  ```bash
-  # X11
-  sudo apt install xdotool xclip x11-utils libgtk-3-bin python3-gi gir1.2-atspi-2.0
-  # Wayland (instead of xdotool)
-  sudo apt install ydotool wl-clipboard libgtk-3-bin python3-gi gir1.2-atspi-2.0
-  ```
+## Models
 
-### 2. Clone & Install
+| Provider | Models to pick | How it is | What it costs you |
+|---|---|---|---|
+| **Anthropic** (paid) | `claude-sonnet-4`, `claude-opus-4` | Best overall for apps, browsers and longer tasks | Paid per token, with the fewest wasted steps and wrong clicks |
+| **OpenAI** (paid) | `gpt-4.1`, `gpt-4o` | The quickest, and precise | Paid per token |
+| **OpenCode Go** (subscription) | `deepseek-v4.1-flash`, `claude-haiku-5-5`, `gpt-6-luna`, `kimi-k3.1-pro` | Best value: more than 30 models in one subscription | Far more reliable than the free ones |
+| **Google Gemini** (paid) | `gemini-2.5-pro`, `gemini-3-flash-preview` | Sees well and remembers a lot | Cheap and fast when paid; the free tier is slowed down a lot |
+| **Ollama** (on your computer) | `qwen2.5vl:7b` with a picture, `qwen2.5:14b` for controls only | Free, private and without limits | Needs Apple silicon with 16 GB or more, or a graphics card; slow without |
+| **Free tiers** (Gemini, Groq, OpenRouter `:free`, GitHub Models) | Chosen for you | Fine for a first look and tasks of one step | Limits, long waits, and few pictures |
+
+- **When one model fails, the next takes over.** You set the order under **Thinking and voice**. Without a key of your own it is Gemini, Groq, GitHub Models, OpenRouter `:free`, Ollama, and then Chute’s own simple rules.
+- **Choose from the live list of each provider**, press **Test** to see how fast it answers and whether it is healthy or cooling down, and **Use this model first** to put it on top. **Get Key** opens the right page of the provider.
+- **OpenCode Go and Zen** work with all their kinds of models (`chat-completions`, Anthropic `messages` and OpenAI `responses`), and a task stays in one session (`x-opencode-session`).
+
+## Build it yourself
+
+You need **Node.js** 24 or 26, **pnpm** 10 or later (`corepack enable`) and **Git**.
 
 ```bash
 git clone https://github.com/RJ-14/chute.git
 cd chute
 pnpm install
-```
-
-> [!NOTE]
-> On Node.js v26+, if `electron` postinstall extraction is skipped by your package manager, `pnpm dev` automatically runs `scripts/ensure-electron.mjs` to repair the Electron binary on first launch.
-
-### 3. Verify & Run in Development Mode
-
-```bash
-# Optional: run strict TypeScript checks and all unit/UI tests
-pnpm typecheck
-pnpm test
-
-# Launch Vite renderer + Electron desktop app (HUD + Transparent Overlay)
 pnpm dev
 ```
 
-### 4. Build Production Installers Yourself
+To let Chute click and type while you develop:
 
-Compile the production bundles (`dist-main/` and `dist-renderer/`) and package native installers into `release/`:
+- **Windows** needs nothing else.
+- **macOS** needs the Xcode Command Line Tools (`xcode-select --install`). Allow **Accessibility** and **Screen Recording** for your terminal in *System Settings → Privacy & Security*.
+- **Linux** needs one of these:
+
+  ```bash
+  sudo apt install xdotool python3-pyatspi   # X11
+  sudo apt install ydotool python3-pyatspi   # Wayland
+  ```
+
+If your package manager skipped unpacking Electron, `pnpm dev` repairs it the first time.
+
+**Installers** end up in `release/`. Make each on its own system:
 
 ```bash
-# Build production bundles only
-pnpm build
-
-# Package for Windows (.exe NSIS installer + portable .exe)
 pnpm package:win
-
-# Package for macOS (.dmg + .zip — run on macOS)
 CSC_IDENTITY_AUTO_DISCOVERY=false pnpm package:mac
-
-# Package for Linux (.AppImage + .deb — run on Linux)
 pnpm package:linux
-
-# Unpacked directory build (fast smoke test on current OS)
-pnpm package:dir
 ```
 
-Generated installers are written to the `release/` directory.
+**Models and voices on your own computer.** Install [Ollama](https://ollama.com/download), start it with `ollama serve`, and download a model such as `qwen2.5vl:3b` or `qwen2.5:7b` under **Thinking and voice**. For a voice, run a server such as [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) on `http://localhost:8880/v1` and choose Kokoro in the same place.
 
-### 5. Optional: Local AI & Local Realistic TTS Setup
+<details>
+<summary><b>All scripts</b></summary>
 
-- **Local AI Models (Free & Offline)**: Install [Ollama](https://ollama.com/download), start it (`ollama serve`), then open **Settings → Local AI** inside Chute to download and activate models like `qwen2.5vl:3b` or `qwen2.5:7b` with one click.
-- **Local Neural TTS (Free & Offline)**: Run any OpenAI-compatible local TTS server (such as [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI)) on `http://localhost:8880/v1`, then select **Kokoro / Local TTS** under **Settings → Voice & Captions**.
-
-### All Available Scripts
-
-| Command | Description |
+| Command | What it does |
 |---|---|
-| `pnpm dev` | Start Vite renderer + Electron desktop app (HUD + Transparent Overlay) |
-| `pnpm typecheck` | Strict TypeScript verification across renderer, preload, and main |
-| `pnpm test` | Run all unit, functional, parity, security and UI tests |
-| `pnpm test:functional` | Run only the functional suite (six tiers of increasing difficulty) |
-| `CHUTE_LIVE=1 pnpm test:live` | Operate a real window, then the packaged app, on this computer (takes over mouse and keyboard; run `pnpm package:dir` first) |
+| `pnpm dev` | Start the app while you work on it |
+| `pnpm typecheck` | Check the types everywhere |
+| `pnpm test` | Run all tests except the live ones |
+| `pnpm test:functional` | Only the functional tests, in six levels of difficulty |
+| `CHUTE_LIVE=1 pnpm test:live` | Operate a real window and then the packaged app. Takes over your mouse and keyboard; run `pnpm package:dir` first |
+| `pnpm build` | Build the app without packaging it |
+| `pnpm package:win`, `:mac`, `:linux` | Make the installers |
+| `pnpm package:dir` | Make the app as a folder in `release/`, for a quick try |
 | `pnpm release:mac v0.7.0` | On a Mac, after GitHub made the draft release: test, build and add the Mac app, then make the release public |
 | `pnpm build:website` | Write the website from `website/src/` into `website/public/` |
-| `pnpm build` | Compile production main + renderer bundles |
-| `pnpm package:win` / `mac` / `linux` | Build native platform installers via `electron-builder` |
-| `pnpm package:dir` | Build an unpacked app directory in `release/` |
+| `pnpm pictures` | Take the pictures in this readme and the icons of the website again, from the app’s own components |
 
----
+</details>
 
-## ⌨️ Keyboard Shortcuts
+How it is put together is in [docs/architecture.md](docs/architecture.md). Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
-| Shortcut | Action |
-|---|---|
-| `Ctrl/Cmd + Shift + Space` | Summon / focus Chute |
-| `Ctrl/Cmd + Shift + M` | Cycle execution mode (`Hybrid` → `Live Stream` → `Fast-Path`) |
-| `Esc` / `Ctrl/Cmd + Shift + Esc` | **Instant Panic Stop** — aborts AI streams, actions, and speech |
+## By the same maker
 
----
+[**OmniSyncFi**](https://omnisyncfi.nl/?utm_source=chute_github&utm_medium=referral&utm_campaign=crosspromo): every floor, one beat. Play your PC, Mac, turntable, TV or FLAC files through every speaker in the house, perfectly in time, from your desk or iPhone. With LR4 crossovers, EQ and calibration by microphone. Made in the Netherlands.
 
-## 🛡️ Safety & Privacy
-
-- Starts in **`DRY-RUN`** preview mode by default (click **Preview only** in the bar to let Chute click and type).
-- Built-in **Safety Guardrails** block destructive shell commands and high-impact system hotkeys.
-- All API keys are encrypted locally using your OS keychain (`Windows DPAPI` / `macOS Keychain` / `Linux Secret Service`).
-- See [SECURITY.md](SECURITY.md) for full details.
-
----
-
-## 🎵 Check Out My Other Project: [OmniSyncFi](https://omnisyncfi.nl/?utm_source=chute_github&utm_medium=referral&utm_campaign=crosspromo)
-
-> **Every floor, one beat.**  
-> Play your PC, Mac, turntable, TV, or local FLAC queue through every speaker in the house, perfectly in time — controlled from your desk or iPhone. Includes LR4 crossovers, EQ, and mic calibration. Made in the Netherlands.  
-> 👉 **[Explore OmniSyncFi →](https://omnisyncfi.nl/?utm_source=chute_github&utm_medium=referral&utm_campaign=crosspromo)**
-
----
-
-## 📄 License
-
-Licensed under the [MIT License](LICENSE).
+Chute has the [MIT License](LICENSE).

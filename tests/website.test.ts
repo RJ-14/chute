@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { render } from '@testing-library/react';
+import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
-import { ORB_STYLES } from '../src/renderer/components/ChuteOrb';
+import { ChuteOrb, ORB_STYLES } from '../src/renderer/components/ChuteOrb';
 
 const dir = path.resolve('website/public');
 const pages = fs.readdirSync(dir).filter((f) => f.endsWith('.html'));
@@ -21,5 +23,30 @@ describe('website', () => {
   it('shows every orb the app has', () => {
     const orbs = JSON.parse(read('orbs.js').replace(/^window\.CHUTE_ORBS=/, '').replace(/;\s*$/, ''));
     expect(Object.keys(orbs)).toEqual(ORB_STYLES.map((o) => o.id));
+  });
+
+  it('has the same orb for a logo as the readme, drawn by the app', () => {
+    const logo = read('assets/logo.svg');
+    expect(fs.readFileSync('docs/assets/logo.svg', 'utf8')).toBe(logo);
+    const { container } = render(createElement(ChuteOrb, { status: 'idle', style: 'chute-pilot', preview: true }));
+    const shapes = [...container.querySelectorAll('svg path')].map((p) => p.getAttribute('d'));
+    expect(shapes.length).toBeGreaterThan(0);
+    for (const d of shapes) expect(logo).toContain(d);
+  });
+});
+
+describe('readme', () => {
+  const text = fs.readFileSync('README.md', 'utf8');
+
+  it('only shows pictures and links to files and headings that exist', () => {
+    const links = [...text.matchAll(/(?:src|href)="([^"]+)"|\]\(([^)\s]+)\)/g)].map((m) => m[1] ?? m[2]).filter((l) => !/^https?:/.test(l));
+    const headings = [...text.matchAll(/^#+ (.+)$/gm)].map((m) => `#${m[1].toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s/g, '-')}`);
+    expect(links.length).toBeGreaterThan(5);
+    for (const link of links) expect(link.startsWith('#') ? headings.includes(link) : fs.existsSync(link), link).toBe(true);
+  });
+
+  it('names only scripts that exist', () => {
+    const { scripts } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+    for (const [, name] of text.matchAll(/`pnpm ([a-z:]+)/g)) expect(scripts, name).toHaveProperty([name]);
   });
 });
