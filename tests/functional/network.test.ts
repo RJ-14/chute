@@ -209,6 +209,22 @@ describe('devices and permissions', () => {
     expect([call({ q: { dsn: 'see http://db.local:8080/x' } }), call({ host: '192.168.1.9' }), call({ text: 'version 1.2.3' })]).toEqual([['db.local'], ['192.168.1.9'], []]);
   });
 
+  it('keeps an address the user gives, and puts it before the one it found itself', async () => {
+    const desktop = new SimDesktop([{ app: 'opera', title: 'x', controls: [] }]);
+    const kept = 'Home Assistant is at https://ha.example.nl';
+    const done = { summary: 'x', done: true, answer: 'ok', actions: [] };
+    const s = await startSim({
+      desktop, plans: [{ ...done, actions: [{ type: 'remember', content: kept, category: 'fact' }] }, done],
+      hooks: { devicesFor: () => ['Hub (smart home, 192.168.1.5): Home Assistant at http://192.168.1.5:8123/'] },
+    });
+    await s.orchestrator.runCommand({ prompt: 'Home Assistant is also at ha.example.nl', mode: 'hybrid', dryRun: false });
+    await s.orchestrator.runCommand({ prompt: 'Turn on the lights', mode: 'hybrid', dryRun: false });
+    const [first, next] = [s.plans()[0], s.plans().at(-1)!];
+    expect(first.system).toMatch(/gives the address of a site or device.+"remember"/);
+    expect(next.user).toContain(kept);
+    expect(next.user).toMatch(/An address from the user or from USER MEMORY goes before these/);
+  });
+
   it('asks once about a device, by its name, and keeps the answer', async () => {
     const asked: string[] = [];
     const desktop = new SimDesktop([{ app: 'chrome', title: 'x', controls: [] }]);

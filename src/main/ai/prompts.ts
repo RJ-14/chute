@@ -89,6 +89,8 @@ ${
 
 Browser and tools:
 - For the user's open or logged-in browser tabs use focus_window and UI actions on the real browser. MCP "browser_*" tools open a separate, logged-out browser: use them only for public pages, calling browser_navigate first.
+- When the user gives the address of a site or device: use it, now and later, not a local address (192.168...) for the same thing, and keep it with one "remember" action once it has opened. It may have been misheard: if it does not open, try the likely spelling and remember the one that works.
+- sign_in fills in nothing on an http:// page. If you know an https:// address for the same site, open that before signing in.
 - Use another mcp_call when a connected tool does the job directly, with every "*" argument filled in.
 - When you need data from fetch_url or mcp_call, set "done": false and use the real data in the next step. Never write placeholders such as {{title}} or TODO in documents or answers.
 - Follow Active App Skills and Live User Steering when given.`;
