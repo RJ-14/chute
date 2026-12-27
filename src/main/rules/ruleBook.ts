@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import { ABILITIES, Ability, AppRule, decide, hostOf, isBrowser, Place, RuleAnswer, RuleInput, ruleSentence, RuleSuggestion, sameTarget, withDefaults } from '../../shared/rules';
 import { A11ySnapshot, ComputerAction } from '../../shared/types';
+import { atLevel, LEVELS } from '../../shared/permissions';
 import { LocalStore } from '../db/store';
+import { Permissions } from '../permissions/permissions';
 import { assessRisk, inChat, Risk, RiskKind } from '../engine/approvals';
 
 export interface Verdict {
@@ -14,6 +16,8 @@ export interface Verdict {
   recipient?: string;
   /** A rule of the user decided this, not the general setting. */
   ruled?: boolean;
+  /** An app without a rule, at the strictest level: the answer can become one. */
+  once?: boolean;
   /** Repeated approval of this may become a rule. */
   learnable: boolean;
 }
@@ -37,7 +41,7 @@ const NEEDED = 3;
 export class RuleBook {
   private suggested?: { id: string; key: string; rule: RuleInput; text: string };
 
-  constructor(private store: LocalStore) {}
+  constructor(private store: LocalStore, readonly permissions = new Permissions(store)) {}
 
   list(): AppRule[] {
     return this.store.getSettingValue<AppRule[]>('appRules', []);
@@ -62,7 +66,9 @@ export class RuleBook {
   }
 
   private decide(ability: Ability, place: Place, recipient?: string): AppRule | undefined {
-    return decide(withDefaults(this.list()), ability, place, recipient);
+    // In God mode only what the user forbade by hand still counts.
+    const rules = this.permissions.level() === 'god' ? this.list().filter((r) => r.answer === 'never') : withDefaults(this.list());
+    return decide(rules, ability, place, recipient);
   }
 
   hides(place: Place): boolean {
@@ -96,26 +102,31 @@ export class RuleBook {
       const look = this.decide('look', place);
       if (hidden || look?.answer === 'never') return { ...no('look', look), reason: look ? ruleSentence(look) : `${place.app} is hidden by the user's rules.` };
     }
+    const level = this.permissions.level();
     const act = input ? this.decide('act', place) : undefined;
     if (act?.answer === 'never') return no('act', act);
+    const once = input && !act && atLevel(level, 'app') === 'once';
 
     const risk = assessRisk(action, screen);
     if (!risk) {
       const signin = signsIn(action) ? this.decide('signin', place) : undefined;
       if (signin?.answer === 'never') return no('signin', signin);
       if (signin?.answer === 'ask') return { answer: 'ask', place, ability: 'signin', learnable: false };
-      return { answer: act?.answer ?? 'yes', place, ability: act && 'act', learnable: false };
+      return { answer: once ? 'ask' : (act?.answer ?? 'yes'), place, ability: act || once ? 'act' : undefined, learnable: false, ...(once && { once }) };
     }
 
     const ability = ABILITY_OF[risk.kind];
     const recipient = risk.kind === 'publish' ? EVERYONE : risk.kind === 'send' ? recipientOf(latest) : undefined;
     const rule = this.decide(ability, place, recipient);
     if (rule?.answer === 'never') return no(ability, rule);
-    const careful = this.store.getSettings().confirmRisky !== false;
-    const always = risk.kind === 'pay' || (risk.kind === 'delete' && !goesToBin(action, risk)) || (ability === 'send' && !recipient);
+    const forGood = risk.kind === 'delete' && !goesToBin(action, risk);
+    const topic = risk.kind === 'pay' ? 'pay' : forGood ? 'forGood' : risk.kind === 'delete' ? 'bin' : 'send';
+    const says = atLevel(level, topic);
+    const always = risk.kind === 'pay' || forGood || (ability === 'send' && !recipient);
     const stranger = ability === 'send' && recipient !== undefined && !this.cases()[keyOf(risk.kind, place, recipient)];
-    let answer: RuleAnswer = rule?.answer ?? (careful ? 'ask' : 'yes');
-    if (rule?.answer === 'yes' && careful && (always || (stranger && !rule.recipient))) answer = 'ask';
+    if (!rule && says === 'never') return { ...no(ability), reason: `At “${LEVELS.find((l) => l.id === level)!.name}” Chute never ${risk.kind === 'pay' ? 'pays' : 'deletes for good'}.` };
+    let answer: RuleAnswer = rule?.answer ?? (says === 'yes' ? 'yes' : 'ask');
+    if (rule?.answer === 'yes' && says !== 'yes' && (always || (stranger && !rule.recipient))) answer = 'ask';
     return { answer, place, ability, risk, recipient, learnable: !always, ruled: rule !== undefined };
   }
 

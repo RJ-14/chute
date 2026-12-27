@@ -60,6 +60,8 @@ describe('with rules', () => {
     const need: Need = { kind: 'file', name: 'Tax', change: false };
     expect(decideNeed('leash', rules, need).says).toBe('never');
     expect(decideNeed('sensible', [rule('file', 'C:\\Tax', 'yes')], need).says).toBe('once');
+    const inWord: Need = { ...need, name: 'a.docx', app: 'WINWORD.EXE' };
+    expect([decideNeed('sensible', [rule('feature', 'files:winword', 'yes')], inWord).says, decideNeed('sensible', [rule('feature', 'files:winword', 'yes'), ...rules], { ...inWord, name: 'tax' }).says]).toEqual(['yes', 'never']);
   });
   it('Safe asks about every change, also in a folder that is allowed', () => {
     expect(says(file('C:\\Docs\\a.txt', true), rules)).toEqual(['ask', 'yes', 'yes', 'yes', 'yes']);

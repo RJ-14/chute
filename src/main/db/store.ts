@@ -22,6 +22,7 @@ import {
   StoredActionRecord,
 } from '../../shared/types';
 import { describeAction } from '../../shared/describe';
+import { isLevel } from '../../shared/permissions';
 import { BUILTIN_SKILLS } from '../skills/builtins';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -34,8 +35,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   verbosity: 'normal',
   skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
   dryRun: true,
-  guardrailsEnabled: true,
-  confirmRisky: true,
+  level: 'sensible',
   learnTasks: true,
   setupDone: false,
   tour: 'new',
@@ -335,6 +335,11 @@ export class LocalStore {
         try {
           const saved = JSON.parse(row.value_json) as Partial<AppSettings>;
           merged = { ...DEFAULT_SETTINGS, ...saved };
+          // Up to 0.7.0 there were two switches instead of a level.
+          const old = saved as { confirmRisky?: boolean; guardrailsEnabled?: boolean };
+          if (saved.level === undefined && old.confirmRisky === false) merged.level = 'permissive';
+          else if (!isLevel(merged.level) || (merged.level as string) === 'god') merged.level = DEFAULT_SETTINGS.level;
+          for (const gone of ['confirmRisky', 'guardrailsEnabled']) delete (merged as unknown as Record<string, unknown>)[gone];
           if (saved.tour === undefined) merged.tour = saved.setupDone ? 'news' : 'new';
           // Up to 0.6.0 hiding the bar during a task was the default, and saved as if it had been chosen.
           if (saved.barPosition === undefined) merged.autoOrbMode = DEFAULT_SETTINGS.autoOrbMode;

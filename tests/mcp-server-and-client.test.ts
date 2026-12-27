@@ -75,7 +75,7 @@ describe('Bidirectional MCP (Chute MCP Server + External MCP Client + Agent Tool
   it('executes mcp_call inside SessionOrchestrator and feeds tool output to the next step', async () => {
     const store = new LocalStore(null);
     await store.init();
-    store.updateSettings({ dryRun: false, verifierEnabled: false });
+    store.updateSettings({ dryRun: false, verifierEnabled: false, level: 'permissive' });
     const vault = new SecretVault(null);
     const providers = new AIProviderRegistry(vault, store);
     const driver = new DryRunDriver();
@@ -152,7 +152,7 @@ describe('Bidirectional MCP (Chute MCP Server + External MCP Client + Agent Tool
   it('self-corrects when an MCP tool rejects invalid arguments instead of crashing the session', async () => {
     const store = new LocalStore(null);
     await store.init();
-    store.updateSettings({ dryRun: false, verifierEnabled: false });
+    store.updateSettings({ dryRun: false, verifierEnabled: false, level: 'permissive' });
     const vault = new SecretVault(null);
     const providers = new AIProviderRegistry(vault, store);
     const driver = new DryRunDriver();

@@ -9,6 +9,7 @@ import { LocalStore } from '../db/store';
 import { OSDriver } from '../os/driver';
 import { SessionOrchestrator } from '../engine/orchestrator';
 import { evaluateGuardrail } from '../security/guardrails';
+import { atLevel } from '../../shared/permissions';
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -345,8 +346,7 @@ export class ChuteMcpServer {
         return ok({ ok: this.orchestrator.interrupt() });
 
       case 'chute_inspect_ui': {
-        const snap = await this.osDriver.inspectA11yTree();
-        return ok(snap);
+        return ok(await this.orchestrator.seenByPrograms());
       }
 
       case 'chute_execute_action': {
@@ -356,8 +356,8 @@ export class ChuteMcpServer {
         }
         if (action.type === 'automate' || action.type === 'power' || action.type === 'sign_in' || action.type === 'sign_up') throw new Error('Only the user can ask for this.');
         const settings = this.store.getSettings();
-        const guardrail = evaluateGuardrail(action, settings.guardrailsEnabled);
-        if (!guardrail.allowed) throw new Error(guardrail.reason);
+        const guardrail = evaluateGuardrail(action, true);
+        if (!guardrail.allowed && atLevel(settings.level, 'wipe') === 'never') throw new Error(guardrail.reason);
         if (settings.dryRun) return ok({ ok: true, simulated: action.type, note: 'Chute is in dry-run mode.' });
         await this.orchestrator.performExternal(action);
         return ok({ ok: true, executed: action.type });

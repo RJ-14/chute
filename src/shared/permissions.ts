@@ -40,12 +40,15 @@ export interface PermissionRule {
   answer: PermissionAnswer;
   /** How the user knows it, when the target does not say so. */
   name?: string;
+  /** "Only open" that came from a question about opening: about changes nothing was decided yet. */
+  asked?: true;
   createdAt: number;
 }
-export type PermissionInput = Pick<PermissionRule, 'kind' | 'target' | 'answer' | 'name'>;
+export type PermissionInput = Pick<PermissionRule, 'kind' | 'target' | 'answer' | 'name' | 'asked'>;
 
 export type Need =
-  | { kind: 'file'; path?: string; name?: string; change: boolean; drive?: 'usb' | 'networkDrive' }
+  /** Without a path only the app is known, and what its window calls the file or folder. */
+  | { kind: 'file'; path?: string; name?: string; app?: string; change: boolean; drive?: 'usb' | 'networkDrive' }
   | { kind: 'feature'; id: string; name?: string }
   | { kind: 'device'; id: string; name?: string };
 
@@ -71,6 +74,8 @@ export const DEVICES: Array<{ id: string; name: string; topic: Topic }> = [
 ];
 const TOOL = 'tool:';
 export const toolFeature = (serverId: string): string => TOOL + serverId;
+/** Files of an app that does not show in which folder they are. */
+export const appFiles = (app: string): string => `files:${app.toLowerCase().replace(/\.exe$/, '')}`;
 
 const WINDOWS_PATH = /^([a-z]:|\\\\|\/\/)/i;
 /** Windows and Mac do not tell capitals apart; a rule about "taxes" is one about "Taxes" everywhere. */
@@ -94,21 +99,21 @@ function ruleFor(rules: PermissionRule[], need: Need): PermissionRule | undefine
     const longest = Math.max(...hits.map((r) => plain(r.target).length));
     const best = strictest(hits.filter((r) => plain(r.target).length === longest));
     if (best) return best;
-  } else if (need.name) {
+  } else {
     // Only a name is known. That is not enough to allow something, but it is to forbid it.
-    const named = own.find((r) => r.answer === 'never' && baseName(r.target).toLowerCase() === need.name!.toLowerCase());
-    if (named) return named;
+    const named = own.find((r) => r.answer === 'never' && baseName(r.target).toLowerCase() === need.name?.toLowerCase());
+    return named ?? strictest(rules.filter((r) => need.app && r.kind === 'feature' && r.target === appFiles(need.app)));
   }
   return need.drive && strictest(rules.filter((r) => r.kind === 'device' && r.target === need.drive));
 }
 
 export function decideNeed(level: Level, rules: PermissionRule[], need: Need): { says: Says; rule?: PermissionRule } {
   const rule = ruleFor(rules, need);
-  if (level === 'god') return rule?.answer === 'never' || (rule?.answer === 'read' && need.kind === 'file' && need.change) ? { says: 'never', rule } : { says: 'yes' };
+  if (level === 'god') return rule?.answer === 'never' || (rule?.answer === 'read' && !rule.asked && need.kind === 'file' && need.change) ? { says: 'never', rule } : { says: 'yes' };
   if (rule) {
     if (rule.answer === 'never' || rule.answer === 'ask') return { says: rule.answer, rule };
     if (need.kind !== 'file' || !need.change) return { says: 'yes', rule };
-    if (rule.answer === 'read') return { says: 'never', rule };
+    if (rule.answer === 'read') return rule.asked ? { says: atLevel(level, 'change') } : { says: 'never', rule };
     // The strictest level asks about every change, also where it may make them.
     return level === 'safe' ? { says: 'ask', rule } : { says: 'yes', rule };
   }

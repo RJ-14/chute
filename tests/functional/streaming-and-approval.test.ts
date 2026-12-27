@@ -288,7 +288,7 @@ describe('Asking before something is sent, paid or deleted', () => {
   it('can be switched off', async () => {
     const sent: string[] = [];
     const a = answering([]);
-    const s = await startSim({ desktop: new SimDesktop([mail(sent)]), plans: [compose('Hi')], hooks: a.hooks, settings: { confirmRisky: false } });
+    const s = await startSim({ desktop: new SimDesktop([mail(sent)]), plans: [compose('Hi')], hooks: a.hooks, settings: { level: 'permissive' } });
     await s.orchestrator.runCommand(run('Reply'));
     expect(a.asked).toEqual([]);
     expect(sent).toEqual(['Hi']);

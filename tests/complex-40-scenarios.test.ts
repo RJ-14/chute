@@ -698,7 +698,7 @@ describe('Chute 40 Progressive-Complexity Verification Suite', () => {
   it('T29: SessionOrchestrator accepts mcp_call with "args" alias instead of "arguments"', async () => {
     const store = new LocalStore(null);
     await store.init();
-    store.updateSettings({ dryRun: false, verifierEnabled: false });
+    store.updateSettings({ dryRun: false, verifierEnabled: false, level: 'permissive' });
     const driver = new RecordingOSDriver();
     const providers = new AIProviderRegistry(new SecretVault(null), store);
     const client = new McpClientManager(store);
@@ -736,7 +736,7 @@ describe('Chute 40 Progressive-Complexity Verification Suite', () => {
   it('T30: SessionOrchestrator auto-normalizes MCP tool name emitted directly as action.type', async () => {
     const store = new LocalStore(null);
     await store.init();
-    store.updateSettings({ dryRun: false, verifierEnabled: false });
+    store.updateSettings({ dryRun: false, verifierEnabled: false, level: 'permissive' });
     const driver = new RecordingOSDriver();
     const providers = new AIProviderRegistry(new SecretVault(null), store);
     const client = new McpClientManager(store);
@@ -769,7 +769,7 @@ describe('Chute 40 Progressive-Complexity Verification Suite', () => {
   it('T31: MCP validation error feeds schema hint back to LLM for automatic step-2 self-correction', async () => {
     const store = new LocalStore(null);
     await store.init();
-    store.updateSettings({ dryRun: false, verifierEnabled: false });
+    store.updateSettings({ dryRun: false, verifierEnabled: false, level: 'permissive' });
     const driver = new RecordingOSDriver();
     const providers = new AIProviderRegistry(new SecretVault(null), store);
     const client = new McpClientManager(store);
@@ -1031,7 +1031,7 @@ describe('Chute 40 Progressive-Complexity Verification Suite', () => {
     try {
       const store = new LocalStore(null);
       await store.init();
-      store.updateSettings({ dryRun: false, verifierEnabled: false });
+      store.updateSettings({ dryRun: false, verifierEnabled: false, level: 'permissive' });
       store.addMemory('Save reports as Markdown', 'preference');
 
       const driver = new RecordingOSDriver();

@@ -23,7 +23,7 @@ const mail = (): SimWindow => ({
   ],
 });
 const start = (actions: object[], answer = 'ok') =>
-  startSim({ desktop: new SimDesktop([mail()]), hooks: { documentsDir: dir }, settings: { confirmRisky: false }, plans: [{ summary: 'x', answer, done: true, actions }] });
+  startSim({ desktop: new SimDesktop([mail()]), hooks: { documentsDir: dir }, settings: { level: 'permissive' }, plans: [{ summary: 'x', answer, done: true, actions }] });
 const focus = { type: 'click', elementId: 'ax-0' };
 const type = (text: string, pressEnter?: boolean) => ({ type: 'type', text, pressEnter });
 

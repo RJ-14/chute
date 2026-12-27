@@ -1,5 +1,6 @@
 import type { PowerAction } from './automation';
 import type { PersonKey } from './person';
+import type { SavedLevel } from './permissions';
 import type { RuleSuggestion } from './rules';
 export type ExecutionModeId = 'hybrid' | 'live-stream' | 'fast-path';
 
@@ -635,9 +636,8 @@ export interface AppSettings {
   verbosity: VerbosityLevel;
   skillHubUrl: string;
   dryRun: boolean;
-  guardrailsEnabled: boolean;
-  /** Ask before sending, publishing, paying or deleting. */
-  confirmRisky: boolean;
+  /** How free Chute is. God mode is not a setting: it ends by itself. */
+  level: SavedLevel;
   /** Remember the steps of tasks that worked, and use them again. */
   learnTasks: boolean;
   /** The first-run check of permissions, microphone and model has been completed or skipped. */
