@@ -56,7 +56,7 @@ import { createStaleGrantCleaner } from './system/macPermissions';
 import { RuleBook } from './rules/ruleBook';
 import { RuleInput } from '../shared/rules';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
-import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW } from './hudWindow';
+import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW, scaleFor, sizeKey } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
 import { AutomationService } from './automation/service';
 import { AutomationState, Draft } from '../shared/automation';
@@ -290,13 +290,22 @@ const HUD_LEVEL = process.platform === 'win32' ? 'screen-saver' : 'floating';
 
 const barArea = (row: BarPosition): Electron.Rectangle => ({ x: row.x, y: row.y, width: BAR_WIDTH, height: ORB_WINDOW });
 
+/** Makes the window and what is drawn in it the size of the setting. */
+function applySize(): void {
+  if (!hudWindow || hudWindow.isDestroyed()) return;
+  const scale = scaleFor(store.getSettings().size, screen.getDisplayMatching(hudWindow.getBounds()).workArea);
+  hudPlacement?.setScale(scale);
+  hudWindow.webContents.setZoomFactor(scale);
+}
+
 function createHudWindow(): void {
-  const { hudLevel, barPosition } = store.getSettings();
+  const { hudLevel, barPosition, size } = store.getSettings();
   const display = barPosition && !isOrb(hudLevel) ? screen.getDisplayMatching(barArea(barPosition)) : screen.getPrimaryDisplay();
   const appIcon = getAppIcon();
+  const scale = scaleFor(size, display.workArea);
 
   hudWindow = new BrowserWindow({
-    ...HudPlacement.initialBounds(hudLevel, display.workArea, barPosition),
+    ...HudPlacement.initialBounds(hudLevel, display.workArea, barPosition, scale),
     icon: appIcon,
     // A panel takes keystrokes without pulling the user's app to the background.
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
@@ -337,7 +346,20 @@ function createHudWindow(): void {
     (row) => {
       hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, store.updateSettings({ barPosition: row }));
     },
+    scale,
   );
+
+  // Chromium keeps a zoom of its own for the page; only the setting counts, so there is never one the user cannot see.
+  hudWindow.webContents.on('did-navigate', applySize);
+  hudWindow.webContents.on('before-input-event', (event, input) => {
+    const now = store.getSettings().size;
+    const next = sizeKey(input, now);
+    if (!next) return;
+    event.preventDefault();
+    if (next === now) return;
+    hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, store.updateSettings({ size: next }));
+    applySize();
+  });
 
   // Dragging sends a stream of these; the place counts when it ends.
   let moving: NodeJS.Timeout | undefined;
@@ -575,6 +597,7 @@ function registerIpcHandlers(): void {
       systemIntegration?.setLaunchAtStartup(patch.launchAtStartup);
     }
     if (patch.vaultLockMinutes) identities.configure();
+    if (patch.size) applySize();
     registerShortcuts();
     return updated;
   });

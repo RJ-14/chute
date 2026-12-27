@@ -41,6 +41,9 @@ export class WindowsDriver implements OSDriver {
   readonly platform = 'win32' as const;
 
   // The first start compiles the C# part, which takes a few seconds on a slow machine.
+  /** The first look loads all of Windows' accessibility, which takes a slow computer some seconds. */
+  private looked = false;
+
   constructor(private readonly worker = new NativeWorkerClient('Windows', () => windowsCommand(), 25_000)) {}
 
   getCapabilities(): OSCapabilities {
@@ -65,7 +68,9 @@ export class WindowsDriver implements OSDriver {
   async inspectA11yTree(): Promise<A11ySnapshot> {
     const start = performance.now();
     try {
-      return toSnapshot('win32', await this.worker.send<RawSnapshot>({ op: 'inspect', budgetMs: 400 }, 3000), start);
+      const seen = await this.worker.send<RawSnapshot>({ op: 'inspect', budgetMs: 400 }, this.looked ? 3000 : 12_000);
+      this.looked = true;
+      return toSnapshot('win32', seen, start);
     } catch (err) {
       return failedSnapshot('win32', err, start);
     }

@@ -28,6 +28,17 @@ export function cleanTranscript(raw: string): string {
   return HALLUCINATIONS.some((p) => p.test(plain)) ? '' : text;
 }
 
+/** Whether these words are Chute's own, heard back from the loudspeaker. Speech engines get a word wrong here and there. */
+export function isOwnVoice(heard: string, spoken: string): boolean {
+  const words = (text: string) => normalize(text).split(/[^\p{L}\p{N}'’]+/u).filter(Boolean);
+  const mine = ` ${words(spoken).join(' ')} `;
+  const said = words(heard);
+  if (said.length === 0) return false;
+  if (said.length < 3) return mine.includes(` ${said.join(' ')} `);
+  const own = said.filter((w, i) => mine.includes(` ${w} ${said[i + 1]} `) || mine.includes(` ${said[i - 1]} ${w} `));
+  return own.length / said.length >= 0.7;
+}
+
 /** "Stop" said during a run must stop it, not become a note for the model. */
 export function isStopPhrase(text: string): boolean {
   return /^(please )?(stop|cancel|abort|halt|quit|never ?mind|stoppen|annuleer|annuleren|hou op|stopp|abbrechen|arrête|arrete|para|detente)( (it|that|this|now|please|chute|maar|nu|alles|everything))*$/.test(

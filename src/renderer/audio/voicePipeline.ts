@@ -1,5 +1,6 @@
 import { SttProviderId, SttTranscribeResult } from '../../shared/types';
 import { cleanTranscript } from '../../shared/speech';
+import { OwnVoice } from './ownVoice';
 
 export function playVoiceChime(kind: 'listen' | 'barge-in' | 'done'): void {
   if (typeof window === 'undefined') return;
@@ -49,8 +50,10 @@ export function playVoiceChime(kind: 'listen' | 'barge-in' | 'done'): void {
   }
 }
 
+/** "all" takes out everything the computer plays, not only this page. A Mac may want a permission for that, so not there. */
+const ECHO = typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows') ? ({ ideal: 'all' } as unknown as boolean) : true;
 const MIC: MediaStreamConstraints = {
-  audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  audio: { echoCancellation: ECHO, noiseSuppression: true, autoGainControl: true },
 };
 const audioType = () => (MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm');
 
@@ -62,11 +65,13 @@ export interface Heard {
   stream: MediaStream;
   recorder: MediaRecorder;
   chunks: Blob[];
+  /** How loud it was, compared with Chute's own voice. */
+  echo: number;
 }
 
 const LOOK_MS = 50;
-/** Until then Chute only listens how loud its own voice is in the room. */
-const OWN_VOICE_MS = 400;
+/** Until then Chute only listens how loud the room is. */
+const ROOM_MS = 400;
 
 /** Listens while Chute speaks, and hands over the microphone with the first words once somebody talks. */
 export class VoiceBargeInMonitor {
@@ -76,7 +81,7 @@ export class VoiceBargeInMonitor {
   private heard: Heard | null = null;
   private stopped = false;
 
-  async start(opts: { floor: number; onBargeIn: (heard: Heard) => void }): Promise<boolean> {
+  async start(opts: { floor: number; own: OwnVoice; playing: () => number | undefined; onBargeIn: (heard: Heard) => void }): Promise<boolean> {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return false;
     try {
       const stream = await navigator.mediaDevices.getUserMedia(MIC);
@@ -92,31 +97,37 @@ export class VoiceBargeInMonitor {
       const buf = new Float32Array(analyser.fftSize);
       let voiced = 0;
       let looked = 0;
-      let own = 0.003;
+      let room = 0.003;
+      let echo = 0;
 
       this.timer = setInterval(() => {
         analyser.getFloatTimeDomainData(buf);
         const rms = Math.sqrt(buf.reduce((sum, x) => sum + x * x, 0) / buf.length);
         looked += LOOK_MS;
-        if (looked <= OWN_VOICE_MS) {
-          own = Math.max(own, rms * 0.6);
+        const mine = opts.own.now(opts.playing());
+        if (looked <= ROOM_MS) {
+          if (mine === 0) room = Math.max(room, rms * 0.6);
+          opts.own.learn(rms);
           return;
         }
-        if (rms < Math.max(opts.floor, own * 2.5)) {
-          own = own * 0.95 + rms * 0.05;
+        if (rms < Math.max(opts.floor, room * 2.5, mine * 2)) {
+          if (mine === 0) room = room * 0.95 + rms * 0.05;
+          opts.own.learn(rms);
           voiced = Math.max(0, voiced - 1);
+          if (voiced === 0) echo = 0;
           if (voiced === 0) this.forget();
           return;
         }
         // Recording starts with the first sound, or the first word would be gone.
         this.heard ??= this.record(stream);
+        echo = Math.max(echo, opts.own.ratio(rms));
         // About 200 ms: a cough or a key press is shorter.
         if (++voiced < 4) return;
         const { heard } = this;
         this.heard = null;
         this.stream = null;
         this.stop();
-        opts.onBargeIn(heard);
+        opts.onBargeIn({ ...heard, echo });
       }, LOOK_MS);
       return true;
     } catch {
@@ -143,7 +154,7 @@ export class VoiceBargeInMonitor {
       if (ev.data.size > 0) chunks.push(ev.data);
     };
     recorder.start(100);
-    return { stream, recorder, chunks };
+    return { stream, recorder, chunks, echo: 0 };
   }
 
   private forget(): void {
@@ -158,12 +169,19 @@ export interface VoiceCaptureResult {
   outcome: VoiceCaptureOutcome;
   text: string;
   error?: string;
+  /** Somebody went on talking after Chute's own voice was paused. */
+  wentOn?: boolean;
 }
 
 const FRAME_MS = 60;
 /** A cough or a key press is shorter than this. */
 const MIN_VOICED_MS = 240;
 const NOTHING_HEARD_MS = 8_000;
+/** A paused voice still sounds in the room for this long. */
+const DIES_OUT_MS = 350;
+const WENT_ON_MS = 360;
+/** After one word it is soon clear whether there comes more; Chute's own voice waits for it. */
+const IN_DOUBT_MS = 700;
 const MAX_TURN_MS = 60_000;
 
 async function toBase64(blob: Blob): Promise<string> {
@@ -227,6 +245,7 @@ export class AudioClipRecorder {
 
     const started = Date.now();
     let voicedMs = opts.heard ? MIN_VOICED_MS : 0;
+    let laterMs = 0;
     let lastVoicedAt = opts.heard ? started : 0;
     let ambient = 0.005;
     let livePaused = opts.live === false;
@@ -291,6 +310,7 @@ export class AudioClipRecorder {
         // A fan or a busy street raises the bar, otherwise the turn would never end.
         if (rms >= Math.max(floor, ambient * 2.5)) {
           voicedMs += FRAME_MS;
+          if (now - started > DIES_OUT_MS) laterMs += FRAME_MS;
           lastVoicedAt = now;
         } else {
           ambient = ambient * 0.95 + rms * 0.05;
@@ -298,7 +318,7 @@ export class AudioClipRecorder {
 
         const spoke = voicedMs >= MIN_VOICED_MS;
         const quietMs = now - (lastVoicedAt || started);
-        if (now - started >= MAX_TURN_MS || quietMs >= (spoke ? silenceMs : NOTHING_HEARD_MS)) {
+        if (now - started >= MAX_TURN_MS || quietMs >= (!spoke ? NOTHING_HEARD_MS : opts.heard && laterMs < WENT_ON_MS ? Math.min(silenceMs, IN_DOUBT_MS) : silenceMs)) {
           this.stop();
           return;
         }
@@ -319,7 +339,7 @@ export class AudioClipRecorder {
     if (this.cancelled) return { outcome: 'cancelled', text: '' };
     if (!final.ok) return { outcome: 'failed', text: '', error: final.error || 'Speech could not be transcribed.' };
     const text = cleanTranscript(final.text);
-    return text ? { outcome: 'spoken', text } : { outcome: 'silent', text: '' };
+    return text ? { outcome: 'spoken', text, ...(opts.heard && laterMs >= WENT_ON_MS && { wentOn: true }) } : { outcome: 'silent', text: '' };
   }
 
   /** Ends the turn now and uses what was said. */

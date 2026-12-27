@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { ExecutionModeId, OrbStyleId, ProviderId, VerbosityLevel } from '../../shared/types';
+import { ChuteSize, ExecutionModeId, OrbStyleId, ProviderId, VerbosityLevel } from '../../shared/types';
 import { ChuteOrb, ORB_STYLES } from '../components/ChuteOrb';
 import { PanelId, useChuteStore } from '../store/useChuteStore';
 import { accountNote } from './accounts';
@@ -19,6 +19,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Detail while working', 'verbosity', 'While working'],
   ['Password managers and banks', 'app rules hidden never look privacy', 'Hidden from the start'],
   ['Orb style', 'appearance mascot character', 'Orb style'],
+  ['Size', 'bigger larger smaller zoom scale text', 'Size'],
   ['Shrink to the orb while working', 'roll up hide bar', 'The bar while working'],
   ['Captions on screen', 'subtitles', 'Captions'],
   ['Speak answers', 'voice feedback silent', 'Speaking'],
@@ -70,6 +71,12 @@ const DETAIL: Array<Choice & { value: VerbosityLevel }> = [
   { value: 'minimal', label: 'only that it is busy' },
   { value: 'normal', label: 'the current step' },
   { value: 'detailed', label: 'every action' },
+];
+const SIZES: Array<Choice & { value: ChuteSize }> = [
+  { value: 'small', label: 'small' },
+  { value: 'normal', label: 'normal' },
+  { value: 'large', label: 'large' },
+  { value: 'larger', label: 'very large', note: 'As far as your screen has room.' },
 ];
 const SPEEDS: Array<[number, string]> = [[0.8, 'slowly'], [1, 'calmly'], [1.05, 'at a normal pace'], [1.25, 'fast'], [1.5, 'very fast']];
 const STEPS = [6, 12, 16, 20];
@@ -220,6 +227,8 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
               choices: ORB_STYLES.map((o) => ({ value: o.id, label: o.name, picture: <ChuteOrb status="idle" style={o.id} preview /> })),
               onChange: (id) => void save({ orbStyle: id as OrbStyleId }),
             },
+            ' and its size is ',
+            { name: 'Size', label: SIZES.find((o) => o.value === settings.size)?.label ?? 'normal', value: settings.size, choices: SIZES, onChange: (v) => void save({ size: v as ChuteSize }) },
             '. During a task the bar ',
             yesNo('The bar while working', settings.autoOrbMode, 'rolls up into the orb', 'stays in view', (autoOrbMode) => void save({ autoOrbMode })),
             ' and shows ',
