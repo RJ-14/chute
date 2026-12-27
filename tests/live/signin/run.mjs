@@ -117,8 +117,8 @@ export async function signInChecks({ check, expect, until, require, temp }) {
   const pages = await signInPages();
   const identify = () => worker.send({ op: 'identify' }, 6000);
   const SECRET = 'pä$S w0rd#é';
-  const visit = async (name, fn) => {
-    const browser = open(exe, temp, name, `${pages.top}/${name}`);
+  const visit = async (name, fn, profile = name) => {
+    const browser = open(exe, temp, profile, `${pages.top}/${name}`);
     try {
       let seen;
       await until(async () => (seen = await identify().catch(() => null))?.page?.top === `${pages.top}/${name}` && seen.fields.some((f) => f.kind === 'password'), () => `saw ${JSON.stringify(seen)}`, 15_000);
@@ -148,13 +148,19 @@ export async function signInChecks({ check, expect, until, require, temp }) {
   await check('a page cannot pose as another site', async () => {
     for (const name of ['fake', 'pose']) await visit(name, async (seen) => expect(!JSON.stringify(seen.page).includes('bank') && (name === 'fake' || seen.disagree || seen.page.frame === `${pages.top}/pose`), JSON.stringify(seen)));
   });
-  await check('stops typing when the cursor moves away', () => visit('jump', async (seen) => {
-    expect((await fill(seen, 'abcdefghij', { enter: true })).typed === 'stopped', 'typed everything');
-    await new Promise((r) => setTimeout(r, 300));
-    const { pass = '', thief = '', sent } = pages.typed['/jump'];
-    expect(pass.length < 10 && thief.length <= 2 && !sent, `password field ${pass.length}, other field ${thief.length}, sent ${sent}`);
-    console.log(`        ${pass.length} characters in the field, ${thief.length} beside it`);
-  }));
+  await check('stops typing when the cursor moves away', async () => {
+    // It is a race with the browser, so one time says little.
+    for (const time of [1, 2, 3]) {
+      delete pages.typed['/jump'];
+      await visit('jump', async (seen) => {
+        expect((await fill(seen, 'abcdefghij', { enter: true })).typed === 'stopped', 'typed everything');
+        await new Promise((r) => setTimeout(r, 300));
+        const { pass = '', thief = '', sent } = pages.typed['/jump'];
+        expect(pass.length < 10 && thief.length <= 2 && !sent, `password field ${pass.length}, other field ${thief.length}, sent ${sent}`);
+        console.log(`        ${pass.length} characters in the field, ${thief.length} beside it`);
+      }, `jump-${time}`);
+    }
+  });
   worker.dispose();
   pages.close();
 }

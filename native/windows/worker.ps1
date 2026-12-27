@@ -649,6 +649,11 @@ public static class ChuteWorker {
     } catch { return false; }
   }
 
+  /// How much is in a field, also in one that hides it. -1 when it does not tell.
+  static int LengthOf(AutomationElement e) {
+    try { var v = e.GetCurrentPropertyValue(ValuePattern.ValueProperty, true) as string; return v == null ? -1 : v.Length; } catch { return -1; }
+  }
+
   /// Types without the clipboard, and stops at the first character that would go somewhere else.
   static Obj FillSecret(Obj c) {
     var stopped = new Obj { { "typed", "stopped" } };
@@ -674,11 +679,20 @@ public static class ChuteWorker {
       while (!Still(w, only, password)) { if (clock.ElapsedMilliseconds > 800) return stopped; Thread.Sleep(15); }
     }
     if (!field.Empty) Press(new[] { "ctrl" }, "a", 10);
+    bool tells = !moves;
     for (int i = 0; i < text.Length; i++) {
       if (!Still(w, places, password)) return stopped;
       if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length) { Send(Char(text[i], false), Char(text[i], true), Char(text[i + 1], false), Char(text[i + 1], true)); i++; }
       else Send(Char(text[i], false), Char(text[i], true));
-      if (moves) Thread.Sleep(60);
+      if (moves) { Thread.Sleep(60); continue; }
+      // The page moves the cursor only once it has the character. Without waiting for that, the next ones are on their way already.
+      Thread.Sleep(tells ? 8 : 25);
+      var waited = Stopwatch.StartNew();
+      while (tells && LengthOf(field.Node) != i + 1) {
+        if (!Still(w, places, password)) return stopped;
+        if (waited.ElapsedMilliseconds > 400) tells = false;
+        else Thread.Sleep(4);
+      }
     }
     if (enter) {
       Thread.Sleep(30);
