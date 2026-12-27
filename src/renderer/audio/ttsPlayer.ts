@@ -29,6 +29,13 @@ let activeAudio: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
 let speakingState = false;
 let playbackToken = 0;
+/** Somebody may be talking: nothing plays until that is over. */
+let held = false;
+let released: Array<() => void> = [];
+let spoken = '';
+/** How loud the sound that plays is, for every LOUDNESS_STEP seconds. */
+let loudness: number[] | null = null;
+const LOUDNESS_STEP = 0.05;
 const speakingListeners = new Set<(speaking: boolean) => void>();
 
 function setSpeaking(next: boolean): void {
@@ -47,6 +54,56 @@ export function isSpeaking(): boolean {
   return speakingState;
 }
 
+/** What Chute is saying, or said last. */
+export const speechText = (): string => spoken;
+
+/** How loud Chute's voice plays at this moment; undefined when that cannot be known. */
+export function playingLevel(): number | undefined {
+  if (held) return 0;
+  if (!activeAudio) return typeof window !== 'undefined' && window.speechSynthesis?.speaking ? undefined : 0;
+  return loudness ? (loudness[Math.floor(activeAudio.currentTime / LOUDNESS_STEP)] ?? 0) * activeAudio.volume : undefined;
+}
+
+async function measure(audio: HTMLAudioElement, sound: ArrayBuffer): Promise<void> {
+  try {
+    const rate = 16_000;
+    const samples = (await new OfflineAudioContext(1, 1, rate).decodeAudioData(sound)).getChannelData(0);
+    const step = rate * LOUDNESS_STEP;
+    const levels = Array.from({ length: Math.ceil(samples.length / step) }, (_, i) => {
+      const part = samples.subarray(i * step, (i + 1) * step);
+      return Math.sqrt(part.reduce((sum, x) => sum + x * x, 0) / part.length);
+    });
+    if (activeAudio === audio) loudness = levels;
+  } catch {
+    // Then it stays unknown.
+  }
+}
+
+/** Pauses the voice, and keeps new speech waiting, while somebody may be talking. */
+export function holdSpeech(): void {
+  held = true;
+  if (activeAudio) activeAudio.pause();
+  else if (typeof window !== 'undefined') window.speechSynthesis?.pause();
+}
+
+/** Goes on where it was, a moment earlier so no word is lost. */
+export function releaseSpeech(): void {
+  if (!held) return;
+  held = false;
+  if (activeAudio) {
+    activeAudio.currentTime = Math.max(0, activeAudio.currentTime - 0.4);
+    void activeAudio.play()?.catch(() => {});
+  }
+  if (typeof window !== 'undefined') window.speechSynthesis?.resume();
+  const waiting = released;
+  released = [];
+  for (const go of waiting) go();
+}
+
+const untilReleased = async (): Promise<void> => {
+  while (held) await new Promise<void>((resolve) => released.push(resolve));
+};
+
 export function onSpeakingStateChange(cb: (speaking: boolean) => void): () => void {
   speakingListeners.add(cb);
   return () => {
@@ -64,6 +121,7 @@ export function stopSpeechPlayback(): void {
       // Ignore cleanup errors
     }
     activeAudio = null;
+    loudness = null;
   }
   if (activeObjectUrl) {
     try {
@@ -157,7 +215,8 @@ function speakWithSystemVoice(
       setSpeaking(true);
       window.speechSynthesis.speak(utter);
       // Safety fallback in environments that never fire onend
-      setTimeout(finish, Math.max(2500, Math.min(25_000, text.length * 110)));
+      const giveUp = (): unknown => (held ? setTimeout(giveUp, 1000) : finish());
+      setTimeout(giveUp, Math.max(2500, Math.min(25_000, text.length * 110)));
     } catch {
       resolve('System Default');
     }
@@ -187,12 +246,17 @@ function playAudioBlob(
       const audio = new Audio(url);
       audio.volume = Math.max(0, Math.min(1, volume));
       activeAudio = audio;
+      loudness = null;
+      void measure(audio, bytes.buffer);
 
       let settled = false;
       const cleanup = (ok: boolean) => {
         if (settled) return;
         settled = true;
-        if (activeAudio === audio) activeAudio = null;
+        if (activeAudio === audio) {
+          activeAudio = null;
+          loudness = null;
+        }
         if (activeObjectUrl === url) {
           try {
             URL.revokeObjectURL(url);
@@ -251,6 +315,7 @@ export async function playSpeech(
 
   stopSpeechPlayback();
   const token = playbackToken;
+  spoken = clean;
   const requestedProvider: TtsProviderId = opts?.provider ?? 'edge-neural';
   const requestedVoice = opts?.voice ?? 'en-US-EmmaMultilingualNeural';
   const rate = opts?.rate ?? 1.05;
@@ -259,6 +324,7 @@ export async function playSpeech(
 
   const api = typeof window !== 'undefined' ? window.chute : undefined;
   if (!api?.synthesizeSpeech || requestedProvider === 'system-natural') {
+    await untilReleased();
     const voiceUsed = await speakWithSystemVoice(clean, { voice: requestedVoice, rate, pitch, volume }, token);
     if (token === playbackToken) setSpeaking(false);
     return {
@@ -305,6 +371,7 @@ export async function playSpeech(
       }
 
       const res = await nextPromise;
+      await untilReleased();
       if (token !== playbackToken) {
         return {
           ok: true,

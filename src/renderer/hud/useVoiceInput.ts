@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef } from 'react';
-import { isStopPhrase } from '../../shared/speech';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { isOwnVoice, isStopPhrase } from '../../shared/speech';
 import { useChuteStore } from '../store/useChuteStore';
-import { AudioClipRecorder, Heard, playVoiceChime, voiceFloor, VoiceBargeInMonitor } from '../audio/voicePipeline';
-import { stopSpeechPlayback } from '../audio/ttsPlayer';
+import { AudioClipRecorder, Heard, playVoiceChime, VoiceCaptureResult, voiceFloor, VoiceBargeInMonitor } from '../audio/voicePipeline';
+import { OwnVoice } from '../audio/ownVoice';
+import { holdSpeech, playingLevel, releaseSpeech, speechText, stopSpeechPlayback } from '../audio/ttsPlayer';
 
 const isBusy = (status: string) => status === 'thinking' || status === 'acting' || status === 'question';
 
@@ -13,6 +14,9 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
   const recorderRef = useRef<AudioClipRecorder | null>(null);
   const monitorRef = useRef<VoiceBargeInMonitor | null>(null);
   const wasSpeakingRef = useRef(false);
+  const ownVoiceRef = useRef(new OwnVoice());
+  /** From the first sound until it is known what was said. */
+  const [inTurn, setInTurn] = useState(false);
 
   const deliver = useCallback(async (text: string) => {
     const s = useChuteStore.getState();
@@ -30,16 +34,23 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
   }, []);
 
   const listen = useCallback(async (heard?: Heard) => {
-    if (recorderRef.current) return;
+    if (recorderRef.current) {
+      for (const track of heard?.stream.getTracks() ?? []) track.stop();
+      return;
+    }
     const recorder = new AudioClipRecorder();
     recorderRef.current = recorder;
+    setInTurn(true);
     const { settings: cfg, setVoice, setListeningVoice } = useChuteStore.getState();
     const live = cfg.voiceLiveTranscript ?? true;
     const caption = (text: string | null, subtitle?: string) => {
       if (live && cfg.liveCaptionsEnabled) void window.chute?.setCaption(text, subtitle, 'user');
     };
 
-    stopSpeechPlayback();
+    // Talked over, Chute only pauses until it is sure that it was not its own voice.
+    if (!heard) stopSpeechPlayback();
+    holdSpeech();
+    const mine = (text: string) => Boolean(heard) && isOwnVoice(text, speechText());
     // Nobody needs to hear that Chute listens while they are talking to it.
     if (cfg.voiceChimesEnabled && !heard) playVoiceChime('listen');
     setVoice({ voiceTranscript: { text: '', final: false }, voiceNotice: null, voiceLevel: 0 });
@@ -54,16 +65,26 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       heard,
       onLevel: (rms) => setVoice({ voiceLevel: Math.min(1, rms * 8) }),
       onPartial: (text) => {
+        if (mine(text)) return;
         setVoice({ voiceTranscript: { text, final: false } });
         caption(text, 'Listening');
       },
       onStopped: () => setListeningVoice(false),
-    });
+    }).catch((err: unknown): VoiceCaptureResult => ({ outcome: 'failed', text: '', error: err instanceof Error ? err.message : String(err) }));
     recorderRef.current = null;
+    const wasMe = heard && (result.outcome === 'silent' || (result.outcome === 'spoken' && !result.wentOn && mine(result.text)));
+    if (wasMe) ownVoiceRef.current.wasMe(heard.echo);
+    else if (heard && result.outcome !== 'failed') {
+      // Stopped by the user, so it is no end after which Chute listens again.
+      wasSpeakingRef.current = false;
+      stopSpeechPlayback();
+    }
     setListeningVoice(false);
+    setInTurn(false);
+    releaseSpeech();
     setVoice({ voiceLevel: 0 });
 
-    if (result.outcome !== 'spoken') {
+    if (result.outcome !== 'spoken' || wasMe) {
       setVoice({
         voiceTranscript: null,
         voiceNotice: result.outcome === 'failed' ? (result.error ?? 'Voice input failed.') : null,
@@ -91,15 +112,17 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
   // Talking over Chute's voice interrupts the voice. During silent work the microphone stays closed: any
   // noise in the room used to abort the run there.
   useEffect(() => {
-    if (!settings.voiceBargeIn || !isSpeaking || isListeningVoice) return undefined;
+    if (!settings.voiceBargeIn || !isSpeaking || isListeningVoice || inTurn) return undefined;
     const monitor = new VoiceBargeInMonitor();
     monitorRef.current = monitor;
     void monitor.start({
       floor: voiceFloor(settings.voiceVadSensitivity),
+      own: ownVoiceRef.current,
+      playing: playingLevel,
       onBargeIn: (heard) => void listen(heard),
     });
     return () => monitor.stop();
-  }, [settings.voiceBargeIn, settings.voiceVadSensitivity, isSpeaking, isListeningVoice, listen]);
+  }, [settings.voiceBargeIn, settings.voiceVadSensitivity, isSpeaking, isListeningVoice, inTurn, listen]);
 
   // Hands-free conversation: listen again once Chute has finished its answer.
   useEffect(() => {
@@ -116,6 +139,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     () => () => {
       monitorRef.current?.stop();
       recorderRef.current?.cancel();
+      releaseSpeech();
     },
     [],
   );

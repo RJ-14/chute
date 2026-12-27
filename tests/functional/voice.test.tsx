@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanTranscript, isStopPhrase } from '../../src/shared/speech';
+import { cleanTranscript, isOwnVoice, isStopPhrase } from '../../src/shared/speech';
 import { AudioClipRecorder } from '../../src/renderer/audio/voicePipeline';
 import { VoiceTranscript } from '../../src/renderer/components/VoiceTranscript';
 import { AskLater } from '../../src/renderer/hud/AskLater';
@@ -133,5 +133,52 @@ describe('Live transcription', () => {
     render(<AskLater what="access" />);
     expect(await screen.findByRole('button', { name: 'Accessibility' })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Screen Recording' })).not.toBeInTheDocument());
+  });
+});
+
+describe('its own words', () => {
+  const said = 'You have three meetings today. The first one, with Noor, starts at ten. Do you want me to move it to Tuesday?';
+  it.each(['The first one with Noor starts at ten', 'meetings today the first one with more starts', 'Three meetings today.', 'Tuesday'])('knows "%s"', (heard) => expect(isOwnVoice(heard, said)).toBe(true));
+  it.each(['', 'Stop', 'Yes, move it to Wednesday please', 'What about the one with Anna?', 'No, cancel the first meeting', 'to today one'])('"%s" is from a person', (heard) => expect(isOwnVoice(heard, said)).toBe(false));
+});
+
+describe('holding the voice', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('pauses, goes on a moment earlier, and lets new speech wait', async () => {
+    vi.useRealTimers();
+    const made: Array<{ currentTime: number; playing: boolean; onended?: () => void }> = [];
+    vi.stubGlobal('Audio', class {
+      currentTime = 0; playing = false; volume = 1; src = ''; onended?: () => void;
+      constructor() { made.push(this); }
+      play() { this.playing = true; return Promise.resolve(); }
+      pause() { this.playing = false; }
+    });
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+    (window as unknown as { chute: unknown }).chute = { synthesizeSpeech: async () => ({ ok: true, audioBase64: btoa('x'), mimeType: 'audio/mpeg', providerUsed: 'edge-neural' }) };
+    const { holdSpeech, isSpeaking, playSpeech, releaseSpeech, speechText, stopSpeechPlayback } = await import('../../src/renderer/audio/ttsPlayer');
+    const first = playSpeech('The first answer.');
+    await vi.waitFor(() => expect(made[0]?.playing).toBe(true));
+    made[0].currentTime = 2;
+    holdSpeech();
+    expect([made[0].playing, isSpeaking(), speechText()]).toEqual([false, true, 'The first answer.']);
+    releaseSpeech();
+    expect([made[0].playing, made[0].currentTime]).toEqual([true, 1.6]);
+
+    holdSpeech();
+    const second = playSpeech('The second answer.');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(made).toHaveLength(1);
+    releaseSpeech();
+    await vi.waitFor(() => expect(made[1]?.playing).toBe(true));
+
+    holdSpeech();
+    const third = playSpeech('Not needed any more.');
+    await new Promise((r) => setTimeout(r, 30));
+    stopSpeechPlayback();
+    releaseSpeech();
+    expect((await third).interrupted).toBe(true);
+    expect(made).toHaveLength(2);
+    delete (window as unknown as { chute?: unknown }).chute;
+    void first; void second;
   });
 });
