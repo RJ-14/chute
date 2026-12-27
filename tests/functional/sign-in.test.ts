@@ -76,6 +76,45 @@ describe('signing in', () => {
     expect(res.notSignedIn).toMatch(/not accepted|already/);
   });
 
+  /** A form where something else, such as a password extension, takes the Enter key. */
+  const deaf = (button: Partial<SimControl>, log: string[] = []): SimControl[] => [
+    edit('Username', { y: 100 }),
+    password(() => void log.push('enter'), { y: 150 }),
+    { id: 'go', role: 'Button', name: 'Log in', x: 100, y: 200, width: 200, onClick: (d) => (log.push('click'), d.navigate(home(), 3)), ...button },
+  ];
+
+  it('presses the button of the form when Enter does nothing, once', async () => {
+    const log: string[] = [];
+    const header: SimControl = { id: 'top', role: 'Button', name: 'Log in', x: 600, y: 10, onClick: () => void log.push('header') };
+    await start({ window: web('https://example.com/login', [header, ...deaf({}, log)]) });
+    await sim.run();
+    expect(log).toEqual(['enter', 'click']);
+    expect(typed().filter((t) => t.text === SECRET)).toHaveLength(1);
+    expect(sim.desktop.front.title).toBe('Home');
+  });
+
+  it.each([['Invalid username or password', 1], ['Ongeldige gebruikersnaam of wachtwoord', 1], ['Das hat nicht geklappt', 4]])('does not send a password again when the page answers "%s" but keeps it in the field', async (said, after) => {
+    const log: string[] = [];
+    const [user, , button] = deaf({}, log);
+    const secret = password((d) => (log.push('enter'), d.navigate({ controls: [...d.front.controls, text(said)] }, after)), { y: 150 });
+    await start({ window: web('https://example.com/login', [text('Welcome home!'), user, secret, button]) });
+    await sim.run();
+    expect(log).toEqual(['enter']);
+  });
+
+  it('leaves a button alone that cannot be pressed, or when the page answers in time', async () => {
+    const log: string[] = [];
+    await start({ window: web('https://example.com/login', deaf({ enabled: false }, log)) });
+    await sim.run();
+    expect(log).toEqual(['enter']);
+    sim.done();
+    const quick: string[] = [];
+    const [user, , button] = deaf({}, quick);
+    await start({ window: web('https://example.com/login', [user, password((d) => (quick.push('enter'), d.navigate(home(), 5)), { y: 150 }), button]) });
+    await sim.run();
+    expect(quick).toEqual(['enter']);
+  });
+
   it('signing in proves that a new account works', async () => {
     await start({ window: loginPage(), logins: [{ kind: 'login', title: 'E', username: 'ada', password: SECRET, unconfirmed: true, sites: [{ host: 'example.com' }] }] });
     await sim.run();
