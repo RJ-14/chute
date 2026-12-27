@@ -152,6 +152,8 @@ export interface A11ySnapshot {
   nodes: A11yNode[];
   openWindows?: OpenWindowInfo[];
   activeUrl?: string;
+  /** The folder a file manager, or a window to open or save, shows. Decides about permissions; a model does not get it. */
+  folder?: string;
   isForeground?: boolean;
   windowBounds?: BoundingBox;
   screen?: { width: number; height: number; scaleFactor?: number };

@@ -41,6 +41,11 @@ describe('what it does in windows', () => {
     expect(folderOf(screen('explorer', 'Tax - Verkenner'), '/home/me')).toEqual({ name: 'Tax' });
     expect(folderOf(screen('explorer', 'x', [['ToolBar', 'Address: C:\\Users\\me\\Tax']]), '/home/me')).toEqual({ path: 'C:\\Users\\me\\Tax' });
   });
+  it('trusts the folder Windows gives over the title', () => {
+    expect(folderOf({ ...screen('explorer', '2026 - File Explorer'), folder: 'C:\\Users\\me\\Tax\\2026' }, '/home/me')).toEqual({ path: 'C:\\Users\\me\\Tax\\2026' });
+    expect(folderOf({ ...screen('WINWORD', 'Save As'), folder: 'Documents' }, '/home/me')).toEqual({ path: path.join('/home/me', 'Documents') });
+    expect(folderOf({ ...screen('explorer', 'This PC'), folder: '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' }, '/home/me')).toEqual({ name: 'This PC' });
+  });
   it('tells looking from changing there', () => {
     expect(needs(press('Holiday photo'), explorer())).toEqual([{ kind: 'file', change: false, path: 'C:\\Users\\me\\Holiday' }]);
     for (const a of [press('New folder'), keys('ctrl', 'v'), keys('delete'), keys('F2'), { type: 'drag', fromX: 1, fromY: 1, toX: 2, toY: 2 } as ComputerAction]) expect(needs(a, explorer())).toEqual([{ kind: 'file', change: true, path: 'C:\\Users\\me\\Holiday' }]);

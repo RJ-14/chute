@@ -7,6 +7,7 @@ export interface RawSnapshot {
   windowTitle?: string;
   processName?: string;
   activeUrl?: string;
+  folder?: string;
   isForeground?: boolean;
   trusted?: boolean;
   windowBounds?: BoundingBox;
@@ -20,6 +21,7 @@ export function toSnapshot(platform: OSPlatform, data: RawSnapshot | undefined, 
     windowTitle: data?.windowTitle || data?.processName || 'Desktop',
     processName: data?.processName || 'Desktop',
     activeUrl: data?.activeUrl || undefined,
+    ...(data?.folder && { folder: data.folder }),
     isForeground: data?.isForeground !== false,
     windowBounds: data?.windowBounds || undefined,
     accessibilityDenied: data?.trusted === false || undefined,

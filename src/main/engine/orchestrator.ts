@@ -24,6 +24,7 @@ import { OSDriver, ScreenFingerprint } from '../os/driver';
 import { AIProviderRegistry, ConversationTurn } from '../ai/providers';
 import { SkillManager } from '../skills/manager';
 import { McpClientManager } from '../mcp/mcpClient';
+import { showsFolder } from '../permissions/needs';
 import type { Ruling } from '../permissions/permissions';
 import { atLevel, PermissionRule } from '../../shared/permissions';
 import { isOpenableDocument } from '../security/urls';
@@ -90,6 +91,8 @@ const MAX_FAILED_STEPS = 3;
 const INPUT_ACTIONS = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'scroll', 'drag']);
 /** Doing these again when an automation starts over changes nothing. */
 const REPEATABLE = new Set<ComputerAction['type']>(['move', 'scroll', 'focus_window', 'open_url', 'fetch_url', 'wait', 'speak', 'annotate', 'highlight_element']);
+/** Explorer needs a moment to show a folder that was opened. */
+const FOLDER_OPENS_MS = 300;
 /** Nothing to do again the next time. */
 const PASSING = new Set<ComputerAction['type']>(['wait', 'move', 'speak', 'ask_user', 'annotate', 'highlight_element', 'remember', 'automate', 'power']);
 /** These either throw or have worked; looking at the screen again adds nothing. */
@@ -773,6 +776,7 @@ export class SessionOrchestrator {
         let targetFocused = frontView?.isForeground !== false;
         /** Set once an action may have brought another app or page to the front. */
         let screenMoved = false;
+        let didInput = false;
         /** Set once an action may have changed who a message goes to. */
         let touched = false;
         let movedTo: A11ySnapshot | undefined;
@@ -797,6 +801,12 @@ export class SessionOrchestrator {
 
         /** What is in front right now; the snapshot dates from the start of the step. */
         const frontNow = async (): Promise<A11ySnapshot | undefined> => {
+          if (frontView && didInput && showsFolder(frontView)) {
+            // The last click may have opened another folder in the same window.
+            await new Promise((r) => setTimeout(r, FOLDER_OPENS_MS));
+            const seen = await lookAgain();
+            if (seen?.processName === frontView.processName) return { ...frontView, windowTitle: seen.windowTitle, folder: seen.folder };
+          }
           if (!screenMoved || !frontView) return frontView;
           const now = await this.osDriver.fingerprint?.().catch(() => undefined);
           const activeUrl = visitedUrl ?? frontView.activeUrl;
@@ -1393,6 +1403,7 @@ export class SessionOrchestrator {
               touched = true;
               if (action.type === 'focus_window' || action.type === 'open_url' || action.type === 'click') screenMoved = true;
               if (action.type === 'open_url') visitedUrl = action.url;
+              if (INPUT_ACTIONS.has(action.type)) didInput = true;
             } catch (err) {
               if (signal.aborted) throw err;
               const reason = err instanceof Error ? err.message : String(err);

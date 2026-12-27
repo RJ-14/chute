@@ -96,6 +96,25 @@ describe('folders and files', () => {
     expect(fs.existsSync(at('Chute', 'y.md'))).toBe(false);
   });
 
+  it('knows a folder inside a forbidden one, also when it was opened a click ago', async () => {
+    const made: string[] = [];
+    const explorer = (folder: string): SimWindow => ({
+      app: 'explorer', title: `${path.basename(folder)} - File Explorer`, folder,
+      controls: [
+        { id: 'ax-0', role: 'Button', name: 'Forward', x: 10, y: 10, onClick: (d) => Object.assign(d.front, { folder: at('Tax', '2026'), title: '2026 - File Explorer' }) },
+        { id: 'ax-1', role: 'Button', name: 'New folder', x: 10, y: 60, onClick: (d) => void made.push(d.front.folder!) },
+      ],
+    });
+    const fresh = { type: 'click', elementId: 'ax-1' };
+    const forbid: PermissionInput[] = [{ kind: 'file', target: at('Tax'), answer: 'never' }];
+    const inside = await start([step(fresh), done], { level: 'permissive', windows: [explorer(at('Tax', '2026'))], rules: forbid });
+    await inside.run();
+    const onward = await start([step(fresh, { type: 'click', elementId: 'ax-0' }, fresh), done], { level: 'permissive', windows: [explorer(at('Work'))], rules: forbid });
+    await onward.run();
+    expect(made).toEqual([at('Work')]);
+    for (const s of [inside, onward]) expect(s.told()).toContain('It never touches Tax.');
+  });
+
   it('asks nothing in a preview, and still refuses what is forbidden', async () => {
     const s = await start([step(open('Work', 'a.txt'), open('Tax', 'a.txt')), done], { rules: [{ kind: 'file', target: at('Tax'), answer: 'never' }] });
     await s.run({ dryRun: true });

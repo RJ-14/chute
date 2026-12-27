@@ -30,6 +30,8 @@ export interface SimControl {
 }
 
 export interface SimWindow {
+  /** The folder a file manager shows. */
+  folder?: string;
   app: string;
   title: string;
   url?: string;
@@ -115,6 +117,7 @@ export class SimDesktop implements OSDriver {
       windowTitle: this.front.title,
       processName: this.front.app,
       activeUrl: this.front.url,
+      folder: this.front.folder,
       isForeground: !this.chuteInFront,
       windowBounds: { x: 0, y: 0, width: 1470, height: 956 },
       accessibilityDenied: this.accessibilityDenied || undefined,

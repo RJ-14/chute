@@ -16,6 +16,8 @@ export interface Places {
   resolve: (file: string) => string;
 }
 
+/** Where going into a folder changes what the next action is about, without another window. */
+export const showsFolder = (s: Pick<A11ySnapshot, 'processName' | 'windowTitle' | 'folder'>): boolean => Boolean(s.folder) || FILE_MANAGER.test(s.processName);
 const FILE_MANAGER = /^(finder|explorer|nautilus|org\.gnome\.nautilus|dolphin|thunar|nemo|pcmanfm)(\.exe)?$/i;
 const TERMINAL = /^(windowsterminal|wt|openconsole|conhost|cmd|command prompt|powershell|powershell_ise|pwsh|windows powershell|terminal|iterm2?|warp|ghostty|kitty|alacritty|wezterm(-gui)?|hyper|tabby|mintty|konsole|gnome-terminal(-server)?|kgx|ptyxis|xterm|xfce4-terminal|tilix|terminator|putty)(\.exe)?$/i;
 /** Windows' "Run" window starts programs too. */
@@ -47,7 +49,16 @@ const feature = (id: string, name?: string): Need => ({ kind: 'feature', id, ...
 const device = (id: string): Need => ({ kind: 'device', id });
 
 /** The folder a window of the file manager, or a window to open or save, shows. */
+const byName = (name: string, home: string): { path?: string; name?: string } => {
+  const whole = name.match(FULL_PATH);
+  if (whole) return { path: whole[1].trim() };
+  const usual = KNOWN[name.trim().toLowerCase()];
+  return usual ? { path: path.join(home, usual) } : name.trim() ? { name: name.trim() } : {};
+};
+
 export function folderOf(screen: A11ySnapshot, home: string): { path?: string; name?: string } {
+  // Places such as "This PC" have no path but a code.
+  if (screen.folder && !screen.folder.startsWith('::')) return byName(screen.folder, home);
   for (const n of screen.nodes) {
     if (n.role !== 'Edit' && n.role !== 'ComboBox' && n.role !== 'ToolBar' && n.role !== 'Pane') continue;
     for (const text of [n.value, n.name]) {
@@ -56,10 +67,7 @@ export function folderOf(screen: A11ySnapshot, home: string): { path?: string; n
     }
   }
   const title = screen.windowTitle.replace(/\s+[-–—]\s+(file explorer|verkenner|explorer|finder|explorateur.*|dateien)$/i, '').replace(/\s+and \d+ more tabs?$/i, '').trim();
-  const whole = title.match(FULL_PATH);
-  if (whole) return { path: whole[1] };
-  const usual = KNOWN[title.toLowerCase()];
-  return usual ? { path: path.join(home, usual) } : title ? { name: title } : {};
+  return byName(title, home);
 }
 
 const labelOf = (action: ComputerAction, screen: A11ySnapshot): string =>

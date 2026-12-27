@@ -110,7 +110,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
       )}
 
       <div className="no-drag flex shrink-0 items-center gap-1">
-        {god && !settings.dryRun && (
+        {god && (
           <button type="button" className="btn-quiet text-rose-300" title={`Chute asks nothing, ${godWords(god)}. Click to turn it off.`} onClick={() => void setGodMode('off')}>
             God mode
           </button>

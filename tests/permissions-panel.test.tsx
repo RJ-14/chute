@@ -59,7 +59,8 @@ describe('levels', () => {
     await click('Turn on for an hour');
     expect(api.setGodMode).toHaveBeenCalledWith('hour');
     expect(screen.getByRole('button', { name: /^Level: God mode, until .*40/ })).toBeInTheDocument();
-    await act(async () => useChuteStore.setState({ expandedPanel: 'none' }));
+    // Also when it only shows what it would do.
+    await act(async () => useChuteStore.setState((s) => ({ expandedPanel: 'none', settings: { ...s.settings, dryRun: true } })));
     await click('God mode');
     expect(api.setGodMode).toHaveBeenLastCalledWith('off');
     expect(screen.queryByRole('button', { name: 'God mode' })).toBeNull();
