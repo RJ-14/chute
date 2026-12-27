@@ -109,7 +109,7 @@ export interface A11yNode {
   value?: string;
   bounds: BoundingBox;
   focused?: boolean;
-  /** Only for check boxes. */
+  /** Only for check boxes and radio buttons. */
   checked?: boolean;
   enabled?: boolean;
 }

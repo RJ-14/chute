@@ -1,6 +1,6 @@
 import { NativeWorkerClient } from '../os/workerClient';
 import { helperCommand } from '../os/helperCommand';
-import { RunTool, runTool } from '../os/linux';
+import { isWayland, RunTool, runTool } from '../os/linux';
 
 export const CLEAR_AFTER = 30_000;
 
@@ -14,7 +14,7 @@ export class SecretClipboard {
     private platform: NodeJS.Platform = process.platform,
     private worker: Pick<NativeWorkerClient, 'send' | 'ensure' | 'dispose'> = new NativeWorkerClient('Vault', () => helperCommand(platform), 25_000),
     private run: RunTool = runTool,
-    private wayland = process.env.XDG_SESSION_TYPE === 'wayland',
+    private wayland = isWayland(),
   ) {}
 
   /** The Windows helper needs a few seconds to start. */

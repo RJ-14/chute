@@ -58,7 +58,9 @@ typed = []
 
 def type_key(*args, text=None):
     typed.append(args)
-    if text and Node.focus:
+    if text and lost.get(text, 0) > 0:
+        lost[text] -= 1
+    elif text and Node.focus:
         Node.focus.text += text
         if after[0] and len(Node.focus.text) == after[0]:
             Node.active = "8"
@@ -66,6 +68,7 @@ def type_key(*args, text=None):
 
 
 after = [0]
+lost = {}
 h.type_key = type_key
 A = "https://a.example/login"
 out = {}
@@ -76,6 +79,13 @@ secret = next(f["ref"] for f in seen["fields"] if f["kind"] == "password")
 want = {"app": "chrome", "publisher": "system", "top": A, "frame": A}
 fill = lambda **k: h.fill_secret({**{"ref": secret, "text": "pä$s w", "expect": want, "password": True, "enter": True}, **k})
 out["all"] = [fill(), Node.focus.text, typed[-1][-1]]
+desk(Node("document web", "", A, form()))
+lost["ä"] = 2
+out["lost letter"] = [fill(), Node.focus.text, typed[-1][-1]]
+desk(Node("document web", "", A, form()))
+lost["w"] = 1
+typed.clear()
+out["incomplete"] = [fill(), any(t[-1] == "Return" for t in typed)]
 desk(Node("document web", "", A, form()))
 after[0] = 3
 out["window opened"] = [fill(), Node.focus.text]

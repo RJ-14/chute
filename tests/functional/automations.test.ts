@@ -90,7 +90,7 @@ describe('what it says beforehand', () => {
   it('refuses what cannot work here', async () => {
     const on = (trigger: object) => ({ ...idle, trigger }) as never;
     const linux = await startAutomations({ platform: 'linux' });
-    await expect(linux.service.propose(on({ kind: 'system', event: 'locked' }), 'user')).rejects.toThrow('Linux does not tell Chute when the screen is locked or unlocked.');
+    await expect(linux.service.propose(on({ kind: 'system', event: 'locked' }), 'user')).rejects.toThrow('This Linux desktop does not tell Chute when the screen is locked or unlocked.');
     await expect(linux.service.propose(on({ kind: 'file', folder: '/no/such/folder' }), 'user')).rejects.toThrow('There is no folder /no/such/folder.');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chute-f-'));
     expect((await linux.service.propose(on({ kind: 'file', folder: dir }), 'user')).proposal!.notes).toEqual([`The folder is ${dir}.`]);

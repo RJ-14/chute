@@ -178,6 +178,10 @@ var wokenPids = Set<pid_t>()
 func wakeAccessibility(_ app: AXUIElement, _ pid: pid_t) {
     guard wokenPids.insert(pid).inserted else { return }
     AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    // Only Electron knows that one. Browsers show their pages after this one, also when they answer with an error.
+    if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, browserTeams[id] != nil, !ownEngine.contains(id) {
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    }
 }
 
 struct Found { var node: JSON; var rank: Int; var order: Int }
@@ -197,6 +201,37 @@ func firstText(under el: AXUIElement, depth: Int = 0) -> String {
 
 func focusedWindow(_ app: AXUIElement) -> AXUIElement? {
     element(app, kAXFocusedWindowAttribute) ?? element(app, kAXMainWindowAttribute) ?? (attr(app, kAXWindowsAttribute) as? [AXUIElement])?.first
+}
+
+/// The folder that Finder, or a window to open or save, shows, and which of those two windows it is. A title only gives a name, and many folders share one.
+func shownFolder(_ win: AXUIElement, title: String, finder: Bool) -> (folder: String, panel: String)? {
+    var root = win
+    var kind = (attr(win, "AXIdentifier") as? String) ?? ""
+    if let sheet = (attr(win, kAXChildrenAttribute) as? [AXUIElement])?.first(where: { (attr($0, kAXRoleAttribute) as? String) == "AXSheet" }) {
+        root = sheet
+        kind = (attr(sheet, "AXIdentifier") as? String) ?? ""
+    }
+    let panel = ["save-panel": "Save", "open-panel": "Open"][kind] ?? ""
+    guard finder || !panel.isEmpty else { return nil }
+    var name = panel.isEmpty ? title : "", parents: [String] = []
+    var queue = [root], head = 0
+    let start = CFAbsoluteTimeGetCurrent()
+    while head < queue.count, head < 1500, CFAbsoluteTimeGetCurrent() - start < 0.2 {
+        let el = queue[head]
+        head += 1
+        guard let info = read(el) else { continue }
+        if !panel.isEmpty, info.role == "AXPopUpButton", (attr(el, "AXIdentifier") as? String) == "where popup" { name = info.value }
+        // Finder names a file by number; the system knows where it is.
+        if info.url.hasPrefix("file:"), let file = (NSURL(string: info.url)?.filePathURL)?.standardizedFileURL {
+            let parent = file.deletingLastPathComponent().path
+            if !parents.contains(parent) { parents.append(parent) }
+        }
+        queue += info.children.prefix(200)
+    }
+    // Columns and unfolded folders show more than one. The name belongs to the one that is open.
+    let named = parents.filter { ($0 as NSString).lastPathComponent == name }
+    let path = named.count == 1 ? named[0] : parents.count == 1 ? parents[0] : ""
+    return (path.isEmpty && !panel.isEmpty ? name : path, panel)
 }
 
 func inspect(_ c: JSON) throws -> JSON {
@@ -224,6 +259,11 @@ func inspect(_ c: JSON) throws -> JSON {
     if let win = focusedWindow(app), let info = read(win) {
         if !info.title.isEmpty { out["windowTitle"] = info.title }
         if let f = info.frame { out["windowBounds"] = rectJSON(f); clip = f }
+        if let shown = shownFolder(win, title: info.title, finder: target.app.bundleIdentifier == "com.apple.finder") {
+            out["folder"] = shown.folder
+            // As on other systems, where this is a window of its own.
+            if !shown.panel.isEmpty { out["windowTitle"] = shown.panel }
+        }
         queue.append((win, 0))
         // A file or template chooser can be a separate window or a sheet of this one; both end up in the walk.
     }
@@ -234,9 +274,12 @@ func inspect(_ c: JSON) throws -> JSON {
 
     var found: [Found] = []
     var visited = 0, head = 0, truncated = false
+    var seen = Set<AXUIElement>()
     while head < queue.count {
         if visited >= 2500 || found.count >= limit * 3 || CFAbsoluteTimeGetCurrent() - start > budget { truncated = true; break }
-        let (el, depth) = queue[head]; head += 1; visited += 1
+        let (el, depth) = queue[head]; head += 1
+        guard seen.insert(el).inserted else { continue }
+        visited += 1
         guard let info = read(el) else { continue }
         if info.role == "AXWebArea", out["activeUrl"] == nil, !info.url.isEmpty { out["activeUrl"] = info.url }
         if depth > 0, let f = info.frame, f.width > 4, f.height > 4, clip.map({ $0.intersects(f) }) ?? true {
@@ -250,10 +293,10 @@ func inspect(_ c: JSON) throws -> JSON {
             if !role.isEmpty, !name.isEmpty, role != "Image" || !info.label.isEmpty {
                 let canAct = interactive.contains(role)
                 var node: JSON = ["role": role, "name": String(name.prefix(120)), "bounds": rectJSON(f), "enabled": info.enabled, "focused": info.focused]
-                if role == "Edit" || role == "ComboBox" || role == "CheckBox" || role == "RadioButton" || role == "Slider", !info.value.isEmpty {
+                if role == "Edit" || role == "ComboBox" || role == "Slider", !info.value.isEmpty {
                     node["value"] = String(info.value.prefix(80))
                 }
-                if role == "CheckBox" { node["checked"] = info.value == "1" }
+                if role == "CheckBox" || role == "RadioButton" { node["checked"] = info.value == "1" }
                 found.append(Found(node: node, rank: info.focused ? 0 : (canAct && info.enabled ? 1 : 2), order: found.count))
             }
         }
@@ -481,8 +524,11 @@ func drag(_ c: JSON) throws {
 /// The makers' team numbers, as in their Developer ID signatures.
 let browserTeams = [
     "com.google.Chrome": "EQHXZ8M8AV", "com.microsoft.edgemac": "UBF8T346G9", "org.mozilla.firefox": "43AQ936H96",
-    "com.brave.Browser": "KL8N8XSYF4", "com.operasoftware.Opera": "A2P9LX4JPN", "com.vivaldi.Vivaldi": "4XF3XNRN6Y", "com.apple.Safari": "Apple",
+    "com.brave.Browser": "KL8N8XSYF4", "com.operasoftware.Opera": "A2P9LX4JPN",
+    "com.operasoftware.OperaGX": "A2P9LX4JPN", "com.vivaldi.Vivaldi": "4XF3XNRN6Y", "com.apple.Safari": "Apple",
 ]
+/// Not made from Chromium: these always show their pages.
+let ownEngine: Set<String> = ["org.mozilla.firefox", "com.apple.Safari"]
 
 /// The identifier and maker in a valid signature; both empty without one.
 func signature(of pid: pid_t) -> (id: String, maker: String) {
@@ -537,13 +583,15 @@ func placeInFront() throws -> Place? {
     var head = 0
     var all: [SecretField] = []
     var tops: [String] = []
+    // Opera lists its page in two places; a password field seen twice would look like a form for a new password.
+    var seen = Set<AXUIElement>()
     let start = CFAbsoluteTimeGetCurrent()
     while head < queue.count {
         // Half a page is no answer: the part that was not read could say something else.
         if head > 8000 || CFAbsoluteTimeGetCurrent() - start > 2.5 { throw HelperError(message: "The window is too large to look through") }
         var at = queue[head]
         head += 1
-        guard let info = read(at.el) else { continue }
+        guard seen.insert(at.el).inserted, let info = read(at.el) else { continue }
         if place.browser, info.role == "AXWebArea" {
             if at.top.isEmpty {
                 at.top = info.url.isEmpty ? "unknown:" : info.url
@@ -672,6 +720,7 @@ func appAlias(_ name: String) -> String {
     case "brave": return "Brave Browser"
     case "vscode", "vs code", "code": return "Visual Studio Code"
     case "logic": return "Logic Pro"
+    case "file explorer", "explorer", "files": return "Finder"
     default: return name
     }
 }

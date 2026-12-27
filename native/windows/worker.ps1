@@ -194,6 +194,7 @@ public static class ChuteWorker {
     c.Add(AutomationElement.BoundingRectangleProperty); c.Add(AutomationElement.IsEnabledProperty);
     c.Add(AutomationElement.HasKeyboardFocusProperty); c.Add(AutomationElement.IsOffscreenProperty);
     c.Add(AutomationElement.IsPasswordProperty); c.Add(ValuePattern.ValueProperty); c.Add(TogglePattern.ToggleStateProperty);
+    c.Add(SelectionItemPattern.IsSelectedProperty); c.Add(RangeValuePattern.ValueProperty);
     return c;
   }
   static string RoleOf(AutomationElement e) {
@@ -300,8 +301,10 @@ public static class ChuteWorker {
                 { "role", role == "SplitButton" ? "Button" : role }, { "name", Cut(name, 120) }, { "bounds", Rect(r.X, r.Y, r.Width, r.Height) },
                 { "enabled", info.IsEnabled }, { "focused", info.HasKeyboardFocus }
               };
+              if (role == "Slider") { object at = e.GetCachedPropertyValue(RangeValuePattern.ValueProperty, true); if (at is double) value = ((double)at).ToString(System.Globalization.CultureInfo.InvariantCulture); }
               if (value.Length > 0) node["value"] = Cut(value, 80);
               if (role == "CheckBox") { object on = e.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true); if (on is ToggleState) node["checked"] = (ToggleState)on == ToggleState.On; }
+              if (role == "RadioButton") { object on = e.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true); if (on is bool) node["checked"] = on; }
               found.Add(new Found { Node = node, Order = found.Count, Rank = info.HasKeyboardFocus ? 0 : acts && info.IsEnabled ? 1 : 2 });
             }
             queue.Enqueue(new Step(e, item.Depth + 1, item.InPage || role == "Document"));
@@ -706,7 +709,7 @@ public static class ChuteWorker {
   }
   static readonly Dictionary<string, string> Alias = new Dictionary<string, string> {
     { "google chrome", "chrome" }, { "microsoft edge", "msedge" }, { "edge", "msedge" }, { "visual studio code", "code" }, { "vscode", "code" },
-    { "vs code", "code" }, { "file explorer", "explorer" }, { "finder", "explorer" }, { "word", "winword" }, { "microsoft word", "winword" },
+    { "vs code", "code" }, { "file explorer", "explorer" }, { "finder", "explorer" }, { "files", "explorer" }, { "word", "winword" }, { "microsoft word", "winword" },
     { "microsoft excel", "excel" }, { "powerpoint", "powerpnt" }, { "terminal", "windowsterminal" }, { "calculator", "calc" }
   };
   static Win Match(string app, string title) {
@@ -754,7 +757,8 @@ public static class ChuteWorker {
   static void OpenUrl(Obj c) {
     string url = Str(c, "url"), browser = Str(c, "browser").ToLowerInvariant();
     if (!Regex.IsMatch(url, "^(https?|mailto):[^\"\\s]+$", RegexOptions.IgnoreCase)) throw new Exception("Refused URL");
-    string exe = browser.Contains("chrome") ? "chrome" : browser.Contains("edge") ? "msedge" : browser.Contains("firefox") ? "firefox" : browser.Contains("brave") ? "brave" : null;
+    string exe = browser.Contains("chrome") ? "chrome" : browser.Contains("edge") ? "msedge" : browser.Contains("firefox") ? "firefox" : browser.Contains("brave") ? "brave"
+      : browser.Contains("opera") ? "opera" : browser.Contains("vivaldi") ? "vivaldi" : null;
     if (exe != null) { try { Process.Start(new ProcessStartInfo(exe, "\"" + url + "\"") { UseShellExecute = true }); return; } catch { } }
     Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
   }
