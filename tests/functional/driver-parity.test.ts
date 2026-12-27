@@ -90,6 +90,8 @@ describe('Driver parity', () => {
     expect(out).toMatchObject({
       plain: { app: { id: 'chrome', publisher: 'system', browser: true }, page: { top: 'https://a.example/login', frame: 'https://a.example/login' } },
       all: [{ typed: 'all' }, 'pä$s w', 'Return'],
+      'lost letter': [{ typed: 'all' }, 'pä$s w', 'Return'],
+      incomplete: [{ typed: 'stopped' }, false],
       'window opened': [{ typed: 'stopped' }, 'pä$'],
       'other page': [{ typed: 'stopped' }, null],
       frame: { top: 'https://a.example/login', frame: 'https://f.example/' },

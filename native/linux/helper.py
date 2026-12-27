@@ -603,6 +603,23 @@ def type_key(*args, text=None):
     return subprocess.run(["xdotool", *args], input=text, encoding="utf-8", capture_output=True, timeout=3, env=UTF8).returncode == 0
 
 
+def length_of(node):
+    try:
+        return Atspi.Text.get_character_count(node)
+    except Exception:  # noqa: BLE001 - does not tell
+        return 0
+
+
+def arrives(node, count):
+    """Whether the field gets this long, in the time a slow browser needs."""
+    end = time.monotonic() + 0.5
+    while length_of(node) < count:
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.02)
+    return True
+
+
 def fill_secret(cmd):
     """Types without the clipboard, and stops at the first character that would go somewhere else."""
     stopped = {"typed": "stopped"}
@@ -640,12 +657,25 @@ def fill_secret(cmd):
                 time.sleep(0.02)
         if not field["empty"]:
             type_key("key", "--clearmodifiers", "ctrl+a")
-        # A letter that is not on the keyboard gets a key first; a browser needs a moment to notice.
-        for ch in text:
-            if not still() or not type_key("type", "--clearmodifiers", "--delay", "12" if ch.isascii() else "40", "--file", "-", text=ch):
+
+        def put(ch):
+            return still() and type_key("type", "--clearmodifiers", "--delay", "12" if ch.isascii() else "40", "--file", "-", text=ch)
+
+        # A letter that is not on the keyboard gets a key for a moment. A browser that looks too late misses it.
+        for i, ch in enumerate(text):
+            counts = not ch.isascii() and i > 0 and not cmd.get("moves") and arrives(node, i)
+            if not put(ch):
                 return stopped
+            for _again in range(3):
+                if not counts or arrives(node, i + 1):
+                    break
+                if not put(ch):
+                    return stopped
             if cmd.get("moves"):
                 time.sleep(0.06)
+        # Never send a part of it: a wrong password counts as a try. A field that tells no length has to be believed.
+        if not cmd.get("moves") and not arrives(node, len(text)) and length_of(node) > 0:
+            return stopped
         if cmd.get("enter"):
             time.sleep(0.03)
             after = identify_here()
