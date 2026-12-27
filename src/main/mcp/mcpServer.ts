@@ -396,6 +396,8 @@ export class ChuteMcpServer {
       case 'chute_add_memory': {
         const content = String(args.content || '').trim();
         if (!content) throw new Error('content is required');
+        const no = this.orchestrator.rules.permissions.forbids({ kind: 'feature', id: 'memory' });
+        if (no) throw new Error(`Not allowed: ${no}`);
         const mem = this.store.addMemory(
           content,
           (args.category as MemoryCategory) || 'fact',

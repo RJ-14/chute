@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Service } from '../../shared/network';
 import { isPrivate, Lan, pickLan } from './addresses';
@@ -14,6 +15,12 @@ export interface Surroundings {
   isPublic: boolean;
   /** Shared folders and printers in use already, with the computer they are on. */
   inUse: Array<{ host: string; service: Service }>;
+}
+
+/** A network is recognized by the hardware of its router: names and addresses are the same in many networks. */
+export function networkId({ lan, neighbours }: Pick<Surroundings, 'lan' | 'neighbours'>): string | undefined {
+  const router = lan?.gateway && neighbours[lan.gateway];
+  return router ? crypto.createHash('sha256').update(`net ${router}`).digest('hex').slice(0, 12) : undefined;
 }
 
 const run = (file: string, args: string[]) => new Promise<string>((resolve) => execFile(file, args, { timeout: 12_000, windowsHide: true, maxBuffer: 4e6, env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (_e, out) => resolve(String(out ?? ''))));
@@ -74,13 +81,14 @@ export const sharesFrom = (mounts: string, opened: string[] = [], at = ''): InUs
   }),
 ];
 
+/** The ways out of a Mac, also those behind a VPN: "default  192.168.1.1  UGScIg  en0". */
+export const macRoutes = (table: string): Array<{ name: string; gateway: string }> =>
+  [...table.matchAll(/^default\s+(\d+\.\d+\.\d+\.\d+)\s+\S+\s+(.*)$/gm)].map((m) => ({ gateway: m[1], name: m[2].split(/\s+/).find((w) => /^[a-z]+\d+$/.test(w)) ?? '' }));
+
 async function mac(): Promise<Surroundings> {
-  const [route, arp, mounted, printers] = await Promise.all([run('/sbin/route', ['-n', 'get', 'default']), run('/usr/sbin/arp', ['-an']), run('/sbin/mount', []), run('/usr/bin/lpstat', ['-v'])]);
-  const [name, gateway] = [route.match(/interface: (\S+)/)?.[1] ?? '', route.match(/gateway: (\S+)/)?.[1] ?? ''];
-  // With a VPN on, the default road is the VPN; the card itself is still there.
-  const others = ['en0', 'en1', 'en2', 'en3', 'en4', 'en5'].map((n) => ({ name: n, gateway: '' }));
+  const [routes, arp, mounted, printers] = await Promise.all([run('/usr/sbin/netstat', ['-rn', '-f', 'inet']), run('/usr/sbin/arp', ['-an']), run('/sbin/mount', []), run('/usr/bin/lpstat', ['-v'])]);
   return {
-    lan: pickLan([{ name, gateway }, ...others]),
+    lan: pickLan(macRoutes(routes)),
     neighbours: Object.fromEntries([...arp.matchAll(/\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-f:]+)/gi)].flatMap((m) => (hardware(m[2]) ? [[m[1], hardware(m[2])!]] : []))),
     isPublic: false,
     inUse: [...[...mounted.matchAll(/^\/\/(?:[^@/]*@)?([^/]+)\/(\S+) on (.+) \(smbfs/gm)].map((m) => shared(m[1], decodeURIComponent(m[2]), m[3])), ...printersFrom(printers)],

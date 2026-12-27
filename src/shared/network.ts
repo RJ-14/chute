@@ -17,7 +17,11 @@ export interface NetworkDevice {
   name: string;
   given?: string;
   kind: DeviceKind;
+  /** Empty when another device has the address now. */
   address: string;
+  /** Hardware address and name on the network, once known. */
+  mac?: string;
+  host?: string;
   services: Service[];
   firstSeen: number;
   lastSeen: number;
@@ -58,7 +62,7 @@ export function devicesFor(prompt: string, devices: NetworkDevice[], most = 5): 
   const said = new Set(words(prompt));
   const score = (d: NetworkDevice) => {
     const name = words(callIt(d)).filter((w) => w.length > 2);
-    if (prompt.includes(d.address)) return 3;
+    if (d.address && prompt.includes(d.address)) return 3;
     if (name.length > 0 && name.every((w) => said.has(w))) return 3;
     return [d.kind, ...d.services.map((s) => s.kind)].some((k) => SAID[k]?.test(prompt)) ? 1 : 0;
   };

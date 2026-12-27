@@ -17,16 +17,53 @@ const expand = (raw: string): string => {
   return text.replace(/%([^%\s]+)%/g, (all, name: string) => process.env[name] ?? process.env[name.toUpperCase()] ?? all);
 };
 
+/** Names under which this computer reaches itself. */
+const itself = (host: string): boolean => {
+  const h = host.toLowerCase().replace(/@.*$/, '');
+  if (['localhost', '.', '0--1.ipv6-literal.net', '::1'].includes(h) || h.startsWith('127.')) return true;
+  const own = os.hostname().toLowerCase();
+  return h === own || h.startsWith(`${own}.`) || Object.values(os.networkInterfaces()).some((cards) => cards?.some((c) => c.address.toLowerCase() === h || `${c.address.toLowerCase().replace(/%.*$/, '').replace(/:/g, '-')}.ipv6-literal.net` === h));
+};
+/** A share of this computer is a folder on its own disk: the folder, or undefined when Chute cannot tell which one. */
+export function ownShare(where: string): { local?: string } | undefined {
+  const m = where.match(/^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)([\\/].*)?$/);
+  if (!m) return undefined;
+  const [, host, share, rest = ''] = m;
+  // Linux inside Windows shows the disks of Windows under /mnt.
+  if (/^(wsl\$|wsl\.localhost)$/i.test(host)) {
+    const disk = rest.match(/^[\\/]+mnt[\\/]+([a-z])(?=[\\/]|$)(.*)$/i);
+    return disk ? { local: `${disk[1].toUpperCase()}:\\${disk[2].replace(/^[\\/]+/, '')}` } : undefined;
+  }
+  if (!itself(host)) return undefined;
+  if (/^[a-z]\$$/i.test(share)) return { local: `${share[0].toUpperCase()}:\\${rest.replace(/^[\\/]+/, '')}` };
+  if (/^admin\$$/i.test(share) && process.env.SystemRoot) return { local: path.win32.join(process.env.SystemRoot, rest) };
+  return {};
+}
+
+/** The name a document gets in Chute's own folder. */
+export function documentName(filename: string, format?: string): string {
+  const ext = format || path.extname(filename).replace('.', '') || 'md';
+  const base = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
+  return base.endsWith(`.${ext}`) ? base : `${base}.${ext}`;
+}
+
 /** Where a path really leads: "..", links and short Windows names followed. What does not exist yet is judged by the folder it will be in. */
-export function realPath(raw: string): string {
+export function realPath(raw: string, again = true): string {
   // Windows also knows \\?\C:\x and \\.\C:\x for C:\x.
-  let rest = path.resolve(expand(raw).replace(/^\\\\[?.]\\(?:UNC\\)?/i, (all) => (/unc/i.test(all) ? '\\\\' : '')));
+  const plain = expand(raw).replace(/^[\\/]{2}[?.][\\/](?:UNC[\\/])?/i, (all) => (/unc/i.test(all) ? '\\\\' : ''));
+  // ".." is taken out first, or it could hide which share it is.
+  const share = /^[\\/]{2}[^\\/]/.test(plain) && process.platform === 'win32' ? path.win32.normalize(plain) : plain;
+  const local = again ? ownShare(share)?.local : undefined;
+  let rest = path.resolve(local ?? share);
   // Another computer that does not answer would hold up everything, and its links cannot be followed from here anyway.
   if (/^[\\/]{2}/.test(rest)) return rest;
   const missing: string[] = [];
   for (;;) {
     try {
-      return path.join(fs.realpathSync.native(rest), ...missing);
+      const real = path.join(fs.realpathSync.native(rest), ...missing);
+      // A drive letter can stand for a share of this computer.
+      const onDisk = again ? ownShare(real)?.local : undefined;
+      return onDisk ? realPath(onDisk, false) : real;
     } catch {
       const up = path.dirname(rest);
       if (up === rest) return path.join(rest, ...missing);

@@ -31,8 +31,9 @@ import { bonjour, Finding, upnp } from '../../src/main/network/listen';
 import { look } from '../../src/main/network/look';
 import { FromScanner, ToScanner } from '../../src/main/network/process';
 import { addFindings, NetworkService } from '../../src/main/network/service';
-import { Surroundings } from '../../src/main/network/system';
+import { macRoutes, networkId, Surroundings } from '../../src/main/network/system';
 import { hostsOf } from '../../src/main/permissions/needs';
+import { Permissions } from '../../src/main/permissions/permissions';
 import { resetWireMemory } from '../../src/main/ai/wire';
 import { ALWAYS } from '../../src/shared/approval';
 import { SimDesktop, startSim } from './simDesktop';
@@ -62,8 +63,8 @@ describe('listening', () => {
     s.emit('message', reply(record('Far._http._tcp.local', 33, srv(80, 'far.local'))), { address: '10.0.0.9' });
     await done;
     expect(found).toEqual([
-      { address: '192.168.1.5', name: 'tower', services: [{ kind: 'files', name: 'Shared folders', port: 445, path: '\\\\192.168.1.5' }] },
-      { address: '192.168.1.6', name: 'Evil', services: [{ kind: 'web', name: 'Evil', port: 80, url: 'http://192.168.1.6/' }] },
+      { address: '192.168.1.5', name: 'tower', host: 'tower', services: [{ kind: 'files', name: 'Shared folders', port: 445, path: '\\\\192.168.1.5' }] },
+      { address: '192.168.1.6', name: 'Evil', host: 'evil', services: [{ kind: 'web', name: 'Evil', port: 80, url: 'http://192.168.1.6/' }] },
     ]);
   });
 
@@ -123,7 +124,7 @@ describe('the list', () => {
       scanner: () => {
         const e = new EventEmitter();
         const say = (m: FromScanner) => e.emit('message', m);
-        return Object.assign(e, { kill: () => {}, postMessage: (m: ToScanner) => { asked.push(m.do); setTimeout(() => { say({ is: 'where', here }); if (m.do !== 'where') for (const finding of finds) say({ is: 'found', finding }); say({ is: 'done' }); }); } }) as never;
+        return Object.assign(e, { kill: () => {}, postMessage: (m: ToScanner) => { asked.push(m.do); setTimeout(() => { say({ is: 'where', here }); if ('on' in m && m.on === networkId(here)) for (const finding of finds) say({ is: 'found', finding }); say({ is: 'done' }); }); } }) as never;
       },
     });
     return { n, store };
@@ -160,7 +161,7 @@ describe('the list', () => {
     asked = [];
     await n.listen();
     expect(n.state().here).toMatchObject({ allowed: undefined, devices: [] });
-    expect(n.at('192.168.1.5')).toBeUndefined();
+    expect(n.at('192.168.1.5')).toEqual([]);
     expect(n.state().earlier).toMatchObject([{ label: 'Home', devices: 1 }]);
     n.end();
   });
@@ -181,7 +182,7 @@ describe('the list', () => {
     finds = [{ address: '192.168.1.10', name: 'Printer', services: [] }];
     await n.listen();
     expect(appeared).toEqual(['Printer']);
-    expect(n.at('family-storage.local')).toEqual({ id: `net:${id}`, name: 'Family storage' });
+    expect(n.at('family-storage.local')).toEqual([{ id: `net:${id}`, name: 'Family storage' }]);
     expect(n.forTask('Put it on the NAS', () => true)).toEqual(['Family storage (storage, 192.168.1.5): Shared folders at \\\\192.168.1.5']);
     expect(n.forTask('Put it on the NAS', () => false)).toEqual([]);
     await n.handle({ do: 'on', on: false });
@@ -196,6 +197,63 @@ describe('the list', () => {
     const moved = addFindings(known.devices, [{ ...nas, address: '192.168.1.77', mac: '001122334455' }], 3);
     expect(moved.devices).toMatchObject([{ address: '192.168.1.77', firstSeen: 1, lastSeen: 3 }]);
     expect(addFindings([], [{ address: '192.168.1.1', services: [{ kind: 'web', name: 'x' }] }], 1, '192.168.1.1').devices[0].kind).toBe('router');
+  });
+});
+
+describe('which network and which device', () => {
+  const f = (address: string, name: string, mac?: string, host?: string): Finding & { mac?: string } => ({ address, name, services: [{ kind: 'web', name: 'Page', port: 80, url: `http://${address}/` }], ...(mac && { mac }), ...(host && { host }) });
+  const [camMac, nasMac] = ['001122334455', 'aaaaaaaaaaaa'];
+
+  it('recognizes no network before its router is known, and finds the router of a Mac behind a VPN', () => {
+    const lan = { address: '192.168.1.20', bits: 24, gateway: '192.168.1.1' };
+    expect([networkId({ lan, neighbours: {} }), networkId({ lan: { address: '192.168.1.20', bits: 24 }, neighbours: { '192.168.1.1': camMac } }), networkId({ lan: undefined, neighbours: {} })]).toEqual([undefined, undefined, undefined]);
+    expect(networkId({ lan, neighbours: { '192.168.1.1': camMac } })).not.toBe(networkId({ lan, neighbours: { '192.168.1.1': nasMac } }));
+    expect(macRoutes('Destination  Gateway  Flags  Netif Expire\ndefault            10.8.0.1           UGScg                utun4\ndefault            192.168.1.1        UGScIg                 en0\ndefault            link#14            UCSI            bridge100      !\n127                127.0.0.1          UCS                   lo0\n'))
+      .toEqual([{ gateway: '10.8.0.1', name: 'utun4' }, { gateway: '192.168.1.1', name: 'en0' }]);
+  });
+
+  it('a device keeps its id, so a rule about it stays, and is one device with and without its hardware address', () => {
+    const first = addFindings([], [f('192.168.1.5', 'Camera')], 1).devices;
+    const known = addFindings(first, [f('192.168.1.5', 'Camera', camMac)], 2);
+    expect(known.devices).toMatchObject([{ id: first[0].id, mac: camMac }]);
+    for (const [later, address] of [[f('192.168.1.5', 'Camera'), '192.168.1.5'], [f('192.168.1.9', 'Camera', camMac), '192.168.1.9']] as const) {
+      const next = addFindings(known.devices, [later], 3);
+      expect([next.fresh.length, next.devices.map((d) => [d.id, d.address, d.services[0].url])]).toEqual([0, [[first[0].id, address, `http://${address}/`]]]);
+    }
+    // It moved, and only its new address was seen at first.
+    const twice = addFindings(known.devices, [f('192.168.1.9', 'Camera')], 3);
+    expect(twice.devices).toHaveLength(2);
+    const once = addFindings(twice.devices, [f('192.168.1.9', 'Camera', camMac)], 4);
+    expect([once.devices.map((d) => d.id), once.same]).toEqual([[first[0].id], [[twice.fresh[0].id, first[0].id]]]);
+  });
+
+  it('an address belongs to one device at a time', () => {
+    const nas = addFindings([], [f('192.168.1.5', 'NAS', nasMac)], 1).devices;
+    const both = addFindings(nas, [f('192.168.1.5', 'Camera', camMac)], 2).devices;
+    expect(both.map((d) => [d.name, d.address, d.services[0].url])).toEqual([['NAS', '', undefined], ['Camera', '192.168.1.5', 'http://192.168.1.5/']]);
+  });
+
+  it('finds a device by every name it has on the network, also while looking around is off', async () => {
+    const store = new LocalStore(null);
+    await store.init();
+    const device = { id: 'abc', name: 'Family photos', host: 'diskstation', kind: 'files', address: '192.168.1.5', services: [], firstSeen: 1, lastSeen: 1 };
+    store.setSettingValue('network', { on: false, news: false, nets: { home: { label: 'Home', allowed: true, devices: [device] } } });
+    const n = new NetworkService({ store, changed: () => {}, appeared: () => {}, scanner: () => { throw new Error('not now'); } });
+    for (const name of ['192.168.1.5', 'diskstation', 'DISKSTATION.local', 'diskstation.fritz.box', 'family-photos.home.arpa', '[::ffff:192.168.1.5]', '[::ffff:c0a8:105]']) expect(n.at(name), name).toEqual([{ id: 'net:abc', name: 'Family photos' }]);
+    expect([n.at('other'), n.forTask('Put it on the NAS', () => true)]).toEqual([[], []]);
+    expect(hostsOf({ type: 'open_url', url: 'http://[::ffff:192.168.1.5]/' }, undefined)).toEqual(['192.168.1.5']);
+  });
+
+  it('two entries that are one device keep the strictest rule', async () => {
+    const store = new LocalStore(null);
+    await store.init();
+    const p = new Permissions(store);
+    p.save({ kind: 'device', target: 'net:new', answer: 'never', name: 'Camera' });
+    p.save({ kind: 'device', target: 'net:old', answer: 'yes', name: 'Camera' });
+    p.moved('net:new', 'net:old');
+    expect(p.list().filter((r) => r.kind === 'device')).toMatchObject([{ target: 'net:old', answer: 'never' }]);
+    p.moved('net:unknown', 'net:old');
+    expect(p.list().filter((r) => r.kind === 'device')).toHaveLength(1);
   });
 });
 
@@ -237,7 +295,7 @@ describe('devices and permissions', () => {
       },
     });
     const { permissions } = s.orchestrator.rules;
-    permissions.deviceAt = (h) => (h === '192.168.1.5' ? { id: 'net:abc', name: 'Tower' } : undefined);
+    permissions.deviceAt = (h) => (h === '192.168.1.5' ? [{ id: 'net:abc', name: 'Tower' }] : []);
     await s.orchestrator.runCommand({ prompt: 'Open the page of my NAS', mode: 'hybrid', dryRun: false });
     expect(asked).toEqual(['May Chute use Tower?']);
     expect(permissions.list()[0]).toMatchObject({ kind: 'device', target: 'net:abc', answer: 'yes', name: 'Tower' });

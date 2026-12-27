@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { atLevel, decideNeed, Level, Need, PermissionAnswer, PermissionRule, permissionSentence, Says, stricter, Topic } from '../src/shared/permissions';
+import { atLevel, decideNeed, Level, Need, PermissionAnswer, PermissionRule, permissionSentence, Says, Topic } from '../src/shared/permissions';
 
 const levels: Level[] = ['safe', 'sensible', 'leash', 'permissive', 'god'];
 const rule = (kind: PermissionRule['kind'], target: string, answer: PermissionAnswer): PermissionRule => ({ id: `${target}|${answer}`, kind, target, answer, createdAt: 0 });
@@ -73,9 +73,8 @@ describe('with rules', () => {
   });
 });
 
-it('reads as a sentence, and knows which level is stricter', () => {
+it('reads as a sentence', () => {
   expect([rule('file', 'C:\\Users\\me\\Tax', 'never'), rule('device', 'usb', 'never'), rule('feature', 'terminal', 'ask'), rule('file', '/x/Downloads', 'read')].map(permissionSentence)).toEqual([
     'It never touches Tax.', 'It never uses USB drives.', 'It asks before using a terminal.', 'It may only open Downloads.',
   ]);
-  expect([stricter('god', 'safe'), stricter('sensible', 'permissive')]).toEqual(['safe', 'sensible']);
 });

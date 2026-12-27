@@ -61,11 +61,27 @@ export function pickLan(routes: Array<{ name: string; gateway: string }>, cards 
   return undefined;
 }
 
+/** A host without brackets, and IPv4 that is written as IPv6 as IPv4. */
+export function plainHost(host: string): string {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '').replace(/\.$/, '');
+  const v4 = h.match(/^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/);
+  return v4 ? (v4[1] ?? toAddress(parseInt(v4[2], 16) * 65536 + parseInt(v4[3], 16))) : h;
+}
+const LOCAL_ENDING = /\.(local|lan|home|internal|home\.arpa|fritz\.box|localdomain)$/;
+/** "nas.fritz.box" and "nas.local" are both "nas". */
+export const bareHost = (host: string): string => plainHost(host).replace(LOCAL_ENDING, '');
+
+/** This computer itself, or something on its own network: nothing that a page on the internet should send Chute to. */
+export function isOwn(host: string): boolean {
+  const h = plainHost(host);
+  return isLocalHost(h) || h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::' || /^(127|0|169\.254)\./.test(h);
+}
+
 /** Whether a name or address in a link or path belongs to the local network. */
 export function isLocalHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  const h = plainHost(host);
   if (!h || h === 'localhost' || h.endsWith('.localhost') || h.startsWith('127.') || h === '::1' || h === 'wsl$') return false;
   if (isPrivate(h) || /^(fe80|f[cd][0-9a-f]{2}):/.test(h)) return true;
   if (/^[\d.]+$/.test(h) || h.includes(':')) return false;
-  return !h.includes('.') || /\.(local|lan|home|internal|home\.arpa|fritz\.box|localdomain)$/.test(h);
+  return !h.includes('.') || LOCAL_ENDING.test(h);
 }

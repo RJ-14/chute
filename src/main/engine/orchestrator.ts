@@ -24,7 +24,9 @@ import { OSDriver, ScreenFingerprint } from '../os/driver';
 import { AIProviderRegistry, ConversationTurn } from '../ai/providers';
 import { SkillManager } from '../skills/manager';
 import { McpClientManager } from '../mcp/mcpClient';
-import { showsFolder } from '../permissions/needs';
+import { isTerminal, lineAfter, showsFolder } from '../permissions/needs';
+import { documentName } from '../permissions/paths';
+import { isOwn, plainHost } from '../network/addresses';
 import type { Ruling } from '../permissions/permissions';
 import { atLevel, PermissionRule } from '../../shared/permissions';
 import { isOpenableDocument } from '../security/urls';
@@ -212,6 +214,8 @@ export class SessionOrchestrator {
   private ownUndo = this.undo;
   readonly rules: RuleBook;
   private programsLooking = 0;
+  /** What another program typed since its last Enter. */
+  private typedByPrograms = '';
 
   constructor(
     private store: LocalStore,
@@ -263,20 +267,33 @@ export class SessionOrchestrator {
   }
 
   private async fetchReadableUrl(rawUrl: string): Promise<string> {
-    const parsed = new URL(rawUrl);
+    let parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       throw new Error('fetch_url only supports http:// and https:// URLs');
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
-      const res = await fetch(parsed.toString(), {
-        headers: {
-          'User-Agent': 'Chute/0.2 (Computering Assistant)',
-          Accept: 'text/html,application/xhtml+xml,text/plain,application/json',
-        },
-        signal: controller.signal,
-      });
+      const get = () =>
+        fetch(parsed.toString(), {
+          headers: {
+            'User-Agent': 'Chute/0.2 (Computering Assistant)',
+            Accept: 'text/html,application/xhtml+xml,text/plain,application/json',
+          },
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+      let res = await get();
+      for (let hops = 0; res.status >= 300 && res.status < 400 && res.headers.get('location'); hops++) {
+        const next = new URL(res.headers.get('location')!, parsed);
+        if (hops >= 10) throw new Error('The page keeps sending Chute on to another address');
+        if (next.protocol !== 'https:' && next.protocol !== 'http:') throw new Error('The page leads to something that is not a web page');
+        // The user was asked about the first address, not about a device this page points at.
+        if (isOwn(next.hostname) && plainHost(next.hostname) !== plainHost(parsed.hostname)) throw new Error(`The page leads to ${next.hostname}, on this computer or its own network. Open that address itself if the user wants it`);
+        await res.body?.cancel();
+        parsed = next;
+        res = await get();
+      }
       if (!res.ok) {
         throw new Error(`HTTP ${res.status} fetching ${parsed.toString()}`);
       }
@@ -330,10 +347,7 @@ export class SessionOrchestrator {
     if (!fs.existsSync(baseDir)) {
       fs.mkdirSync(baseDir, { recursive: true });
     }
-    const ext = format || (path.extname(filename).replace('.', '') as 'md' | 'txt' | 'json') || 'md';
-    const rawBase = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
-    const finalName = rawBase.endsWith(`.${ext}`) ? rawBase : `${rawBase}.${ext}`;
-    const fullPath = path.join(baseDir, finalName);
+    const fullPath = path.join(baseDir, documentName(filename, format));
     const before = fs.existsSync(fullPath) ? fs.readFileSync(fullPath) : undefined;
     fs.writeFileSync(fullPath, content, 'utf8');
     this.undo.savedDocument(fullPath, before, content);
@@ -404,7 +418,7 @@ export class SessionOrchestrator {
       const action = resolveTarget(raw, screen);
       const verdict = this.rules.check(action, screen);
       if (verdict.answer === 'never') throw new Error(`Not allowed: ${verdict.reason}`);
-      const rulings = await this.rules.permissions.check(action, screen, { resolve: (f) => this.resolveDocumentPath(f) });
+      const rulings = await this.rules.permissions.check(action, screen, { typed: this.typedByPrograms, resolve: (f) => this.resolveDocumentPath(f) });
       const refused = rulings.find((r) => r.answer === 'never');
       if (refused) throw new Error(`Not allowed: ${refused.reason}`);
       if (verdict.answer === 'ask' || rulings.length > 0) {
@@ -415,6 +429,7 @@ export class SessionOrchestrator {
       }
       const act = () => this.osDriver.execute(action);
       await (this.hooks.aroundInput ? this.hooks.aroundInput(action, act) : act());
+      this.typedByPrograms = lineAfter(this.typedByPrograms, action, isTerminal(screen.processName, screen.windowTitle));
     } finally {
       if (this.currentAbort === guard) this.currentAbort = null;
     }
@@ -657,6 +672,9 @@ export class SessionOrchestrator {
       const actionTypes = new Set<ComputerAction['type']>();
       /** What was typed since the last submit: the longest of it is what a following "Send" sends. */
       let typedTexts: string[] = [];
+      /** What stands in the field or on the command line since the last Enter, and what Chute copied last. */
+      let line = '';
+      let copied: string | undefined;
       let approvedDraft: string | undefined;
       const recentTurns = automation ? [] : this.recentTurns.filter((t) => Date.now() - t.at < CONVERSATION_WINDOW_MS);
       const annotations: OverlayAnnotation[] = [...this.overlayState.annotations.slice(-4)];
@@ -988,9 +1006,8 @@ export class SessionOrchestrator {
           if (touched && front && verdict.recipient && verdict.risk?.kind === 'send') {
             verdict = this.rules.check(action, front, (await lookAgain()) ?? { ...front, nodes: [], windowTitle: '' });
           }
-          const lastTyped = typedTexts.at(-1);
           const permissions = this.rules.permissions;
-          const rulings = verdict.answer === 'never' ? [] : await permissions.check(action, front, { typed: lastTyped, forNow, resolve: (f) => this.resolveDocumentPath(f) });
+          const rulings = verdict.answer === 'never' ? [] : await permissions.check(action, front, { typed: line, copied, forNow, resolve: (f) => this.resolveDocumentPath(f) });
           const refused = verdict.answer === 'never' ? verdict : rulings.find((r) => r.answer === 'never');
           const guardrail = { allowed: !refused, reason: refused?.reason };
 
@@ -1394,6 +1411,8 @@ export class SessionOrchestrator {
               const target = action;
               const input = () => this.osDriver.execute(target);
               await (this.hooks.aroundInput ? this.hooks.aroundInput(target, input) : input());
+              line = lineAfter(line, action, Boolean(front && isTerminal(front.processName, front.windowTitle)));
+              if (action.type === 'clipboard_write') copied = action.text;
               if (action.type === 'type') typedTexts = action.pressEnter ? [] : [...typedTexts, action.text];
               if (INPUT_ACTIONS.has(action.type)) {
                 const front = await frontNow();

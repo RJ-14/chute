@@ -18,15 +18,18 @@
 
 - Code decides, in one place, before every action: for tasks, automations, and programs that control Chute. A model is told what was refused and has no say.
 - Only the settings window raises the level or loosens a rule. A typed or spoken sentence, a model, a web page or another program can only make Chute more careful.
-- Paths are judged where they really lead, after links, `..` and other spellings.
+- Paths are judged where they really lead, after links, `..` and other spellings. A share of this computer counts as the folder it is; one that Chute does not know is refused.
+- A command is shown whole before it runs, also when it was typed in pieces or is pasted. What already stood on the command line before Chute came is not in the question.
+- A page that Chute reads by itself cannot send it on to this computer or to a device on the network.
 - **It is not a wall in the system.** What Chute opens, saves or gives to a tool itself is certain. In other apps it depends on what the window shows. A command in a terminal can reach any folder, and what a connected tool does by itself cannot be seen, so both have a permission of their own. Who needs a wall needs another user account.
 - **God mode** asks nothing. A web page or mail that tries to give Chute orders is then not stopped by a question. It is turned on by hand, ends after an hour or when the computer locks unless chosen otherwise, never survives a restart, and never counts for automations and other programs. The user's own "never" rules hold.
 
 ## Devices on the Network
 
-- Off until it is turned on, and asked for each network. Only private addresses of the network the computer is in are contacted.
+- Off until it is turned on, and asked for each network. A network is recognized by the hardware address of its router; until that is known, and in every network without a yes, nobody is contacted. Only private addresses of the network the computer is in are contacted.
 - It listens to what devices announce. Trying ports happens only when the user starts it. Nothing signs in, tries passwords or looks for weak spots.
 - What devices say is untrusted text: shortened, cleaned, and marked as data for a model. The list stays on the computer.
+- Rules about devices also count while looking around is off.
 
 ## The Vault Is a Preview
 

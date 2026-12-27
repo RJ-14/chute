@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { folderOf, needsOf, Places } from '../src/main/permissions/needs';
-import { driveKind, pathsIn, realPath } from '../src/main/permissions/paths';
+import { driveKind, ownShare, pathsIn, realPath } from '../src/main/permissions/paths';
 import { decideNeed } from '../src/shared/permissions';
 import { A11ySnapshot, ComputerAction } from '../src/shared/types';
 
@@ -14,7 +14,7 @@ const screen = (processName: string, windowTitle: string, controls: Control[] = 
   platform: 'win32', processName, windowTitle, capturedAt: 0, captureDurationMs: 0,
   nodes: controls.map(([role, name, value], i) => ({ id: name, role, name, value, bounds: { x: 0, y: i * 30, width: 100, height: 20 } })),
 });
-const press = (label: string, button?: 'double'): ComputerAction => ({ type: 'click', x: 1, y: 1, elementId: label, label, button });
+const press = (label: string, button?: 'double' | 'right'): ComputerAction => ({ type: 'click', x: 1, y: 1, elementId: label, label, button });
 const keys = (...k: string[]): ComputerAction => ({ type: 'hotkey', keys: k });
 const needs = (a: ComputerAction, s?: A11ySnapshot) => needsOf(a, s, places);
 
@@ -47,7 +47,11 @@ describe('what it does in windows', () => {
     expect(folderOf({ ...screen('explorer', 'This PC'), folder: '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' }, '/home/me')).toEqual({ name: 'This PC' });
   });
   it('tells looking from changing there', () => {
-    expect(needs(press('Holiday photo'), explorer())).toEqual([{ kind: 'file', change: false, path: 'C:\\Users\\me\\Holiday' }]);
+    const folder = { kind: 'file', change: false, path: 'C:\\Users\\me\\Holiday' };
+    // One click and Enter opens it too.
+    expect(needs(press('Tax'), explorer())).toEqual([folder, { ...folder, path: 'C:\\Users\\me\\Holiday\\Tax' }]);
+    expect(needs(keys('enter'), explorer())).toEqual([folder]);
+    expect(needs({ type: 'key_hold', key: 'Delete', durationMs: 50 }, explorer())).toEqual([{ ...folder, change: true }]);
     for (const a of [press('New folder'), keys('ctrl', 'v'), keys('delete'), keys('F2'), { type: 'drag', fromX: 1, fromY: 1, toX: 2, toY: 2 } as ComputerAction]) expect(needs(a, explorer())).toEqual([{ kind: 'file', change: true, path: 'C:\\Users\\me\\Holiday' }]);
     expect(needs(press('Tax', 'double'), explorer())).toEqual([{ kind: 'file', change: false, path: 'C:\\Users\\me\\Holiday\\Tax' }]);
     expect(needs(press('Tax', 'double'), explorer('Somewhere', []))).toEqual([{ kind: 'file', change: false, name: 'Tax', app: 'explorer' }]);
@@ -59,14 +63,32 @@ describe('what it does in windows', () => {
     const open = screen('chrome', 'Open', [['Edit', 'File name:'], ['ToolBar', 'Address: D:\\Work']]);
     expect(needs({ type: 'type', text: 'C:\\Tax\\a.pdf', pressEnter: true }, open)).toEqual([{ kind: 'file', change: false, path: 'C:\\Tax\\a.pdf' }]);
     expect(needs(keys('ctrl', 's'), screen('notepad', '*plan.txt - Notepad'))).toEqual([{ kind: 'file', change: true, name: 'plan.txt', app: 'notepad' }]);
+    // A name in the field is a place in or near that folder, also when it is typed in pieces.
+    const typed = (text: string, before = '', s = open) => needsOf({ type: 'type', text }, s, { ...places, typed: before }).map((n) => n.kind === 'file' && (n.path ?? n.name));
+    expect(typed('Tax\\a.pdf')).toEqual(['D:\\Work', 'D:\\Work\\Tax\\a.pdf']);
+    expect(typed('..\\Tax\\a.pdf')).toEqual(['D:\\Work', 'D:\\Tax\\a.pdf']);
+    expect(typed('ax\\a.pdf', 'T')).toEqual(['D:\\Work', 'D:\\Work\\Tax\\a.pdf']);
+    expect(typed('"a.pdf" "Tax\\b.pdf"')).toEqual(['D:\\Work', 'D:\\Work\\a.pdf', 'D:\\Work\\Tax\\b.pdf']);
+    expect(typed('Tax/a.pdf', '', screen('chrome', 'Open', [['Edit', 'File name:']]))).toEqual(['Open', 'Tax', 'a.pdf']);
     expect(needs(press('Save'), screen('chrome', 'Profile', [['Button', 'Save']]))).toEqual([]);
     expect(needs(press('Next'), screen('notepad', 'x', [['Button', 'Next']]))).toEqual([]);
     expect(needs(press('Open'), screen('chrome', 'Open questions - Forum', [['Button', 'Open']]))).toEqual([]);
   });
+  it('sees a file that is opened with the address bar of a browser', () => {
+    const browser = (url?: string) => ({ ...screen('chrome', 'New tab'), activeUrl: url });
+    const enter = (text: string, before = '') => needsOf({ type: 'type', text, pressEnter: true }, browser(), { ...places, typed: before });
+    for (const [text, where] of [['file:///C:/Tax/a%20b.pdf', 'file:///C:/Tax/a%20b.pdf'], ['C:\\Tax\\a.pdf', 'C:\\Tax\\a.pdf'], ['view-source:file:///home/me/a#x', 'file:///home/me/a'], ['/home/me/a.pdf', '/home/me/a.pdf']]) expect(enter(text), text).toEqual([{ kind: 'file', change: false, path: where }]);
+    expect(enter('/Tax/a.pdf', 'file:///C:')).toEqual([{ kind: 'file', change: false, path: 'file:///C:/Tax/a.pdf' }]);
+    expect(needsOf(keys('enter'), browser(), { ...places, typed: 'C:\\Tax' })).toEqual([{ kind: 'file', change: false, path: 'C:\\Tax' }]);
+    expect(needs({ type: 'scroll', x: 1, y: 1, deltaY: 100 }, browser('file:///C:/Tax/a.pdf'))).toEqual([{ kind: 'file', change: false, path: 'file:///C:/Tax/a.pdf' }]);
+    for (const text of ['/remind me tomorrow', 'https://a.nl/x', 'and/or', 'news']) expect(enter(text), text).toEqual([]);
+    // Text about a path is only text until it is sent off.
+    expect(needs({ type: 'type', text: 'C:\\Tax is where it is' }, browser())).toEqual([]);
+  });
   it('counts a command when it is sent off', () => {
     const terminal = screen('WindowsTerminal', 'PowerShell');
     expect(needs({ type: 'type', text: 'dir' }, terminal)).toEqual([]);
-    for (const a of [{ type: 'type', text: 'dir', pressEnter: true }, { type: 'type', text: 'dir\n' }, keys('enter')] as ComputerAction[]) expect(needs(a, terminal)).toEqual([{ kind: 'feature', id: 'terminal' }]);
+    for (const a of [{ type: 'type', text: 'dir', pressEnter: true }, { type: 'type', text: 'dir\n' }, keys('enter'), keys('ctrl', 'm'), keys('ctrl', 'v'), keys('ctrl', 'shift', 'v'), keys('shift', 'insert'), press('x', 'right'), { type: 'key_hold', key: 'enter', durationMs: 50 }] as ComputerAction[]) expect(needs(a, terminal)).toEqual([{ kind: 'feature', id: 'terminal' }]);
     expect(needs(keys('enter'), screen('explorer', 'Run'))).toEqual([{ kind: 'feature', id: 'terminal' }]);
     expect(needs(keys('enter'), screen('notepad', 'x'))).toEqual([]);
   });
@@ -98,8 +120,15 @@ describe('real paths', () => {
       expect(decideNeed('permissive', [{ id: '1', kind: 'file', target: secret, answer: 'never', createdAt: 0 }], { kind: 'file', path: realPath(way), change: false }).says).toBe('never');
     }
   });
+  it('knows a share of this computer', () => {
+    for (const way of ['\\\\localhost\\C$\\Tax\\a.txt', '\\\\127.0.0.1\\c$\\Tax\\a.txt', `\\\\${os.hostname()}\\C$\\Tax\\a.txt`, '//localhost/C$/Tax/a.txt', '\\\\wsl.localhost\\Ubuntu\\mnt\\c\\Tax\\a.txt'].map((w) => ownShare(w)?.local?.replace(/\//g, '\\'))) expect(way).toBe('C:\\Tax\\a.txt');
+    expect([ownShare('\\\\localhost\\Family\\x'), ownShare('\\\\nas\\C$\\x'), ownShare('C:\\x')]).toEqual([{}, undefined, undefined]);
+  });
   it.runIf(process.platform === 'win32')('and the other spellings of Windows', async () => {
     expect(realPath(`\\\\?\\${dir}\\open`)).toBe(path.join(dir, 'open'));
+    const secret = path.join(dir, 'A private folder');
+    const share = (host: string) => `\\\\${host}\\${secret[0]}$${secret.slice(2)}\\new.txt`;
+    for (const way of [share('localhost'), `\\\\?\\UNC\\${share('localhost').slice(2)}`, share('localhost').replace('$\\', '$\\x\\..\\')]) expect(realPath(way), way).toBe(path.join(secret, 'new.txt'));
     expect(realPath('%SystemRoot%\\System32').toLowerCase()).toBe(path.join(process.env.SystemRoot!, 'System32').toLowerCase());
     expect(await driveKind('\\\\nas\\photos')).toBe('networkDrive');
     expect(await driveKind(dir)).toBeUndefined();

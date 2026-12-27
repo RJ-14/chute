@@ -1073,6 +1073,7 @@ async function bootstrap(): Promise<void> {
     // Apart from the part that talks to models and knows the keys: strangers on the network answer there.
     scanner: () => utilityProcess.fork(path.join(__dirname, 'network', 'process.js'), [], { serviceName: 'Chute network', stdio: 'ignore' }) as unknown as Scanner,
     changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.NETWORK_CHANGED, state),
+    same: (gone, kept) => ruleBook.permissions.moved(gone, kept),
     appeared: (devices) => {
       const names = devices.slice(0, 3).map((d) => callIt(d) || d.address).join(', ');
       hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, { sessionId: 'network', mode: store.getSettings().activeMode, status: 'idle', news: `New on your network: ${names}${devices.length > 3 ? ` and ${devices.length - 3} more` : ''}.`, timestamp: Date.now() });
