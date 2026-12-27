@@ -95,9 +95,9 @@ In this order: low cut, noise removal by spectrum, gate with 10 ms ahead, clarit
 | Television 15 dB softer than the user | Close by | 15 dB below | 45 dB below |
 | Television 10 dB softer | Close by | 10 dB below | 15 dB below |
 | Fan 10 dB softer | Noisy room | 11 dB below | 37 dB below |
-| Talking at -52 dB | Soft voice | -52 dB | -21 dB, before the last tuning |
+| Talking at -52 dB | Soft voice | -52 dB | -21 dB |
 
-- No filter turned down more than 3% of the words in quiet speech, for any reader.
+- In a quiet room no filter turned down more than 3% of the speech of any reader; when talking very softly, 4%.
 - "Close by" needs the user to be clearly louder than the television, as expected of something that goes by loudness.
 - "Noisy room" changes the voice the most. Whether a speech engine gets more or fewer words right with it is not measured yet.
 - 0.5% of a processor core, 20 to 41 ms late, 3 to 13 ms to start.
