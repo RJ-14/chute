@@ -13,7 +13,8 @@ Chute has rules for apps and websites, but none for folders, files, features or 
 | Folder, file or device without a rule | stays out | asks once | goes ahead | goes ahead | goes ahead |
 | App or website without a rule | asks once | goes ahead | goes ahead | goes ahead | goes ahead |
 | Changing files | asks each time | asks once per folder | asks each time | goes ahead | goes ahead |
-| Terminal, connected tools, printing | never | asks each time | asks each time | goes ahead | goes ahead |
+| Connected tool without a rule | never | asks once per tool | asks each time | goes ahead | goes ahead |
+| Terminal, printing | never | asks each time | asks each time | goes ahead | goes ahead |
 | Sending, posting, deleting | asks each time | asks each time | asks each time | goes ahead | goes ahead |
 | Deleting for good, shutting down | never | asks each time | asks each time | asks each time | goes ahead |
 | Paying | never | asks each time | asks each time | asks each time | goes ahead |
