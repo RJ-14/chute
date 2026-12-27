@@ -2,6 +2,7 @@ import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanTranscript, isOwnVoice, isStopPhrase } from '../../src/shared/speech';
+import { MIC_DEFAULTS } from '../../src/shared/micFilters';
 import { AudioClipRecorder } from '../../src/renderer/audio/voicePipeline';
 import { VoiceTranscript } from '../../src/renderer/components/VoiceTranscript';
 import { AskLater } from '../../src/renderer/hud/AskLater';
@@ -57,7 +58,7 @@ describe('Live transcription', () => {
   it('shows words while the user is still talking and reuses the last text as the result', async () => {
     transcribe.mockResolvedValueOnce(ok('Open')).mockResolvedValue(ok('Open my calendar'));
     const partials: string[] = [];
-    const pending = new AudioClipRecorder().recordAndTranscribe({ engine: 'auto', silenceMs: 1000, onPartial: (t) => partials.push(t) });
+    const pending = new AudioClipRecorder().recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'auto', silenceMs: 1000, onPartial: (t) => partials.push(t) });
     await vi.advanceTimersByTimeAsync(50);
     level = 0.2;
     await vi.advanceTimersByTimeAsync(2600);
@@ -70,7 +71,7 @@ describe('Live transcription', () => {
   });
 
   it('sends nothing when nobody spoke, or only a click was heard', async () => {
-    const pending = new AudioClipRecorder().recordAndTranscribe({ engine: 'auto' });
+    const pending = new AudioClipRecorder().recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'auto' });
     await vi.advanceTimersByTimeAsync(100);
     level = 0.3;
     await vi.advanceTimersByTimeAsync(100);
@@ -83,7 +84,7 @@ describe('Live transcription', () => {
   it('throws the recording away when cancelled', async () => {
     transcribe.mockResolvedValue(ok('delete everything'));
     const rec = new AudioClipRecorder();
-    const pending = rec.recordAndTranscribe({ engine: 'auto' });
+    const pending = rec.recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'auto' });
     level = 0.2;
     await vi.advanceTimersByTimeAsync(1500);
     rec.cancel();

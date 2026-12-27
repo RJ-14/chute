@@ -1,5 +1,7 @@
 import { SttProviderId, SttTranscribeResult } from '../../shared/types';
 import { cleanTranscript } from '../../shared/speech';
+import type { MicSettings } from '../../shared/micFilters';
+import { Microphone, openMicrophone } from './microphone';
 import { OwnVoice } from './ownVoice';
 
 export function playVoiceChime(kind: 'listen' | 'barge-in' | 'done'): void {
@@ -50,19 +52,14 @@ export function playVoiceChime(kind: 'listen' | 'barge-in' | 'done'): void {
   }
 }
 
-/** "all" takes out everything the computer plays, not only this page. A Mac may want a permission for that, so not there. */
-const ECHO = typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows') ? ({ ideal: 'all' } as unknown as boolean) : true;
-const MIC: MediaStreamConstraints = {
-  audio: { echoCancellation: ECHO, noiseSuppression: true, autoGainControl: true },
-};
-const audioType = () => (MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm');
+export const audioType = () => (MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm');
 
 /** How loud a voice must be to count, from the slider: further to the right hears softer voices. */
 export const voiceFloor = (sensitivity = 0.045): number => Math.min(0.08, Math.max(0.008, (0.0225 * 0.045) / Math.max(0.001, sensitivity)));
 
 /** An open microphone and what it has recorded since somebody started talking. */
 export interface Heard {
-  stream: MediaStream;
+  mic: Microphone;
   recorder: MediaRecorder;
   chunks: Blob[];
   /** How loud it was, compared with Chute's own voice. */
@@ -75,17 +72,17 @@ const ROOM_MS = 400;
 
 /** Listens while Chute speaks, and hands over the microphone with the first words once somebody talks. */
 export class VoiceBargeInMonitor {
-  private stream: MediaStream | null = null;
+  private mic: Microphone | null = null;
   private ctx: AudioContext | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private heard: Heard | null = null;
   private stopped = false;
 
-  async start(opts: { floor: number; own: OwnVoice; playing: () => number | undefined; onBargeIn: (heard: Heard) => void }): Promise<boolean> {
+  async start(opts: { mic: MicSettings; floor: number; own: OwnVoice; playing: () => number | undefined; onBargeIn: (heard: Heard) => void }): Promise<boolean> {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return false;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia(MIC);
-      this.stream = stream;
+      const mic = await openMicrophone(opts.mic);
+      this.mic = mic;
       if (this.stopped) {
         this.stop();
         return false;
@@ -93,7 +90,8 @@ export class VoiceBargeInMonitor {
       this.ctx = new AudioContext();
       const analyser = this.ctx.createAnalyser();
       analyser.fftSize = 2048;
-      this.ctx.createMediaStreamSource(stream).connect(analyser);
+      // Before our own filter: what is known about Chute's own voice in the room holds only there.
+      this.ctx.createMediaStreamSource(mic.raw).connect(analyser);
       const buf = new Float32Array(analyser.fftSize);
       let voiced = 0;
       let looked = 0;
@@ -119,13 +117,13 @@ export class VoiceBargeInMonitor {
           return;
         }
         // Recording starts with the first sound, or the first word would be gone.
-        this.heard ??= this.record(stream);
+        this.heard ??= this.record(mic);
         echo = Math.max(echo, opts.own.ratio(rms));
         // About 200 ms: a cough or a key press is shorter.
         if (++voiced < 4) return;
         const { heard } = this;
         this.heard = null;
-        this.stream = null;
+        this.mic = null;
         this.stop();
         opts.onBargeIn({ ...heard, echo });
       }, LOOK_MS);
@@ -141,20 +139,20 @@ export class VoiceBargeInMonitor {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.forget();
-    for (const t of this.stream?.getTracks() ?? []) t.stop();
-    this.stream = null;
+    this.mic?.close();
+    this.mic = null;
     void this.ctx?.close().catch(() => {});
     this.ctx = null;
   }
 
-  private record(stream: MediaStream): Heard {
-    const recorder = new MediaRecorder(stream, { mimeType: audioType() });
+  private record(mic: Microphone): Heard {
+    const recorder = new MediaRecorder(mic.stream, { mimeType: audioType() });
     const chunks: Blob[] = [];
     recorder.ondataavailable = (ev) => {
       if (ev.data.size > 0) chunks.push(ev.data);
     };
     recorder.start(100);
-    return { stream, recorder, chunks, echo: 0 };
+    return { mic, recorder, chunks, echo: 0 };
   }
 
   private forget(): void {
@@ -171,6 +169,8 @@ export interface VoiceCaptureResult {
   error?: string;
   /** Somebody went on talking after Chute's own voice was paused. */
   wentOn?: boolean;
+  /** The filter of the microphone could not start. */
+  unfiltered?: boolean;
 }
 
 const FRAME_MS = 60;
@@ -199,13 +199,14 @@ async function toBase64(blob: Blob): Promise<string> {
  */
 export class AudioClipRecorder {
   private recorder: MediaRecorder | null = null;
-  private stream: MediaStream | null = null;
+  private mic: Microphone | null = null;
   private ctx: AudioContext | null = null;
   private vadTimer: ReturnType<typeof setInterval> | null = null;
   private chunks: Blob[] = [];
   private cancelled = false;
 
   async recordAndTranscribe(opts: {
+    mic: MicSettings;
     engine: SttProviderId;
     language?: string;
     silenceMs?: number;
@@ -218,13 +219,13 @@ export class AudioClipRecorder {
     onStopped?: () => void;
   }): Promise<VoiceCaptureResult> {
     const api = window.chute;
-    this.stream = opts.heard?.stream ?? null;
+    this.mic = opts.heard?.mic ?? null;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined' || !api?.transcribeAudio) {
       this.cleanup();
       return { outcome: 'failed', text: '', error: 'Audio recording is not available here.' };
     }
     try {
-      this.stream ??= await navigator.mediaDevices.getUserMedia(MIC);
+      this.mic ??= await openMicrophone(opts.mic);
     } catch (err) {
       const denied = err instanceof DOMException && err.name === 'NotAllowedError';
       return {
@@ -238,8 +239,10 @@ export class AudioClipRecorder {
       return { outcome: 'cancelled', text: '' };
     }
 
+    const { stream, failed } = this.mic;
+    const unfiltered = failed && { unfiltered: true };
     const mimeType = audioType();
-    const recorder = opts.heard?.recorder ?? new MediaRecorder(this.stream, { mimeType });
+    const recorder = opts.heard?.recorder ?? new MediaRecorder(stream, { mimeType });
     this.recorder = recorder;
     this.chunks = opts.heard?.chunks ?? [];
 
@@ -297,7 +300,7 @@ export class AudioClipRecorder {
       this.ctx = new AudioContext();
       const analyser = this.ctx.createAnalyser();
       analyser.fftSize = 1024;
-      this.ctx.createMediaStreamSource(this.stream!).connect(analyser);
+      this.ctx.createMediaStreamSource(stream).connect(analyser);
       const buf = new Float32Array(analyser.fftSize);
       const floor = opts.vadThreshold ?? 0.035;
       const silenceMs = opts.silenceMs ?? 1300;
@@ -339,7 +342,7 @@ export class AudioClipRecorder {
     if (this.cancelled) return { outcome: 'cancelled', text: '' };
     if (!final.ok) return { outcome: 'failed', text: '', error: final.error || 'Speech could not be transcribed.' };
     const text = cleanTranscript(final.text);
-    return text ? { outcome: 'spoken', text, ...(opts.heard && laterMs >= WENT_ON_MS && { wentOn: true }) } : { outcome: 'silent', text: '' };
+    return text ? { outcome: 'spoken', text, ...unfiltered, ...(opts.heard && laterMs >= WENT_ON_MS && { wentOn: true }) } : { outcome: 'silent', text: '' };
   }
 
   /** Ends the turn now and uses what was said. */
@@ -356,8 +359,8 @@ export class AudioClipRecorder {
   private cleanup(): void {
     if (this.vadTimer) clearInterval(this.vadTimer);
     this.vadTimer = null;
-    for (const t of this.stream?.getTracks() ?? []) t.stop();
-    this.stream = null;
+    this.mic?.close();
+    this.mic = null;
     void this.ctx?.close().catch(() => {});
     this.ctx = null;
     this.recorder = null;

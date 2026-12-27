@@ -35,7 +35,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
 
   const listen = useCallback(async (heard?: Heard) => {
     if (recorderRef.current) {
-      for (const track of heard?.stream.getTracks() ?? []) track.stop();
+      heard?.mic.close();
       return;
     }
     const recorder = new AudioClipRecorder();
@@ -57,6 +57,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     setListeningVoice(true);
 
     const result = await recorder.recordAndTranscribe({
+      mic: cfg,
       engine: cfg.voiceSttEngine ?? 'auto',
       language: cfg.voiceLanguage ?? 'en-US',
       silenceMs: cfg.voiceSilenceMs ?? 1300,
@@ -93,7 +94,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       return;
     }
     const words = { text: result.text, final: true };
-    setVoice({ voiceTranscript: words });
+    setVoice({ voiceTranscript: words, ...(result.unfiltered && { voiceNotice: 'The microphone filter could not start, so Chute hears you without it.' }) });
     caption(result.text, 'You said');
     setTimeout(() => {
       if (useChuteStore.getState().voiceTranscript === words) setVoice({ voiceTranscript: null });
@@ -116,6 +117,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     const monitor = new VoiceBargeInMonitor();
     monitorRef.current = monitor;
     void monitor.start({
+      mic: useChuteStore.getState().settings,
       floor: voiceFloor(settings.voiceVadSensitivity),
       own: ownVoiceRef.current,
       playing: playingLevel,

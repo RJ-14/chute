@@ -23,6 +23,7 @@ import {
 } from '../../shared/types';
 import { describeAction } from '../../shared/describe';
 import { isLevel } from '../../shared/permissions';
+import { MIC_DEFAULTS } from '../../shared/micFilters';
 import { BUILTIN_SKILLS } from '../skills/builtins';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -64,6 +65,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
   voiceChimesEnabled: true,
   voiceLiveTranscript: true,
+  ...MIC_DEFAULTS,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
   modeCycleHotkey: 'CommandOrControl+Shift+M',
