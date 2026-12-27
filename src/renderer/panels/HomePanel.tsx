@@ -7,6 +7,7 @@ import { accountNote } from './accounts';
 import { automationNote } from './automations';
 import { networkNote } from './network';
 import { useLevelPhrase } from './Permissions';
+import { useMicFilter } from './MicFilterPanel';
 import { RuleSentences } from './RuleSentences';
 import { Choice, Phrase, Sentence } from './Sentence';
 
@@ -134,6 +135,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
   const { settings } = s;
   const save = s.updateSettings;
   const level = useLevelPhrase();
+  const { phrase: hearing } = useMicFilter();
   // Only while the panel is open: what was unfolded for you, not a setting.
   const [wanted] = useState(openPhrase);
 
@@ -256,6 +258,8 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
             },
             settings.voiceFeedback && ', with ',
             settings.voiceFeedback && { name: 'Voice', label: 'this voice', onOpen: () => s.openAt('thinking', ['voice']) },
+            '. It hears you through ',
+            hearing,
             '.',
           ]}
         />
