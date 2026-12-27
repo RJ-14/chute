@@ -40,6 +40,11 @@ try {
         .replace(/^<svg([^>]*?) class="[^"]*?(chute-orb-\w+)"/, '<svg$1 class="$2" aria-hidden="true"');
     }
   }
+  // The face of Chute is the logo of the website and the readme. Without the empty room around it, so it can be small.
+  const face = renderToStaticMarkup(createElement(ChuteOrb, { status: 'idle', style: 'chute-pilot', preview: true }));
+  const inner = /<svg[^>]*>([\s\S]*)<\/svg>/.exec(face)[1].replace(/ (?:class|style)="[^"]*"/g, '');
+  const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 10 80 80" fill="none">${inner}</svg>\n`;
+  for (const file of [out('assets/logo.svg'), path.join(root, 'docs/assets/logo.svg')]) fs.writeFileSync(file, logo);
   fs.writeFileSync(out('orbs.js'), `window.CHUTE_ORBS=${JSON.stringify(orbs)};\n`);
 } finally {
   await vite.close();
