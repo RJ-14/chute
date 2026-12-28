@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  Chute is a free, open-source assistant that uses your computer for you.<br />
+  Chute is an open-source assistant that uses your computer for you.<br />
   Inspired by OpenAI’s Skydive, for Windows, macOS and Linux, with the AI model you choose.
 </p>
 
@@ -16,7 +16,7 @@
 </p>
 
 > [!WARNING]
-> **This is an early alpha (`v0.7.x-alpha`) that can move your mouse and type for you.** It starts in preview, so nothing happens until you allow it. Stay with it, leave it at **Sensible** or **Safe**, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) to stop everything. You use it at your own risk: the authors are not liable for unintended actions or lost data.
+> **This is an early alpha (`v0.8.x-alpha`) that can move your mouse and type for you.** It starts in preview, so nothing happens until you allow it. Stay with it, leave it at **Sensible** or **Safe**, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) to stop everything. You use it at your own risk: the authors are not liable for unintended actions or lost data.
 
 ## What it does
 
@@ -113,19 +113,23 @@ The settings are sentences. Click the underlined words to change them, or type w
 
 ## Download
 
-Everything is on the [releases page](https://github.com/RJ-14/chute/releases).
+There are three ways to get Chute. The code is the same for everyone, and stays open.
 
-| | File | Good to know |
+<p><a href="https://chute.omnisyncfi.nl/get"><img src="docs/assets/get.svg" alt="Get Chute ready to install, for $1.99" height="56" /></a></p>
+
+| | What you get | What it takes |
 |---|---|---|
-| **Windows** | `Chute-*-win-x64-setup.exe` or `-portable.exe` | Windows 10 or 11 (x64) |
-| **macOS** | `Chute-*-mac-*.dmg` or `.zip` | macOS 13 or later. Allow **Accessibility** and **Screen Recording** in System Settings |
-| **Linux** | `Chute-*-linux-*.AppImage` or `.deb` | X11 with `xdotool`, or Wayland with `ydotool`. `python3-gi` and `gir1.2-atspi-2.0` let it read the controls. Restart a browser that was already open once |
+| **Build it yourself** | The newest Chute, for Windows, macOS and Linux | Free. A few tools and a terminal: [how to build it](docs/building.md) |
+| **[Get it ready to install](https://chute.omnisyncfi.nl/get)** | The newest Chute, for Windows, macOS and Linux | $1.99 once, less than a cup of tea. No tools, no terminal |
+| **Take 0.7.0** | An older Chute for Windows and Linux, ready to install | Free, on the [releases page](https://github.com/RJ-14/chute/releases). It keeps working, but gets no more updates and does not have the new voice features |
 
-**macOS says Chute is damaged.** It is not, but it is not signed by Apple either. Move Chute to Applications, then run this once in Terminal:
+**Why ask for anything?** I am not trying to get rich from this. Chute took a lot of work, and it needs hardware, subscriptions and more to keep going, like my other projects. The $1.99 covers a little of that. If you would rather not, or cannot, build it yourself with my blessing: it is the same Chute.
 
-```bash
-xattr -cr /Applications/Chute.app
-```
+**Good to know**
+
+- **Windows** 10 or 11, on 64-bit Intel and AMD. Windows may warn about an unknown publisher, because Chute has no paid certificate.
+- **macOS** 13 or later. Allow **Accessibility** and **Screen Recording** in System Settings.
+- **Linux** needs X11 with `xdotool`, or Wayland with `ydotool`. `python3-gi` and `gir1.2-atspi-2.0` let it read the controls. Restart a browser that was already open once.
 
 ## Before you jump
 
@@ -178,13 +182,7 @@ To let Chute click and type while you develop:
 
 If your package manager skipped unpacking Electron, `pnpm dev` repairs it the first time.
 
-**Installers** end up in `release/`. Make each on its own system:
-
-```bash
-pnpm package:win
-CSC_IDENTITY_AUTO_DISCOVERY=false pnpm package:mac
-pnpm package:linux
-```
+To make an app you can install, follow [Building Chute](docs/building.md).
 
 **Models and voices on your own computer.** Install [Ollama](https://ollama.com/download), start it with `ollama serve`, and download a model such as `qwen2.5vl:3b` or `qwen2.5:7b` under **Thinking and voice**. For a voice, run a server such as [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) on `http://localhost:8880/v1` and choose Kokoro in the same place.
 
@@ -201,9 +199,6 @@ pnpm package:linux
 | `pnpm build` | Build the app without packaging it |
 | `pnpm package:win`, `:mac`, `:linux` | Make the installers |
 | `pnpm package:dir` | Make the app as a folder in `release/`, for a quick try |
-| `pnpm release:mac v0.7.0` | On a Mac, after GitHub made the draft release: test, build and add the Mac app, then make the release public |
-| `pnpm build:website` | Write the website from `website/src/` into `website/public/` |
-| `pnpm pictures` | Take the pictures in this readme and the icons of the website again, from the app’s own components |
 
 </details>
 
@@ -213,4 +208,4 @@ How it is put together is in [docs/architecture.md](docs/architecture.md). Want 
 
 [**OmniSyncFi**](https://omnisyncfi.nl/?utm_source=chute_github&utm_medium=referral&utm_campaign=crosspromo): every floor, one beat. Play your PC, Mac, turntable, TV or FLAC files through every speaker in the house, perfectly in time, from your desk or iPhone. With LR4 crossovers, EQ and calibration by microphone. Made in the Netherlands.
 
-Chute has the [MIT License](LICENSE).
+The code of Chute has the [MIT License](LICENSE). The ready-made apps you pay for have [their own terms](LICENSE-READY-MADE.md): please do not share them.
