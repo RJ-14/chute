@@ -156,7 +156,7 @@ interface ChuteUIState {
   voiceLevel: number;
   voiceNotice: string | null;
   /** Words Chute is not sure about. `answer` is what the button said. */
-  doubt: { text: string; who: string; until: number; answer?: boolean } | null;
+  doubt: { text: string; who: string; until: number; answer?: boolean; teach?: string } | null;
   /** A moment ago it heard somebody it does not listen to. */
   otherVoice: boolean;
   members: Member[];
@@ -315,6 +315,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   voiceLiveTranscript: true,
   voiceRecognition: false,
   voiceListenTo: 'everyone',
+  voiceLearning: true,
   ...MIC_DEFAULTS,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',

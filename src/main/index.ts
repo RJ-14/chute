@@ -651,7 +651,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (ev, { level, ...rest }: Partial<AppSettings>) => {
-    const { voiceRecognition, voiceListenTo, ...others } = rest;
+    const { voiceRecognition, voiceListenTo, voiceLearning, ...others } = rest;
     // Whom Chute listens to is chosen in its own window too.
     const patch: Partial<AppSettings> = fromHud(ev) ? rest : others;
     // How free Chute is, is chosen in its own window and nowhere else.
@@ -1088,6 +1088,7 @@ async function bootstrap(): Promise<void> {
       plain: () => process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text',
     }),
     on: () => store.getSettings().voiceRecognition,
+    learns: () => store.getSettings().voiceLearning,
     isMember: (id) => people.list().some((m) => m.id === id),
     changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.VOICES_CHANGED, state),
     heard: (heard) => hudWindow?.webContents.send(IPC_CHANNELS.VOICES_HEARD, heard),

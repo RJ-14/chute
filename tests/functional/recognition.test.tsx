@@ -399,6 +399,75 @@ describe('talking while Chute speaks', () => {
   });
 });
 
+describe('learning during use', () => {
+  const learns = () => asked.filter((r) => r.do === 'learn' || r.do === 'agreed').map((r) => (r.do === 'learn' ? `${r.member}${r.later ? ' later' : ''}` : r.do));
+
+  it('from a sentence of three seconds that is all mine, before the turn is closed', async () => {
+    await setup();
+    await listen();
+    await say('me', 3500);
+    await pass(1500);
+    expect(learns()).toEqual([OWNER]);
+    expect(asked.findIndex((r) => r.do === 'learn')).toBeLessThan(asked.findIndex((r) => r.do === 'close'));
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ['a short sentence', async () => say('me', 2000)],
+    ['one with a television in it', async () => { await say('tv', 2000); await pass(400); await say('me', 3500); }],
+    ['one that is partly in doubt', async () => { await say('me', 3500); await pass(500); await say('vague', 1500); }],
+    ['one with a word that can be anybody’s', async () => { await say('me', 3500); await pass(500); await say('tv', 300); }],
+    ['another voice', async () => say('anna', 4000)],
+    ['noise that no speech engine makes words of', async () => { words = ''; await say('me', 3500); }],
+  ])('not from %s', async (_what, talk) => {
+    await setup();
+    await listen();
+    await talk();
+    await pass(6000);
+    expect(learns()).toEqual([]);
+  });
+
+  it('not from somebody Chute does not know, when it listens to everyone', async () => {
+    await setup({ listenTo: 'everyone' });
+    await listen();
+    await say('tv', 3500);
+    await pass(1500);
+    expect(submit).toHaveBeenCalled();
+    expect(learns()).toEqual([]);
+    await listen();
+    await say('anna', 3500);
+    await pass(1500);
+    expect(learns()).toEqual(['anna']);
+  });
+
+  it('not from what was said while Chute was speaking', async () => {
+    await setup({ settings: { voiceBargeIn: true } });
+    await act(async () => useChuteStore.setState({ isSpeaking: true }));
+    await pass(600);
+    await say('me', 3500);
+    await pass(1500);
+    expect(submit).toHaveBeenCalled();
+    expect(learns()).toEqual([]);
+  });
+
+  it.each([[true, [`${OWNER} later`, 'agreed']], [false, [`${OWNER} later`]]])('in doubt only when I say that it was me: %s', async (mine, what) => {
+    await setup();
+    await listen();
+    await say('vague', 3500);
+    await pass(1700);
+    await act(async () => store().settleDoubt(mine));
+    await pass(9000);
+    expect(learns()).toEqual(what);
+  });
+
+  it('without recognition not at all', async () => {
+    await setup({ on: false });
+    await listen();
+    await say('me', 3500);
+    await pass(1500);
+    expect(asked).toEqual([]);
+  });
+});
+
 describe('switched off', () => {
   it('is the way it was: nothing is asked of the model, and nobody has a name', async () => {
     await setup({ on: false });

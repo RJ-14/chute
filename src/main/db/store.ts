@@ -69,6 +69,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceLiveTranscript: true,
   voiceRecognition: false,
   voiceListenTo: 'everyone',
+  voiceLearning: true,
   ...MIC_DEFAULTS,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',

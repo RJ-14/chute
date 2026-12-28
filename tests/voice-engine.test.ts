@@ -2,8 +2,10 @@
 /** From sound to a voice: the same numbers as the library the models were made with, and speech cut into pieces. */
 import { describe, expect, it } from 'vitest';
 import { FRAME, Models, unit } from '../src/main/voice/engine';
+import { examine } from '../src/main/voice/examine';
 import { BANDS, features, RATE } from '../src/main/voice/fbank';
-import { meanPrint, Pieces } from '../src/main/voice/pieces';
+import { Pieces } from '../src/main/voice/pieces';
+import { meanPrint } from '../src/main/voice/prints';
 import { Part, Piece } from '../src/shared/voice';
 
 /** Every eighth band of three rows, by the Kaldi library, for the sound made below. */
@@ -81,6 +83,24 @@ describe('pieces of speech', () => {
     const m = meanPrint([A, B]);
     expect(m[0]).toBeCloseTo(0);
     expect(m[1]).toBeCloseTo(1);
+  });
+
+  it('give the whole turn as one sample, the same as the sound by itself', async () => {
+    const parts = [quiet(320), say(1600, 0.9), quiet(500), say(2000, 0.9), quiet(400)];
+    const sound = Float32Array.from(parts.flatMap((x) => [...x]));
+    const p = new Pieces(fake(), {});
+    for (let i = 0; i < sound.length; i += 800) await p.hear(sound.slice(i, i + 800));
+    const whole = await p.examined();
+    expect(whole).toEqual(await examine(fake(), sound));
+    expect(whole.spoken).toBe(3616);
+    // Asking changes nothing about the turn.
+    expect((await p.finish()).pieces.every((x) => !x.open)).toBe(true);
+  });
+
+  it('remember ten seconds of speech at most', async () => {
+    const p = new Pieces(fake(), {});
+    await p.hear(say(25_000, 0.9));
+    expect((await p.examined()).spoken).toBeLessThanOrEqual(10_016);
   });
 
   it('goes on after the model failed once', async () => {

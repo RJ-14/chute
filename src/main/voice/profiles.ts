@@ -3,6 +3,7 @@ import path from 'node:path';
 import { newKey, open, seal } from '../identity/seal';
 import type { SafeStorageLike } from '../security/vault';
 import type { Sample } from '../../shared/voice';
+import type { Moment } from './learning';
 
 export interface Profile {
   /** Which model made the prints: another one hears other things. */
@@ -10,11 +11,20 @@ export interface Profile {
   madeAt: number;
   seconds: number;
   prints: Float32Array[];
+  /** Samples of the same voice in other situations. */
+  extra: Array<{ about: string; prints: Float32Array[] }>;
 }
-interface Kept extends Omit<Profile, 'prints'> {
+type Sound = Array<{ bare: string; standard: string }>;
+interface Kept extends Omit<Profile, 'prints' | 'extra'> {
   prints: string[];
   /** The sentences themselves, so that a better model does not mean reading them again. */
-  sound: Array<{ bare: string; standard: string }>;
+  sound: Sound;
+  extra?: Array<{ about: string; prints: string[]; sound: Sound }>;
+}
+/** `madeAt`: of the profile they were compared with. Of another one they say nothing. */
+interface KeptMoments {
+  madeAt: number;
+  moments: Array<{ print: string; at: number }>;
 }
 
 const NAME = /^[a-z0-9-]{1,60}$/i;
@@ -27,6 +37,8 @@ const small = (f: Float32Array): string => {
   const s = Int16Array.from(f, (x) => Math.round(Math.max(-1, Math.min(1, x)) * 32767));
   return Buffer.from(s.buffer).toString('base64');
 };
+
+const sounds = (s: Sample) => ({ bare: small(s.bare), standard: small(s.standard) });
 
 /** Voice profiles on disk, one file for each person, with a key that the system keeps. Never without: a voice cannot be changed like a password. */
 export class Profiles {
@@ -48,23 +60,57 @@ export class Profiles {
   }
 
   async load(member: string): Promise<Profile> {
-    const { sound: _sound, ...kept } = JSON.parse(open(await this.open(), fs.readFileSync(this.file(member), 'utf8'), member).toString('utf8')) as Kept;
-    return { ...kept, prints: kept.prints.map(floats) };
+    const { sound: _sound, extra = [], ...kept } = await this.read<Kept>(this.file(member), member);
+    return { ...kept, prints: kept.prints.map(floats), extra: extra.map((e) => ({ about: e.about, prints: e.prints.map(floats) })) };
   }
 
+  /** The six sentences. What was there of this voice goes. */
   async save(member: string, profile: Profile, samples: Sample[]): Promise<void> {
     if (!(await this.canKeep())) throw new Error('This system does not encrypt what programs keep, so Chute keeps no voice.');
-    const kept: Kept = { ...profile, prints: profile.prints.map(text), sound: samples.map((s) => ({ bare: small(s.bare), standard: small(s.standard) })) };
+    const kept: Kept = { ...profile, prints: profile.prints.map(text), sound: samples.map(sounds), extra: [] };
     this.write(this.file(member), seal(await this.open(), JSON.stringify(kept), member));
+    this.forgetLearned(member);
+  }
+
+  /** One more situation. The same one again takes its place. */
+  async add(member: string, about: string, prints: Float32Array[], samples: Sample[]): Promise<Profile> {
+    const kept = await this.read<Kept>(this.file(member), member);
+    const extra = [...(kept.extra ?? []).filter((e) => e.about !== about), { about, prints: prints.map(text), sound: samples.map(sounds) }];
+    this.write(this.file(member), seal(await this.open(), JSON.stringify({ ...kept, extra }), member));
+    return this.load(member);
+  }
+
+  /** What was learned next to this profile. Damaged, or from before it was read again: nothing. */
+  async learned(member: string, madeAt: number): Promise<Moment[]> {
+    try {
+      const kept = await this.read<KeptMoments>(this.file(member, 'learned'), `${member} learned`);
+      return kept.madeAt === madeAt ? kept.moments.map((m) => ({ print: floats(m.print), at: m.at })) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async saveLearned(member: string, madeAt: number, moments: Moment[]): Promise<void> {
+    const kept: KeptMoments = { madeAt, moments: moments.map((m) => ({ print: text(m.print), at: m.at })) };
+    this.write(this.file(member, 'learned'), seal(await this.open(), JSON.stringify(kept), `${member} learned`));
+  }
+
+  forgetLearned(member: string): void {
+    fs.rmSync(this.file(member, 'learned'), { force: true });
   }
 
   remove(member: string): void {
     fs.rmSync(this.file(member), { force: true });
+    this.forgetLearned(member);
   }
 
-  private file(member: string): string {
+  private file(member: string, kind = 'voice'): string {
     if (!NAME.test(member)) throw new Error('Unknown person.');
-    return path.join(this.dir, `${member}.voice`);
+    return path.join(this.dir, `${member}.${kind}`);
+  }
+
+  private async read<T>(file: string, bound: string): Promise<T> {
+    return JSON.parse(open(await this.open(), fs.readFileSync(file, 'utf8'), bound).toString('utf8')) as T;
   }
 
   private async open(): Promise<Buffer> {

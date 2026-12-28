@@ -27,12 +27,14 @@ const keychain = (more = {}) => ({
   decryptStringAsync: async (b: Buffer) => ({ result: Buffer.from([...b].map((x) => x ^ 0x5a)).toString(), shouldReEncrypt: false }),
   ...more,
 });
+/** 0.5 is the owner's voice, 0 is Anna's; between them they get more alike. */
+const voice = (who: number) => Float32Array.from([Math.sin(who * Math.PI), Math.cos(who * Math.PI)]);
 /** Two seconds; the first number says whose voice it is. */
 const sound = (who: number, n = 32000) => Float32Array.from({ length: n }, (_, i) => (i === 0 ? who : Math.sin(i)));
 const sample = (who = 0.5): Sample => ({ bare: sound(who), standard: sound(who) });
 
 function setup(o: { system?: object; on?: boolean; fetch?: ReturnType<typeof serve>; ready?: boolean } = {}) {
-  const world = { on: o.on ?? true, members: new Set(['owner', 'anna']), forks: [] as Array<{ got: ToVoices[]; say: (m: FromVoices) => void; die: () => void; killed: boolean }>, states: [] as VoiceState[], heard: [] as VoiceHeard[], examined: {} as Partial<Examined>, silent: false };
+  const world = { on: o.on ?? true, learns: true, members: new Set(['owner', 'anna']), forks: [] as Array<{ got: ToVoices[]; say: (m: FromVoices) => void; die: () => void; killed: boolean }>, states: [] as VoiceState[], heard: [] as VoiceHeard[], examined: {} as Partial<Examined>, silent: false };
   if (o.ready !== false) {
     fs.mkdirSync(path.join(dir, 'model'), { recursive: true });
     for (const f of files) fs.writeFileSync(path.join(dir, 'model', f.name), f.data);
@@ -47,7 +49,8 @@ function setup(o: { system?: object; on?: boolean; fetch?: ReturnType<typeof ser
         postMessage: (m) => {
           me.got.push(m);
           if (world.silent) return;
-          if (m.do === 'examine') setImmediate(() => me.say({ is: 'done', id: m.id, examined: { spoken: 4000, level: -30, between: -60, clipped: 0, halves: 0.9, print: Float32Array.from([m.samples[0], 1 - m.samples[0]]), ...world.examined } }));
+          if (m.do === 'examine') setImmediate(() => me.say({ is: 'done', id: m.id, examined: { spoken: 4000, level: -30, between: -60, clipped: 0, halves: 0.9, print: voice(m.samples[0]), ...world.examined } }));
+          if (m.do === 'whole') setImmediate(() => me.say({ is: 'done', id: m.id, examined: { spoken: 4000, level: -30, between: -60, clipped: 0, halves: 0.9, print: voice(0.5), ...world.examined } }));
           if (m.do === 'finish') setImmediate(() => me.say({ is: 'done', id: m.id, update: { at: 1, pieces: [] } }));
         },
         on: (event: string, fn: never) => (on[event] = fn),
@@ -56,7 +59,7 @@ function setup(o: { system?: object; on?: boolean; fetch?: ReturnType<typeof ser
     },
     dir: path.join(dir, 'model'),
     profiles: new Profiles(path.join(dir, 'voices'), keychain(o.system)),
-    on: () => world.on, isMember: (id) => world.members.has(id),
+    on: () => world.on, learns: () => world.learns, isMember: (id) => world.members.has(id),
     changed: (s) => world.states.push(s), heard: (h) => world.heard.push(h), fetch: fetchFn as never, models,
   });
   return { ...world, world, service: make(), again: make, fetchFn };
@@ -167,7 +170,7 @@ describe('profiles', () => {
     const s = setup();
     await made(s);
     fs.rmSync(path.join(dir, 'voices', 'key'));
-    expect(await new Profiles(path.join(dir, 'voices'), keychain()).save('anna', { model: 'x', madeAt: 1, seconds: 1, prints: [] }, []).catch((e: Error) => e.message)).toContain('key of the voice profiles is gone');
+    expect(await new Profiles(path.join(dir, 'voices'), keychain()).save('anna', { model: 'x', madeAt: 1, seconds: 1, prints: [], extra: [] }, []).catch((e: Error) => e.message)).toContain('key of the voice profiles is gone');
   });
 
   it('go with the person, also when that happens while one is made', async () => {
@@ -207,6 +210,170 @@ describe('a sentence for a profile', () => {
     expect(await ask(0, [sample(1), sample(1)])).toEqual({ ok: true, trouble: 'other' });
     s.world.examined = { spoken: 500 };
     expect(await ask(1, [])).toEqual({ ok: true, trouble: 'short' });
+  });
+});
+
+describe('learning', () => {
+  const talk = async (s: ReturnType<typeof setup>, turn = 't') => expect(await s.service.ask({ do: 'open', turn })).toEqual({ ok: true });
+  const learned = (s: { state(): VoiceState }, who = 'owner') => s.state().profiles[who]?.learned;
+  const known = (s: ReturnType<typeof setup>) => (s.world.forks.at(-1)!.got.filter((m) => m.do === 'voices').at(-1) as Extract<ToVoices, { do: 'voices' }>).voices;
+  const file = (name = 'owner.learned') => path.join(dir, 'voices', name);
+
+  it('makes the voice better known, for the next turn and after a restart', async () => {
+    const s = setup();
+    await made(s);
+    await talk(s);
+    const before = [...known(s).owner];
+    s.world.examined = { print: voice(0.4) };
+    await s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    expect(learned(s.service)).toBe(1);
+    expect([...known(s).owner]).not.toEqual(before);
+    // Encrypted, and no sound in it.
+    const raw = fs.readFileSync(file(), 'latin1');
+    expect(raw).not.toMatch(/moments|print/);
+    expect(raw.length).toBeLessThan(1000);
+    const later = s.again();
+    await later.begin();
+    expect(learned(later)).toBe(1);
+
+    // Forgetting brings back exactly what was read.
+    await s.service.ask({ do: 'forgetLearned', member: 'owner' });
+    expect([[...known(s).owner], learned(s.service), fs.existsSync(file())]).toEqual([before, 0, false]);
+  });
+
+  it('takes no print at all when the switch is off, or for somebody or a turn it does not know', async () => {
+    const s = setup();
+    await made(s);
+    await talk(s);
+    const asked = () => s.world.forks[0].got.filter((m) => m.do === 'whole').length;
+    s.world.learns = false;
+    await s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    s.world.learns = true;
+    await s.service.ask({ do: 'learn', turn: 't', member: 'anna' });
+    await s.service.ask({ do: 'learn', turn: 'gone', member: 'owner' });
+    expect(asked()).toBe(0);
+    await s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    expect(asked()).toBe(1);
+  });
+
+  it('compares with what was read, not with what it learned', async () => {
+    const s = setup();
+    await made(s);
+    await talk(s);
+    // Each step is close to the last one, and every one further from the voice.
+    for (let who = 0.5; who >= 0; who -= 0.05) {
+      s.world.examined = { print: voice(who) };
+      await s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    }
+    // cos(53 degrees) is 0.6.
+    expect(learned(s.service)).toBe(6);
+  });
+
+  it('not from a voice that is somebody else’s', async () => {
+    const s = setup();
+    await made(s);
+    s.world.members.add('bo');
+    await made(s, 'anna', 0.3);
+    await talk(s);
+    s.world.examined = { print: voice(0.4) };
+    await s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    expect(learned(s.service)).toBe(0);
+  });
+
+  it('from "That was me" only when it is said, once, and soon', async () => {
+    const s = setup();
+    await made(s);
+    await talk(s);
+    s.world.examined = { print: voice(0.15) };
+    const ask = (turn: string) => s.service.ask({ do: 'learn', turn, member: 'owner', later: true });
+    await ask('t');
+    // The turn is over long before the button.
+    await s.service.ask({ do: 'close', turn: 't' });
+    expect(learned(s.service)).toBe(0);
+    await s.service.ask({ do: 'agreed', turn: 't' });
+    await s.service.ask({ do: 'agreed', turn: 't' });
+    expect(learned(s.service)).toBe(1);
+
+    await talk(s, 'u');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await ask('u');
+    vi.advanceTimersByTime(10_001);
+    await s.service.ask({ do: 'agreed', turn: 'u' });
+    expect(learned(s.service)).toBe(1);
+  });
+
+  it('nothing after it was switched off, and what was learned stays for when it is on again', async () => {
+    const s = setup();
+    await made(s);
+    await talk(s);
+    await s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    await s.service.ask({ do: 'learn', turn: 't', member: 'owner', later: true });
+    s.world.on = false;
+    await s.service.switched();
+    await s.service.ask({ do: 'agreed', turn: 't' });
+    s.world.on = true;
+    await s.service.switched();
+    expect(learned(s.service)).toBe(1);
+  });
+
+  it('nothing for somebody who is removed, or whose voice is read again, meanwhile', async () => {
+    const s = setup();
+    await made(s);
+    await talk(s);
+    const learning = s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    s.service.forget('owner');
+    await learning;
+    expect(fs.readdirSync(path.join(dir, 'voices'))).toEqual(['key']);
+
+    await made(s);
+    await s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    expect(learned(s.service)).toBe(1);
+    await new Promise((r) => setTimeout(r, 2));
+    await made(s);
+    expect([learned(s.service), fs.existsSync(file())]).toEqual([0, false]);
+  });
+
+  it('a file that is damaged, or of an older profile, only means nothing learned', async () => {
+    const s = setup();
+    await made(s);
+    await talk(s);
+    await s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    const old = fs.readFileSync(file());
+    fs.writeFileSync(file(), 'x');
+    const later = s.again();
+    await later.begin();
+    expect([learned(later), later.state().problem]).toEqual([0, undefined]);
+    await new Promise((r) => setTimeout(r, 2));
+    await made(s);
+    fs.writeFileSync(file(), old);
+    const again = s.again();
+    await again.begin();
+    expect(learned(again)).toBe(0);
+  });
+});
+
+describe('samples in other situations', () => {
+  it('are added to what was read; the same one again takes its place, and what was learned stays', async () => {
+    const s = setup();
+    await made(s);
+    await s.service.ask({ do: 'open', turn: 't' });
+    await s.service.ask({ do: 'learn', turn: 't', member: 'owner' });
+    for (const about of ['soft', 'far', 'soft']) expect(await s.service.ask({ do: 'addSample', member: 'owner', about, samples: [sample(0.4), sample(0.4)] })).toMatchObject({ ok: true });
+    expect(s.service.state().profiles.owner).toMatchObject({ samples: ['far', 'soft'], learned: 1 });
+    const later = s.again();
+    await later.begin();
+    expect(later.state().profiles.owner).toMatchObject({ samples: ['far', 'soft'], learned: 1, seconds: 8 });
+    expect(await s.service.ask({ do: 'addSample', member: 'owner', about: 'party', samples: [sample()] })).toMatchObject({ ok: false });
+    expect(await s.service.ask({ do: 'addSample', member: 'anna', about: 'soft', samples: [sample()] })).toMatchObject({ ok: false, error: 'Chute does not know this voice.' });
+  });
+
+  it('may be softer and noisier than the six sentences, but not of somebody else', async () => {
+    const s = setup();
+    await made(s);
+    const ask = (who: number) => s.service.ask({ do: 'examine', sample: sample(who), earlier: [], adding: 'owner' });
+    s.world.examined = { level: -62, between: -70 };
+    expect(await ask(0.4)).toEqual({ ok: true, trouble: undefined });
+    expect(await ask(0)).toEqual({ ok: true, trouble: 'other' });
   });
 });
 
