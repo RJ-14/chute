@@ -338,14 +338,14 @@ if (exe) {
     const vault = (r) => js(`window.chute.vault(${JSON.stringify(r)})`);
     const made = await vault({ do: 'create', secret: 'seven purple tea kettles' });
     expect(made.ok && /^([A-Z2-7]{4}-){7}/.test(made.data), JSON.stringify(made));
-    await vault({ do: 'add', item: { kind: 'login', title: 'Live', username: 'ada', password: 'planted-live-pass' } });
+    await vault({ do: 'add', item: { kind: 'login', title: 'Live', username: 'ada-was-here', password: 'planted-live-pass' } });
     await vault({ do: 'lock' });
     expect(!(await vault({ do: 'list' })).ok, 'it answers while it is locked');
     expect((await vault({ do: 'unlock', secret: made.data })).ok, 'the recovery code does not open it');
     const list = await vault({ do: 'list' });
     expect(list.data?.[0].title === 'Live' && !JSON.stringify(list).includes('planted'), JSON.stringify(list));
     const dir = path.join(temp, 'chute', 'identities');
-    expect(!fs.readdirSync(dir).some((f) => /planted|Live|ada/.test(fs.readFileSync(path.join(dir, f), 'latin1').replace(/[A-Za-z0-9+/=]{40,}/g, ''))), 'readable text in the vault file');
+    expect(!fs.readdirSync(dir).some((f) => /planted|Live|ada-was/.test(fs.readFileSync(path.join(dir, f), 'latin1').replace(/[A-Za-z0-9+/=]{40,}/g, ''))), 'readable text in the vault file');
   });
   if (!observeOnly) {
     const eyes = createOSDriver();

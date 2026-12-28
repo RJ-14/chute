@@ -120,7 +120,7 @@ There are three ways to get Chute. The code is the same for everyone, and stays 
 | | What you get | What it takes |
 |---|---|---|
 | **Build it yourself** | The newest Chute, for Windows, macOS and Linux | Free. A few tools and a terminal: [how to build it](docs/building.md) |
-| **[Get it ready to install](https://chute.omnisyncfi.nl/get)** | The newest Chute, for Windows, macOS and Linux | $1.99 once, less than a cup of tea. No tools, no terminal |
+| **[Get it ready to install](https://chute.omnisyncfi.nl/get)** | The newest Chute, for Windows, macOS and Linux | $1.99 once, less than a cup of tea. Nothing to build |
 | **Take 0.7.0** | An older Chute for Windows and Linux, ready to install | Free, on the [releases page](https://github.com/RJ-14/chute/releases). It keeps working, but gets no more updates and does not have the new voice features |
 
 **Why ask for anything?** I am not trying to get rich from this. Chute took a lot of work, and it needs hardware, subscriptions and more to keep going, like my other projects. The $1.99 covers a little of that. If you would rather not, or cannot, build it yourself with my blessing: it is the same Chute.
