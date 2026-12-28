@@ -197,7 +197,6 @@ To make an app you can install, follow [Building Chute](docs/building.md).
 | `pnpm build` | Build the app without packaging it |
 | `pnpm package:win`, `:mac`, `:linux` | Make the installers |
 | `pnpm package:dir` | Make the app as a folder in `release/`, for a quick try |
-| `pnpm pictures` | Take the pictures in this readme again, from the app’s own components |
 
 </details>
 
@@ -207,4 +206,4 @@ How it is put together is in [docs/architecture.md](docs/architecture.md). Want 
 
 [**OmniSyncFi**](https://omnisyncfi.nl/?utm_source=chute_github&utm_medium=referral&utm_campaign=crosspromo): every floor, one beat. Play your PC, Mac, turntable, TV or FLAC files through every speaker in the house, perfectly in time, from your desk or iPhone. With LR4 crossovers, EQ and calibration by microphone. Made in the Netherlands.
 
-Chute has the [MIT License](LICENSE).
+The code of Chute has the [MIT License](LICENSE). The ready-made apps you pay for have [their own terms](LICENSE-READY-MADE.md): please do not share them.

@@ -25,6 +25,6 @@ describe('readme', () => {
 
   it('names only scripts that exist', () => {
     const { scripts } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-    for (const [, name] of (text + guide).matchAll(/\bpnpm (package:[a-z]+|dev\b|test\b|typecheck|build[a-z:]*|pictures)/g)) expect(scripts, name).toHaveProperty([name]);
+    for (const [, name] of (text + guide).matchAll(/\bpnpm (package:[a-z]+|dev\b|test\b|typecheck|build[a-z:]*)/g)) expect(scripts, name).toHaveProperty([name]);
   });
 });
