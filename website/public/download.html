@@ -14,6 +14,8 @@
     <meta property="og:description" content="Download Chute, the free and open-source desktop assistant, for Windows, macOS and Linux. Early alpha." />
     <meta property="og:url" content="https://chute.omnisyncfi.nl/download" />
     <meta property="og:image" content="https://chute.omnisyncfi.nl/assets/share.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Chute's orb hanging in a blue sky" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
@@ -22,7 +24,7 @@
     <link rel="preload" href="/assets/geist-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/site.css" />
     <link rel="expect" href="#ready" blocking="render" />
-    <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is this like OpenAI’s Skydive?","acceptedAnswer":{"@type":"Answer","text":"Same idea: an assistant that uses your computer for you. Chute is open source, runs on Windows, macOS and Linux, and works with the AI model you choose."}},{"@type":"Question","name":"Which model should I pick?","acceptedAnswer":{"@type":"Answer","text":"A paid one for real work. The free ones are fine for a first look, but they keep Chute waiting. Models on your own computer work too, if it is strong enough."}},{"@type":"Question","name":"macOS says Chute is damaged.","acceptedAnswer":{"@type":"Answer","text":"It is not, but it is not signed by Apple either. Move Chute to Applications, then run this once in Terminal: xattr -cr /Applications/Chute.app"}},{"@type":"Question","name":"What does it send?","acceptedAnswer":{"@type":"Answer","text":"What it sees goes to the AI models you choose, and answers it reads aloud go to the voice you choose. Both can run on your own computer. Your keys stay encrypted on your computer. Anonymous usage counts can be switched off under System."}}]}</script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is this like OpenAI’s Skydive?","acceptedAnswer":{"@type":"Answer","text":"Same idea: an assistant that uses your computer for you. Chute is open source, runs on Windows, macOS and Linux, and works with the AI model you choose. The page “Chute or Skydive” compares them."}},{"@type":"Question","name":"Which model should I pick?","acceptedAnswer":{"@type":"Answer","text":"A paid one for real work. The free ones are fine for a first look, but they keep Chute waiting. Models on your own computer work too, if it is strong enough."}},{"@type":"Question","name":"macOS says Chute is damaged.","acceptedAnswer":{"@type":"Answer","text":"It is not, but it is not signed by Apple either. Move Chute to Applications, then run this once in Terminal: xattr -cr /Applications/Chute.app"}},{"@type":"Question","name":"What does it send?","acceptedAnswer":{"@type":"Answer","text":"What it sees goes to the AI models you choose, and answers it reads aloud go to the voice you choose. Both can run on your own computer. Your keys stay encrypted on your computer. Anonymous usage counts can be switched off under System."}}]}</script>
     <script src="/analytics-config.js"></script>
     <script src="/analytics.js"></script>
   </head>
@@ -44,11 +46,12 @@
           <h2>Before you jump</h2>
           <p>This is an early alpha that can move your mouse and type for you. It starts in preview, so nothing happens until you allow it. Stay with it, and press <kbd>Esc</kbd> to stop.</p>
           <div class="faq">
-            <details><summary>Is this like OpenAI’s Skydive?</summary><p>Same idea: an assistant that uses your computer for you. Chute is open source, runs on Windows, macOS and Linux, and works with the AI model you choose.</p></details>
+            <details><summary>Is this like OpenAI’s Skydive?</summary><p>Same idea: an assistant that uses your computer for you. Chute is open source, runs on Windows, macOS and Linux, and works with the AI model you choose. The page “Chute or Skydive” compares them.</p></details>
             <details><summary>Which model should I pick?</summary><p>A paid one for real work. The free ones are fine for a first look, but they keep Chute waiting. Models on your own computer work too, if it is strong enough.</p></details>
             <details><summary>macOS says Chute is damaged.</summary><p>It is not, but it is not signed by Apple either. Move Chute to Applications, then run this once in Terminal: <code>xattr -cr /Applications/Chute.app</code></p></details>
             <details><summary>What does it send?</summary><p>What it sees goes to the AI models you choose, and answers it reads aloud go to the voice you choose. Both can run on your own computer. Your keys stay encrypted on your computer. Anonymous usage counts can be switched off under System.</p></details>
           </div>
+          <p class="more">More about Chute <a href="/windows">on Windows</a>, <a href="/linux">on Linux</a>, and <a href="/skydive-alternative">next to Skydive</a>.</p>
           <p class="more"><a href="https://github.com/RJ-14/chute#readme">Everything else is in the readme</a></p>
         </div>
       </section>
@@ -66,6 +69,9 @@
             <li><a href="/download" aria-current="page">Download</a></li>
           </ul>
           <ul class="menu-more">
+            <li><a href="/skydive-alternative">Chute or Skydive</a></li>
+            <li><a href="/windows">Chute on Windows</a></li>
+            <li><a href="/linux">Chute on Linux</a></li>
             <li><a href="https://github.com/RJ-14/chute">Source on GitHub</a></li>
             <li><a href="https://github.com/RJ-14/chute/issues">Report a problem</a></li>
             <li><a href="https://omnisyncfi.nl/?utm_source=chute&amp;utm_medium=referral&amp;utm_campaign=crosspromo" data-track="CrossPromo click_omnisyncfi menu">OmniSyncFi, by the same maker</a></li>

@@ -12,14 +12,17 @@ const root = path.dirname(here);
 const out = (name) => path.join(here, 'public', name);
 const require = createRequire(import.meta.url);
 
+// A page gets a new date only when it changed; a date that always changes tells a search engine nothing.
+const before = (name) => (fs.existsSync(out(name)) ? fs.readFileSync(out(name), 'utf8') : '');
+const dates = Object.fromEntries([...before('sitemap.xml').matchAll(/<loc>([^<]+)<\/loc><lastmod>([^<]+)</g)].map((m) => [m[1], m[2]]));
+const today = new Date().toISOString().slice(0, 10);
+const listed = PAGES.filter((p) => p.index !== false).map((p) => {
+  const url = SITE + p.path;
+  return `  <url><loc>${url}</loc><lastmod>${(before(p.file) === shell(p) && dates[url]) || today}</lastmod></url>`;
+});
 for (const page of PAGES) fs.writeFileSync(out(page.file), shell(page));
 for (const file of ['site.css', 'site.js', 'analytics.js']) fs.copyFileSync(path.join(here, 'src', file), out(file));
-
-const day = new Date().toISOString().slice(0, 10);
-fs.writeFileSync(
-  out('sitemap.xml'),
-  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${PAGES.map((p) => `  <url><loc>${SITE}${p.path}</loc><lastmod>${day}</lastmod></url>`).join('\n')}\n</urlset>\n`,
-);
+fs.writeFileSync(out('sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${listed.join('\n')}\n</urlset>\n`);
 
 // The orbs are drawn by the app's own component, so the site never shows one that the app does not have.
 const vite = await createServer({ root, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });

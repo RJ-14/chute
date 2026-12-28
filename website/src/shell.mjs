@@ -11,9 +11,16 @@ export const NAV = [
   ['/download', 'Download'],
 ];
 
+/** For people who come from a search. In the menu, but not on the way down. */
+const MORE = [
+  ['/skydive-alternative', 'Chute or Skydive'],
+  ['/windows', 'Chute on Windows'],
+  ['/linux', 'Chute on Linux'],
+];
+
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
-export function shell({ path, title, description, sky, body, jsonLd = [], home = false }) {
+export function shell({ path, title, description, sky, body, jsonLd = [], home = false, index = true }) {
   const url = SITE + path;
   return `<!doctype html>
 <html lang="en">
@@ -22,15 +29,16 @@ export function shell({ path, title, description, sky, body, jsonLd = [], home =
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${esc(title)}</title>
     <meta name="description" content="${esc(description)}" />
-    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="robots" content="${index ? 'index, follow, max-image-preview:large' : 'noindex'}" />
     <meta name="theme-color" content="${sky[0]}" />
-    <link rel="canonical" href="${url}" />
-    <meta property="og:type" content="website" />
+${index ? `    <link rel="canonical" href="${url}" />\n` : ''}    <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Chute" />
     <meta property="og:title" content="${esc(title)}" />
     <meta property="og:description" content="${esc(description)}" />
     <meta property="og:url" content="${url}" />
     <meta property="og:image" content="${SITE}/assets/share.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Chute's orb hanging in a blue sky" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
@@ -53,6 +61,7 @@ ${body.trim()}
 ${NAV.map(([href, name]) => `            <li><a href="${href}"${href === path ? ' aria-current="page"' : ''}>${name}</a></li>`).join('\n')}
           </ul>
           <ul class="menu-more">
+${MORE.map(([href, name]) => `            <li><a href="${href}"${href === path ? ' aria-current="page"' : ''}>${name}</a></li>`).join('\n')}
             <li><a href="${REPO}">Source on GitHub</a></li>
             <li><a href="${REPO}/issues">Report a problem</a></li>
             <li><a href="https://omnisyncfi.nl/?utm_source=chute&amp;utm_medium=referral&amp;utm_campaign=crosspromo" data-track="CrossPromo click_omnisyncfi menu">OmniSyncFi, by the same maker</a></li>

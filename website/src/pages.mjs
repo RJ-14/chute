@@ -1,10 +1,11 @@
 import { SITE } from './shell.mjs';
+import { FOUND } from './found.mjs';
 const REPO = 'https://github.com/RJ-14/chute';
 
 const next = (href, text) => `<p class="next"><a href="${href}">${text}</a></p>`;
 
 const FAQ = [
-  ['Is this like OpenAI’s Skydive?', 'Same idea: an assistant that uses your computer for you. Chute is open source, runs on Windows, macOS and Linux, and works with the AI model you choose.'],
+  ['Is this like OpenAI’s Skydive?', 'Same idea: an assistant that uses your computer for you. Chute is open source, runs on Windows, macOS and Linux, and works with the AI model you choose. The page “Chute or Skydive” compares them.'],
   ['Which model should I pick?', 'A paid one for real work. The free ones are fine for a first look, but they keep Chute waiting. Models on your own computer work too, if it is strong enough.'],
   ['macOS says Chute is damaged.', 'It is not, but it is not signed by Apple either. Move Chute to Applications, then run this once in Terminal: xattr -cr /Applications/Chute.app'],
   ['What does it send?', 'What it sees goes to the AI models you choose, and answers it reads aloud go to the voice you choose. Both can run on your own computer. Your keys stay encrypted on your computer. Anonymous usage counts can be switched off under System.'],
@@ -13,10 +14,10 @@ const FAQ = [
 export const PAGES = [
   {
     file: 'index.html', path: '/', home: true,
-    title: 'Chute: tell your computer what to do',
-    description: 'Chute is a free, open-source assistant that uses your computer for you. An alternative to OpenAI’s Skydive for Windows, macOS and Linux.',
+    title: 'Chute: open-source Skydive alternative for Windows, Mac and Linux',
+    description: 'Tell your computer what to do, and Chute clicks and types for you. A free, open-source alternative to OpenAI’s Skydive, with the AI model you choose.',
     sky: ['#2459c4', '#4a82e3'],
-    jsonLd: [{
+    jsonLd: [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'Chute', url: `${SITE}/` }, {
       '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Chute', applicationCategory: 'UtilitiesApplication',
       operatingSystem: 'Windows, macOS, Linux', url: `${SITE}/`, downloadUrl: `${REPO}/releases`, license: 'https://opensource.org/licenses/MIT',
       description: 'Experimental open-source desktop assistant that clicks, types and talks. An alternative to OpenAI’s Skydive for Windows, macOS and Linux.',
@@ -28,6 +29,7 @@ export const PAGES = [
       <button type="button" class="orb orb-big" data-orb aria-label="Change the orb"></button>
       <p class="found" role="status"></p>
       <h1>Tell your computer what to do.</h1>
+      <p class="what">A free, <a href="/skydive-alternative">open-source alternative to OpenAI’s Skydive</a>, for <a href="/windows">Windows</a>, macOS and <a href="/linux">Linux</a>.</p>
       <p><a href="/hands">See what happens</a></p>
     </main>`,
   },
@@ -154,9 +156,11 @@ export const PAGES = [
           <div class="faq">
 ${FAQ.map(([q, a]) => `            <details><summary>${q}</summary><p>${a.replace(/(xattr .*)$/, '<code>$1</code>')}</p></details>`).join('\n')}
           </div>
+          <p class="more">More about Chute <a href="/windows">on Windows</a>, <a href="/linux">on Linux</a>, and <a href="/skydive-alternative">next to Skydive</a>.</p>
           <p class="more"><a href="${REPO}#readme">Everything else is in the readme</a></p>
         </div>
       </section>
     </main>`,
   },
+  ...FOUND,
 ];
