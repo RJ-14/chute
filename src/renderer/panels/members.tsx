@@ -139,7 +139,7 @@ const Recognizing: React.FC = () => {
             <input type="checkbox" role="switch" className="switch mt-0.5" checked={settings.voiceLearning} onChange={(e) => void updateSettings({ voiceLearning: e.target.checked })} />
             <span>
               It gets to know these voices better while they talk
-              <span className="block text-[13px] leading-relaxed text-slate-400">From longer sentences it is sure about. It always compares with what was read aloud, so it cannot drift to another voice, and it keeps no sound.</span>
+              <span className="block text-[13px] leading-relaxed text-slate-400">From longer sentences it is sure about. It always compares with what was read aloud, to keep it from drifting to another voice, and it keeps no sound.</span>
             </span>
           </label>
         </>

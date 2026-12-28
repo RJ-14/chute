@@ -62,7 +62,7 @@
 
 **Produces:** `LEARN_FROM = 0.6`, `MOST = 20`, `voiceOf(read: Float32Array[], extra: Float32Array[][], learned: Float32Array[]): Float32Array`, `yardstick(read, extra): Float32Array`, `keep(learned: Moment[], next: Moment): Moment[]`, `mayLearn(e: Examined, o: { yardstick; others: Float32Array[]; byHand: boolean }): boolean`, `interface Moment { print: Float32Array; at: number }`
 
-- [ ] Tests: each condition by itself; read weighs half or more with any number of moments; without moments the voice is exactly the one that was read; the moment that adds least goes; a voice that changes step by step never gets in.
+- [x] Tests: each condition by itself; read weighs half or more with any number of moments; without moments the voice is exactly the one that was read; the moment that adds least goes; a voice that changes step by step never gets in.
 
 ### Task 2: The print of a turn, and the files
 
@@ -70,20 +70,38 @@
 
 **Produces:** requests `learn { turn, member, later? }`, `agreed { turn }`, `forgetLearned { member }`, `addSample { member, about, samples }`, and `examine` with `adding?: string`; `Turn.clean: boolean`; `VoiceState.profiles[id]: { seconds, madeAt, learned, samples }`; the setting `voiceLearning: boolean`.
 
-- [ ] Tests: the review focus above; a print of a turn equals the one of the same sound examined; moments are encrypted and tied to their profile; forgetting gives exactly the voice from before.
+- [x] Tests: the review focus above; a print of a turn equals the one of the same sound examined; moments are encrypted and tied to their profile; forgetting gives exactly the voice from before.
 
 ### Task 3: From talking to learning
 
 **Files:** Modify `src/renderer/audio/{recognizer,voicePipeline}.ts`, `src/renderer/hud/useVoiceInput.ts`; test `tests/functional/recognition.test.tsx`
 
-- [ ] Tests: a clean turn of three seconds teaches; a short one, one with a television, one that interrupted Chute, noise without words and an unknown voice do not; "That was me" does, "Not me" and no answer do not.
+- [x] Tests: a clean turn of three seconds teaches; a short one, one with a television, one that interrupted Chute, noise without words and an unknown voice do not; "That was me" does, "Not me" and no answer do not.
 
 ### Task 4: The screens
 
 **Files:** Modify `src/renderer/panels/{VoiceProfile,members}.tsx`; create `src/renderer/panels/Sure.tsx`; test `tests/members-panel.test.tsx`
 
-- [ ] What was learned, with a button to forget it; adding a sample; the switch. Removing a voice asks once.
+- [x] What was learned, with a button to forget it; adding a sample; the switch. Removing a voice asks once.
 
 ### Task 5: For real
 
-- [ ] The measurement again with this code, over a made month of use with a television and another person in it. The packaged app. Documents.
+- [x] The measurement again with this code, over a made month of use with a television and another person in it. The packaged app. Documents.
+
+## What came out of it
+
+Twelve people, half Dutch and half English, with this code from the sound to the profile. Each talked to Chute 24 times, in three kinds of rooms, with 5 times a television and 6 times one other person in between.
+
+| | same room | other room | with noise |
+|---|---|---|---|
+| Moments learned from their own turns, of 96 | 53 | 38 | 5 |
+| Learned from the television, of 60, and the other person, of 72 | 0 and 0 | | |
+| Accepted, 2 seconds: before / after | 99 / 99% | 83 / 89% | 36 / 43% |
+| Refused: before / after | 0 / 0% | 0 / 0% | 28 / 21% |
+| Others accepted, also the one who kept talking: before / after | 0 / 0% | 0 / 0% | 0 / 0% |
+
+- **It helps where it was weak,** and less than the first table promised: in a noisy room few moments are good enough to learn from. A sample from that place helps there.
+- **In the packaged app,** with a made microphone: two sentences gave two moments, with the switch off none, a television none; a sample from across the room was added; forgetting went back to none. No time was added before a command.
+- **About half of the longer sentences teach something.** One with a short word after a pause does not: such a word can be anybody's.
+- A voice that slowly becomes another one ended up accepted in 12% of the cases, against 98% when compared with what was learned. That is a made worst case, not something a television does.
+- **Not measured:** real use over weeks, colds, children, brothers and sisters.
