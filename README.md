@@ -11,6 +11,7 @@
   <a href="https://chute.omnisyncfi.nl">Website</a> &nbsp;&nbsp;
   <a href="#download">Download</a> &nbsp;&nbsp;
   <a href="#models">Models</a> &nbsp;&nbsp;
+  <a href="docs/guide.md">Guide</a> &nbsp;&nbsp;
   <a href="#build-it-yourself">Build it yourself</a> &nbsp;&nbsp;
   <a href="SECURITY.md">Security</a>
 </p>
@@ -202,7 +203,7 @@ To make an app you can install, follow [Building Chute](docs/building.md).
 
 </details>
 
-How it is put together is in [docs/architecture.md](docs/architecture.md). Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+Every feature, screen and setting is explained in [the guide](docs/guide.md). How it is put together is in [docs/architecture.md](docs/architecture.md). Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## By the same maker
 
