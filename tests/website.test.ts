@@ -20,6 +20,14 @@ describe('website', () => {
     }
   });
 
+  it('lists every page for search engines, except the one that says there is nothing', () => {
+    const listed = [...read('sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]).sort();
+    const canonical = pages.filter((p) => p !== '404.html').map((p) => /rel="canonical" href="([^"]+)"/.exec(read(p))![1]).sort();
+    expect(listed).toEqual(canonical);
+    expect(read('404.html')).toContain('content="noindex"');
+    for (const url of listed) expect(read('index.html'), url).toContain(`href="${new URL(url).pathname}"`);
+  });
+
   it('shows every orb the app has', () => {
     const orbs = JSON.parse(read('orbs.js').replace(/^window\.CHUTE_ORBS=/, '').replace(/;\s*$/, ''));
     expect(Object.keys(orbs)).toEqual(ORB_STYLES.map((o) => o.id));

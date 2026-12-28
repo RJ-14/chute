@@ -84,6 +84,8 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 }
 .hero h1 { max-width: 13em; margin-top: 3svh; font-size: clamp(36px, 5.4vw, 72px); letter-spacing: -0.04em; line-height: 1.04; }
 .hero p:last-child { margin-top: 24px; }
+/* The body text of this page is small, so this line carries what Chute is. */
+.hero .what { max-width: 30em; margin-top: 24px; }
 .found { min-height: 24px; font-size: 16px; line-height: 24px; }
 .clouds { position: absolute; inset: 0; overflow: hidden; }
 .clouds i {
@@ -186,6 +188,26 @@ code { overflow-wrap: anywhere; }
 .more { margin-top: 32px; }
 .ground :focus-visible { outline-color: #a6bfff; }
 
+/* ---- pages for people who come from a search */
+.deep main.read { max-width: 860px; margin: 0 auto; padding: 72px 24px 220px; }
+.read h1 { font-size: clamp(38px, 6vw, 72px); line-height: 1.04; }
+.read h1 + p { margin-top: 28px; font-size: 22px; }
+.read h2 { margin: 64px 0 16px; font-size: 30px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.15; }
+.read h2 ~ p { max-width: 34em; }
+.read p + p { margin-top: 16px; }
+.read ol, .read ul { max-width: 34em; padding-left: 1.3em; list-style: decimal; }
+.read ul { list-style: disc; }
+.read li + li { margin-top: 10px; }
+.read .go { margin-top: 36px; }
+.read pre { margin: 16px 0; padding: 18px 22px; border-radius: 18px; background: var(--night); color: var(--pale); font: 15px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.read .small { margin-top: 20px; font-size: 16px; }
+.compare { padding: 12px 28px; overflow-x: auto; }
+.compare table { width: 100%; border-collapse: collapse; font-size: 17px; text-align: left; }
+.compare th, .compare td { padding: 14px 20px 14px 0; vertical-align: top; }
+.compare tr + tr, .compare tbody tr { border-top: 1px solid var(--night-2); }
+.compare th { font-weight: 600; }
+.compare tbody th { width: 22%; color: var(--muted); font-weight: 400; }
+
 /* ---- the bar */
 .dock { position: fixed; z-index: 5; left: 50%; bottom: 24px; width: min(var(--bar-width), calc(100vw - 24px)); translate: -50% 0; view-transition-name: bar; }
 .bar { border-radius: 34px; background: var(--night); color: var(--pale); box-shadow: 0 12px 32px rgb(10 25 60 / 0.35); overflow: clip; }
@@ -241,6 +263,9 @@ code { overflow-wrap: anywhere; }
   .dock { bottom: 12px; }
 }
 @media (max-width: 520px) {
+  .compare { padding: 8px 18px; }
+  .compare table { font-size: 15px; }
+  .compare th, .compare td { padding-right: 12px; }
   body { font-size: 18px; }
   .surface { padding: 22px; border-radius: 26px; }
   /* Nobody installs a desktop app on a phone; the menu still has it. */
