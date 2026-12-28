@@ -50,6 +50,29 @@ export class Turn {
     for (const p of pieces) this.pieces[p.n] = p;
   }
 
+  /** What was said from this moment on, for a turn that starts later. */
+  since(ms: number): Update {
+    return { at: this.at, pieces: this.all.filter((p) => p.to > ms), parts: this.parts.filter((p) => p.from >= ms) };
+  }
+
+  /** When the first word of somebody Chute listens to began. */
+  get first(): number | undefined {
+    return this.all.find((p) => this.label(p) !== 'other')?.from;
+  }
+  /** Sounds that are too short to say whose they are. One of them may be "stop". */
+  get bits(): Array<[from: number, to: number]> {
+    return this.all.filter((p) => p.spoken < TELLING_MS && ['short', 'unlike'].includes(this.label(p))).map((p) => [Math.max(0, p.from - 100), p.to + 100]);
+  }
+  /** Up to where it is known who talks. */
+  get known(): number {
+    const open = this.all.at(-1);
+    return open?.open && !open.scores ? open.from : this.at;
+  }
+  /** Somebody else is heard in it too. */
+  get others(): boolean {
+    return this.mixed;
+  }
+
   private get everyone(): boolean {
     return this.o.listenTo === 'everyone';
   }
@@ -158,8 +181,7 @@ export class Turn {
     const label = new Map(all.map((p) => [p, this.label(p)]));
     const theirs = (p: Piece) => label.get(p) === 'other' || (mixed && label.get(p) === 'unlike');
     const left = all.filter((p) => !theirs(p));
-    const short = all.some((p) => p.spoken < TELLING_MS && ['short', 'unlike'].includes(label.get(p)!));
-    const end = (verdict: TurnEnd['verdict'], who: string): TurnEnd => ({ verdict, who, cut: mixed && (verdict === 'mine' || verdict === 'doubt') ? this.cuts(all.filter(theirs), left) : [], short });
+    const end = (verdict: TurnEnd['verdict'], who: string): TurnEnd => ({ verdict, who, cut: mixed && (verdict === 'mine' || verdict === 'doubt') ? this.cuts(all.filter(theirs), left) : [], short: this.bits.length > 0 });
     if (spoken < SPEECH_MS) return end('none', UNKNOWN);
 
     const sure = this.sure();

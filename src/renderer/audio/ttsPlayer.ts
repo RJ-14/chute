@@ -64,7 +64,11 @@ export function playingLevel(): number | undefined {
   return loudness ? (loudness[Math.floor(activeAudio.currentTime / LOUDNESS_STEP)] ?? 0) * activeAudio.volume : undefined;
 }
 
-async function measure(audio: HTMLAudioElement, sound: ArrayBuffer): Promise<void> {
+/** Gets what Chute's own voice sounds like, so that it is never taken for a person. */
+let ownVoice: ((voice: string, samples: Float32Array) => void) | undefined;
+export const onOwnVoice = (fn: typeof ownVoice): void => void (ownVoice = fn);
+
+async function measure(audio: HTMLAudioElement, sound: ArrayBuffer, voice: string): Promise<void> {
   try {
     const rate = 16_000;
     const samples = (await new OfflineAudioContext(1, 1, rate).decodeAudioData(sound)).getChannelData(0);
@@ -74,6 +78,7 @@ async function measure(audio: HTMLAudioElement, sound: ArrayBuffer): Promise<voi
       return Math.sqrt(part.reduce((sum, x) => sum + x * x, 0) / part.length);
     });
     if (activeAudio === audio) loudness = levels;
+    ownVoice?.(voice, samples.slice(0, 10 * rate));
   } catch {
     // Then it stays unknown.
   }
@@ -228,6 +233,7 @@ function playAudioBlob(
   mimeType: string,
   volume: number,
   token: number,
+  voice: string,
 ): Promise<boolean> {
   return new Promise((resolve) => {
     if (token !== playbackToken) {
@@ -247,7 +253,7 @@ function playAudioBlob(
       audio.volume = Math.max(0, Math.min(1, volume));
       activeAudio = audio;
       loudness = null;
-      void measure(audio, bytes.buffer);
+      void measure(audio, bytes.buffer, voice);
 
       let settled = false;
       const cleanup = (ok: boolean) => {
@@ -399,6 +405,7 @@ export async function playSpeech(
           res.mimeType || 'audio/mpeg',
           volume,
           token,
+          `${lastProvider} ${lastVoice}`,
         );
         if (!played && token === playbackToken) {
           fellBack = true;

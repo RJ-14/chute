@@ -550,7 +550,12 @@ function registerIpcHandlers(): void {
     }
   };
   ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_STATE, async () => automations.state());
-  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_PROPOSE, (_ev, draft: Draft) => orError(async () => ({ startedId: (await automations.propose(draft, 'user')).started?.id })));
+  ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_PROPOSE, (_ev, draft: Draft, who?: string) =>
+    orError(async () => {
+      const asker = people.asker(who);
+      return { startedId: (await automations.propose(draft, asker.owner ? 'user' : { name: asker.name })).started?.id };
+    }),
+  );
   ipcMain.handle(IPC_CHANNELS.AUTOMATIONS_ACCEPT, (_ev, id: string, draft: Draft) =>
     orError(async () => {
       const before = store.getSettings().dryRun;

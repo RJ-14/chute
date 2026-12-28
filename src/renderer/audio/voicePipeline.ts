@@ -1,8 +1,11 @@
 import { SttProviderId, SttTranscribeResult } from '../../shared/types';
-import { cleanTranscript } from '../../shared/speech';
 import type { MicSettings } from '../../shared/micFilters';
 import { Microphone, openMicrophone } from './microphone';
 import { OwnVoice } from './ownVoice';
+import { Recognition } from './recognizer';
+import { cleanTranscript, isStopPhrase } from '../../shared/speech';
+import { UNKNOWN } from '../../shared/people';
+import type { TurnEnd } from '../../shared/voiceTurn';
 
 export function playVoiceChime(kind: 'listen' | 'barge-in' | 'done'): void {
   if (typeof window === 'undefined') return;
@@ -64,6 +67,8 @@ export interface Heard {
   chunks: Blob[];
   /** How loud it was, compared with Chute's own voice. */
   echo: number;
+  /** Tells whose voice it is. Not there while Chute does not recognize voices. */
+  recognition?: Recognition;
 }
 
 const LOOK_MS = 50;
@@ -77,16 +82,19 @@ export class VoiceBargeInMonitor {
   private timer: ReturnType<typeof setInterval> | null = null;
   private heard: Heard | null = null;
   private stopped = false;
+  private recognition?: Recognition;
 
-  async start(opts: { mic: MicSettings; floor: number; own: OwnVoice; playing: () => number | undefined; onBargeIn: (heard: Heard) => void }): Promise<boolean> {
+  async start(opts: { recognition?: Recognition; mic: MicSettings; floor: number; own: OwnVoice; playing: () => number | undefined; onBargeIn: (heard: Heard) => void }): Promise<boolean> {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return false;
     try {
       const mic = await openMicrophone(opts.mic);
       this.mic = mic;
+      this.recognition = opts.recognition;
       if (this.stopped) {
         this.stop();
         return false;
       }
+      void this.recognition?.open(mic);
       this.ctx = new AudioContext();
       const analyser = this.ctx.createAnalyser();
       analyser.fftSize = 2048;
@@ -121,11 +129,13 @@ export class VoiceBargeInMonitor {
         echo = Math.max(echo, opts.own.ratio(rms));
         // About 200 ms: a cough or a key press is shorter.
         if (++voiced < 4) return;
-        const { heard } = this;
+        const { heard, recognition } = this;
         this.heard = null;
         this.mic = null;
+        this.recognition = undefined;
         this.stop();
-        opts.onBargeIn({ ...heard, echo });
+        recognition?.begin();
+        opts.onBargeIn({ ...heard, echo, recognition });
       }, LOOK_MS);
       return true;
     } catch {
@@ -139,6 +149,8 @@ export class VoiceBargeInMonitor {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.forget();
+    this.recognition?.close();
+    this.recognition = undefined;
     this.mic?.close();
     this.mic = null;
     void this.ctx?.close().catch(() => {});
@@ -161,7 +173,8 @@ export class VoiceBargeInMonitor {
   }
 }
 
-export type VoiceCaptureOutcome = 'spoken' | 'silent' | 'cancelled' | 'failed';
+/** other: somebody Chute does not listen to. doubt: only the user knows whether it was them. */
+export type VoiceCaptureOutcome = 'spoken' | 'silent' | 'cancelled' | 'failed' | 'other' | 'doubt';
 
 export interface VoiceCaptureResult {
   outcome: VoiceCaptureOutcome;
@@ -171,6 +184,12 @@ export interface VoiceCaptureResult {
   wentOn?: boolean;
   /** The filter of the microphone could not start. */
   unfiltered?: boolean;
+  /** Whose voice it was, or in doubt: who it sounds like. Nothing while Chute does not recognize voices. */
+  who?: string;
+  /** The voice itself was recognized, not only that it came right after. */
+  sure?: boolean;
+  /** Voices could not be told apart this time. */
+  broken?: boolean;
 }
 
 const FRAME_MS = 60;
@@ -183,6 +202,8 @@ const WENT_ON_MS = 360;
 /** After one word it is soon clear whether there comes more; Chute's own voice waits for it. */
 const IN_DOUBT_MS = 700;
 const MAX_TURN_MS = 60_000;
+/** After somebody else was taken for the user twice, Chute talks on until the right voice has said this much. */
+const SURE_MS = 1000;
 
 async function toBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -204,8 +225,16 @@ export class AudioClipRecorder {
   private vadTimer: ReturnType<typeof setInterval> | null = null;
   private chunks: Blob[] = [];
   private cancelled = false;
+  private recognition?: Recognition;
 
   async recordAndTranscribe(opts: {
+    recognition?: Recognition;
+    /** In which language this person speaks. */
+    languageOf?: (who: string) => string | undefined;
+    /** Something is going on that "stop" would stop. */
+    canStop?: () => boolean;
+    /** It is the right voice, for a second already. */
+    onSure?: () => void;
     mic: MicSettings;
     engine: SttProviderId;
     language?: string;
@@ -220,6 +249,7 @@ export class AudioClipRecorder {
   }): Promise<VoiceCaptureResult> {
     const api = window.chute;
     this.mic = opts.heard?.mic ?? null;
+    this.recognition = opts.heard?.recognition ?? opts.recognition;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined' || !api?.transcribeAudio) {
       this.cleanup();
       return { outcome: 'failed', text: '', error: 'Audio recording is not available here.' };
@@ -240,6 +270,11 @@ export class AudioClipRecorder {
     }
 
     const { stream, failed } = this.mic;
+    const recognition = this.recognition;
+    if (recognition && !opts.heard) {
+      void recognition.open(this.mic);
+      recognition.begin();
+    }
     const unfiltered = failed && { unfiltered: true };
     const mimeType = audioType();
     const recorder = opts.heard?.recorder ?? new MediaRecorder(stream, { mimeType });
@@ -256,21 +291,31 @@ export class AudioClipRecorder {
     let interimDone = true;
     let nextInterimMs = 900;
     let voicedAtInterim = 0;
+    /** Which parts the last request left out. */
+    let interimCut = '';
+    let told = false;
 
-    const transcribe = async (): Promise<SttTranscribeResult> =>
-      api.transcribeAudio({
-        audioBase64: await toBase64(new Blob(this.chunks, { type: mimeType })),
-        mimeType,
-        language: opts.language,
-        engine: opts.engine,
-      });
+    const send = async (sound: Blob, language = opts.language): Promise<SttTranscribeResult> =>
+      api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine });
+    const everything = () => new Blob(this.chunks, { type: mimeType });
+    /** Nothing that is clearly from somebody else is sent, and with others in it also nothing that is not known yet. */
+    const sofar = (): { sound: Blob; key: string } => {
+      const turn = recognition && !recognition.broken ? recognition.turn : undefined;
+      if (!turn?.others) return { sound: everything(), key: '' };
+      const { cut } = turn.end();
+      const until = Math.min(turn.known, (turn.lastMine ?? 0) + 200);
+      return { sound: recognition!.without(cut, until), key: `${JSON.stringify(cut)} ${until}` };
+    };
+    const transcribe = () => send(sofar().sound);
 
     const startInterim = () => {
       interimDone = false;
       voicedAtInterim = voicedMs;
       // The first word appears after a second; later updates come less often.
       nextInterimMs = Math.min(8_000, Math.round(nextInterimMs * 1.6));
-      const result = transcribe().catch(
+      const { sound, key } = sofar();
+      interimCut = key;
+      const result = send(sound).catch(
         (err: unknown): SttTranscribeResult => ({
           ok: false,
           text: '',
@@ -319,6 +364,22 @@ export class AudioClipRecorder {
           ambient = ambient * 0.95 + rms * 0.05;
         }
 
+        if (recognition && !recognition.broken) {
+          const { turn, elapsed, quiet } = recognition;
+          // The voice counts, not the room: a television does not keep a turn open.
+          if (quiet !== undefined) lastVoicedAt = now - quiet;
+          voicedMs = turn.spoken;
+          if (!told && turn.sureMs >= SURE_MS) {
+            told = true;
+            opts.onSure?.();
+          }
+          const over = quiet === undefined ? elapsed >= NOTHING_HEARD_MS : quiet >= (opts.heard && laterMs < WENT_ON_MS ? Math.min(silenceMs, IN_DOUBT_MS) : silenceMs);
+          if (now - started >= MAX_TURN_MS || over || (opts.heard && turn.clearlyOther)) return this.stop();
+          const fresh = voicedMs - voicedAtInterim;
+          const due = fresh >= nextInterimMs || (fresh >= MIN_VOICED_MS && (quiet ?? 0) >= 350);
+          if (!livePaused && interimDone && turn.maySend && due) startInterim();
+          return;
+        }
         const spoke = voicedMs >= MIN_VOICED_MS;
         const quietMs = now - (lastVoicedAt || started);
         if (now - started >= MAX_TURN_MS || quietMs >= (!spoke ? NOTHING_HEARD_MS : opts.heard && laterMs < WENT_ON_MS ? Math.min(silenceMs, IN_DOUBT_MS) : silenceMs)) {
@@ -327,13 +388,25 @@ export class AudioClipRecorder {
         }
         const fresh = voicedMs - voicedAtInterim;
         const due = fresh >= nextInterimMs || (fresh >= MIN_VOICED_MS && quietMs >= 350);
-        if (!livePaused && interimDone && spoke && due) startInterim();
+        // Broken in the middle: then nobody knows whose words these are, and that is asked first.
+        if (!livePaused && interimDone && spoke && due && !recognition) startInterim();
       }, FRAME_MS);
     });
 
     opts.onStopped?.();
+    if (this.cancelled) {
+      this.cleanup();
+      return { outcome: 'cancelled', text: '' };
+    }
+    if (recognition) {
+      const end = await recognition.finish();
+      if (!end) voicedMs = Math.max(voicedMs, recognition.turn.spoken);
+      const said = await this.judged(recognition, end, { voicedMs, lastVoicedAt, interim: interim && { ...interim, cut: interimCut }, sofar, send, opts });
+      this.cleanup();
+      if (this.cancelled) return { outcome: 'cancelled', text: '' };
+      return { ...said, ...unfiltered, ...(said.outcome === 'spoken' && opts.heard && laterMs >= WENT_ON_MS && { wentOn: true }) };
+    }
     this.cleanup();
-    if (this.cancelled) return { outcome: 'cancelled', text: '' };
     if (voicedMs < MIN_VOICED_MS) return { outcome: 'silent', text: '' };
 
     const covered = interim !== undefined && interim.at >= lastVoicedAt + 150;
@@ -343,6 +416,43 @@ export class AudioClipRecorder {
     if (!final.ok) return { outcome: 'failed', text: '', error: final.error || 'Speech could not be transcribed.' };
     const text = cleanTranscript(final.text);
     return text ? { outcome: 'spoken', text, ...unfiltered, ...(opts.heard && laterMs >= WENT_ON_MS && { wentOn: true }) } : { outcome: 'silent', text: '' };
+  }
+
+  /** What becomes of the words, now that it is known whose they are. */
+  private async judged(
+    recognition: Recognition,
+    end: TurnEnd | undefined,
+    { voicedMs, lastVoicedAt, interim, sofar, send, opts }: {
+      voicedMs: number;
+      lastVoicedAt: number;
+      interim?: { at: number; result: Promise<SttTranscribeResult>; cut: string };
+      sofar: () => { sound: Blob; key: string };
+      send: (sound: Blob, language?: string) => Promise<SttTranscribeResult>;
+      opts: { language?: string; languageOf?: (who: string) => string | undefined; canStop?: () => boolean };
+    },
+  ): Promise<VoiceCaptureResult> {
+    const silent: VoiceCaptureResult = { outcome: 'silent', text: '' };
+    if (end ? end.verdict === 'none' : voicedMs < MIN_VOICED_MS) return silent;
+    if (end?.verdict === 'other') {
+      const other: VoiceCaptureResult = { outcome: 'other', text: '' };
+      // "Stop" always works, whoever says it.
+      if (!end.short || !opts.canStop?.()) return other;
+      const bits = await send(recognition.only(recognition.turn.bits));
+      const text = bits.ok ? cleanTranscript(bits.text) : '';
+      return isStopPhrase(text) ? { outcome: 'spoken', text, who: UNKNOWN } : other;
+    }
+
+    const language = end?.verdict === 'mine' ? (opts.languageOf?.(end.who) ?? opts.language) : opts.language;
+    const { sound, key } = sofar();
+    const covered = interim !== undefined && interim.at >= lastVoicedAt + 150 && interim.cut === key && language === opts.language;
+    let final = covered ? await interim.result : await send(sound, language);
+    if (covered && !final.ok) final = await send(sound, language);
+    if (!final.ok) return { outcome: 'failed', text: '', error: final.error || 'Speech could not be transcribed.' };
+    const text = cleanTranscript(final.text);
+    if (!text) return silent;
+    if (end?.verdict === 'mine') return { outcome: 'spoken', text, who: end.who, ...(recognition.turn.who && { sure: true }) };
+    if (isStopPhrase(text)) return { outcome: 'spoken', text, who: UNKNOWN };
+    return { outcome: 'doubt', text, ...(end && { who: end.who }), ...(!end && { broken: true }) };
   }
 
   /** Ends the turn now and uses what was said. */
@@ -359,6 +469,8 @@ export class AudioClipRecorder {
   private cleanup(): void {
     if (this.vadTimer) clearInterval(this.vadTimer);
     this.vadTimer = null;
+    this.recognition?.close();
+    this.recognition = undefined;
     this.mic?.close();
     this.mic = null;
     void this.ctx?.close().catch(() => {});

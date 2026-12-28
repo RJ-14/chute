@@ -276,7 +276,7 @@ export interface ChuteBridgeAPI {
   answerRuleSuggestion: (id: string, yes: boolean) => Promise<AppRule[]>;
   getAutomations: () => Promise<AutomationState>;
   /** Starts it when it only tells or asks something; otherwise it becomes a proposal. `error` says why not. */
-  proposeAutomation: (draft: Draft) => Promise<{ startedId?: string; error?: string }>;
+  proposeAutomation: (draft: Draft, who?: string) => Promise<{ startedId?: string; error?: string }>;
   acceptAutomation: (proposalId: string, draft: Draft) => Promise<{ error?: string }>;
   refuseAutomation: (proposalId: string) => Promise<void>;
   changeAutomation: (id: string, draft: Draft) => Promise<{ error?: string }>;
