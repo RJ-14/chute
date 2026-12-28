@@ -256,6 +256,19 @@ describe('a turn', () => {
     expect(s.world.forks[0].killed).toBe(true);
   });
 
+  it('also when the page forgot to close it, but not while somebody talks', async () => {
+    const s = setup();
+    await made(s);
+    vi.useFakeTimers();
+    await s.service.ask({ do: 'open', turn: 't' });
+    vi.advanceTimersByTime(9 * 60_000);
+    s.service.hear('t', sound(1, 800));
+    vi.advanceTimersByTime(9 * 60_000);
+    expect(s.world.forks[0].killed).toBe(false);
+    vi.advanceTimersByTime(1.1 * 60_000);
+    expect(s.world.forks[0].killed).toBe(true);
+  });
+
   it('learns what Chute itself sounds like, once for each voice', async () => {
     const s = setup();
     await made(s);

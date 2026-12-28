@@ -26,6 +26,7 @@ export class VoiceService {
   private count = 0;
   private turns = new Set<string>();
   private idle?: NodeJS.Timeout;
+  private usedAt = 0;
   private getting?: { abort: AbortController; done: Promise<void>; percent: number };
   private problem?: string;
   private profiles = new Map<string, Profile>();
@@ -86,6 +87,7 @@ export class VoiceService {
 
   hear(turn: string, samples: Float32Array): void {
     if (!this.turns.has(turn) || !isSound(samples)) return;
+    this.usedAt = Date.now();
     this.process?.postMessage({ do: 'hear', turn, samples });
   }
 
@@ -296,9 +298,15 @@ export class VoiceService {
     for (const fn of waiting) fn({ is: 'done', id: 0, error: 'Recognizing voices stopped.' });
   }
 
-  private rest(): void {
+  /** Goes by the last sound: a page that was reloaded closes nothing. */
+  private rest(ms = UNUSED_MS): void {
     clearTimeout(this.idle);
-    this.idle = setTimeout(() => (this.turns.size > 0 ? this.rest() : this.end()), UNUSED_MS);
+    if (ms === UNUSED_MS) this.usedAt = Date.now();
+    this.idle = setTimeout(() => {
+      const left = this.usedAt + UNUSED_MS - Date.now();
+      if (left > 0) this.rest(left);
+      else this.end();
+    }, ms);
     this.idle.unref?.();
   }
 

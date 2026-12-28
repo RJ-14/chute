@@ -57,6 +57,7 @@ Talk to it, and talk over it. It stops when you do.
 - **You see your words while you’re still saying them.** Answers appear as captions on screen, and Chute’s own cursor shows what it is doing.
 - **Hands-free, if you like.** Have a conversation without touching anything, and interrupt whenever you want.
 - **Filters for the microphone.** From nothing at all to a noisy room, a soft voice, or only what is close by. Make your own with sliders, and hear the difference first. Each microphone remembers its own.
+- **Knows who is talking.** Let Chute learn your voice in half a minute, and it follows only you, also with a television on. Others in the house get their own memories, language and voice; your logins and permissions stay yours. Off until you turn it on, and all of it on your own computer.
 - **Ten kinds of voices.** Edge Neural v2, Groq Orpheus, Gemini TTS, ElevenLabs Flash v2.5, Cartesia Sonic 2, Deepgram Aura 2, OpenAI `gpt-4o-mini-tts`, and three that never leave your computer: Kokoro-82M, Piper and the voices of your system. It starts speaking after the first sentence.
 - **Speech recognition** with Web Speech, Groq, OpenAI or a local Whisper.
 

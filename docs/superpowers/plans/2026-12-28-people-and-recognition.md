@@ -53,8 +53,8 @@
 - `MemoryItem.of?: string` (`'shared'` or the id of a member; nothing for the owner). `listMemories(limit, whose = OWNER)` gives own and shared, for `UNKNOWN` only shared, for `'all'` everything. `addMemory(content, category, appScope, of?)`, `shareMemory(id, shared)`, `forgetMember(id)`.
 - `SessionRecord.askedBy?: string`, the name when it was not the owner.
 
-- [ ] Tests: a 0.7.0 database keeps its memories, as the owner's; every scope above; the same text for two people is two memories; other programs get owner and shared only; removing a person takes memories and learned steps along; the owner cannot be removed; an unknown id is never the owner.
-- [ ] Implement, run, commit.
+- [x] Tests: a 0.7.0 database keeps its memories, as the owner's; every scope above; the same text for two people is two memories; other programs get owner and shared only; removing a person takes memories and learned steps along; the owner cannot be removed; an unknown id is never the owner.
+- [x] Implement, run, commit.
 
 ### Task 2: Somebody else's task
 
@@ -66,20 +66,20 @@
 - `SignInRequest.guest?: boolean`: a yes on the screen each time, "always" does not exist.
 - `propose(draft, from)` with `from: 'guest'`: always a card, `Proposal.askedBy?: string`.
 
-- [ ] Tests, one for each cell of the table: memories read and saved; login that is always allowed still asks; God mode and Permissive ask as Sensible; an "always" for a folder, app and recipient does not count and a "never" does; "Always" is not offered; an automation becomes a card; the owner's earlier conversation, answers and learned steps are not in what the model gets; a spoken yes does not approve; steering the owner's task is refused; "stop" works.
-- [ ] Implement, run, commit.
+- [x] Tests, one for each cell of the table: memories read and saved; login that is always allowed still asks; God mode and Permissive ask as Sensible; an "always" for a folder, app and recipient does not count and a "never" does; "Always" is not offered; an automation becomes a card; the owner's earlier conversation, answers and learned steps are not in what the model gets; a spoken yes does not approve; steering the owner's task is refused; "stop" works.
+- [x] Implement, run, commit.
 
 ### Task 3: From sound to a voice
 
 **Files:** Create `src/main/voice/fbank.ts`, `src/main/voice/engine.ts`, `src/main/voice/pieces.ts`; test `tests/voice-engine.test.ts`
 
 **Produces:**
-- `features(samples: Float32Array): { frames: number; data: Float32Array }`: 80 mel bands as Kaldi makes them (25 ms every 10 ms, Hamming, edges mirrored, mean of each band taken out), for samples from -1 to 1 times 32768.
+- `features(samples: Float32Array): { frames: number; data: Float32Array }`: 80 mel bands as Kaldi makes them (25 ms every 10 ms, Povey window, edges mirrored, mean of each band taken out).
 - `interface Models { speech(frame: Float32Array): Promise<number>; print(samples: Float32Array): Promise<Float32Array>; reset(): void }`, `loadModels(dir): Promise<Models>`
 - `class Pieces { constructor(models, voices: Record<string, Float32Array[]>); hear(samples): Promise<Update>; finish(): Promise<Update> }`; `interface Piece { n: number; from: number; to: number; open: boolean; spoken: number; scores?: Record<string, number> }` and `interface Update { at: number; pieces: Piece[] }`, in ms. A score at 0.7 s, 1.2 s, 1.7 s and at the end of a piece.
 
-- [ ] Tests: features equal to the Kaldi library within 0.01 on a fixed signal; pieces end at a pause and at 2 s; no score below 0.5 s; a voice is a mean of its prints. With `CHUTE_VOICE_MODELS` set: the same print as in the measurements.
-- [ ] Implement, run, commit.
+- [x] Tests: features equal to the Kaldi library within 0.01 on a fixed signal; pieces end at a pause and at 2 s; no score below 0.5 s; a voice is a mean of its prints. With `CHUTE_VOICE_MODELS` set: the same print as in the measurements.
+- [x] Implement, run, commit.
 
 ### Task 4: Whose turn it is
 
@@ -87,8 +87,8 @@
 
 **Produces:** `class Turn { constructor(o: { listenTo: 'everyone' | string[]; last?: { who: string; ago: number } }); take(u: Update): void; readonly lastMine: number; readonly spoken: number; end(): { verdict: 'mine' | 'other' | 'doubt' | 'none'; who: string; maybe?: string; cut: Array<[from: number, to: number]> } }` and `sureOf(): string | undefined`, who it is so far.
 
-- [ ] Tests: each outcome and each border of the scores; short commands with and without somebody recognized just before; a television before, after and through the user; `lastMine` goes back when a piece turns out to be somebody else's; everyone: known, unknown, two people; Chute's own voice is nobody.
-- [ ] Implement, run, commit.
+- [x] Tests: each outcome and each border of the scores; short commands with and without somebody recognized just before; a television before, after and through the user; `lastMine` goes back when a piece turns out to be somebody else's; everyone: known, unknown, two people; Chute's own voice is nobody.
+- [x] Implement, run, commit.
 
 ### Task 5: The process, the model and the profiles
 
@@ -99,8 +99,8 @@
 - `VoiceRequest`: `state`, `getModel`, `examine` (one sample), `save` (a profile), `forget`, `removeAll`, `open`, `finish`, `close`, `own` (Chute's own voice).
 - `VoiceState { on: boolean; canKeep: boolean; model: 'none' | 'getting' | 'ready'; percent?: number; problem?: string; profiles: Record<string, { seconds: number; madeAt: number }> }`
 
-- [ ] Tests: off means no process and no download; a wrong hash is thrown away; without encryption no profile; files hold no readable print; a crash gives `broken` to open turns; the process stops after 10 minutes and starts again; removing a person removes the file.
-- [ ] Implement, run, commit.
+- [x] Tests: off means no process and no download; a wrong hash is thrown away; without encryption no profile; files hold no readable print; a crash gives `broken` to open turns; the process stops after 10 minutes and starts again; removing a person removes the file.
+- [x] Implement, run, commit.
 
 ### Task 6: Recognition in the voice pipeline
 
@@ -108,8 +108,8 @@
 
 **Produces:** `VoiceCaptureOutcome` gets `'other' | 'doubt'`; `VoiceCaptureResult.who?: string`; store `doubt: { text: string; who: string; until: number } | null` and `settleDoubt(mine: boolean)`.
 
-- [ ] Tests with a stand-in for the recognizer: every combination of recognition and filter; other voices are never sent; a turn ends with a television on; parts are cut; doubt runs nothing until the button and lapses after 8 s; "stop" by anyone; talking over Chute by a television resumes where it was, and after two of those the voice is not paused until a second of the right voice; the last text is made again in the language of who it was; broken recognition asks.
-- [ ] Implement, run, commit.
+- [x] Tests with a stand-in for the recognizer: every combination of recognition and filter; other voices are never sent; a turn ends with a television on; parts are cut; doubt runs nothing until the button and lapses after 8 s; "stop" by anyone; talking over Chute by a television resumes where it was, and after two of those the voice is not paused until a second of the right voice; the last text is made again in the language of who it was; broken recognition asks.
+- [x] Implement, run, commit.
 
 ### Task 7: The screens
 
@@ -120,11 +120,31 @@
 - Making a profile: what is kept and the tick, six sentences, talking freely with a live meter, whom to listen to.
 - "Only listen to me", typed or said, only makes it stricter.
 
-- [ ] Tests: the whole flow; every reason to read a sentence again; the tick is needed; nothing is asked while recognition is off; spoken words never widen whom Chute listens to; one click shares a memory.
-- [ ] Implement, run, commit.
+- [x] Tests: the whole flow; every reason to read a sentence again; the tick is needed; nothing is asked while recognition is off; spoken words never widen whom Chute listens to; one click shares a memory.
+- [x] Implement, run, commit.
 
 ### Task 8: For real
 
-- [ ] The measurements of the design again with this code: scores, pieces and turns, with a television before, after and through the user, in Dutch and English. Speed, memory, and the time added after the last word.
-- [ ] The packaged app with a made microphone: profile, "only me", television, doubt, off.
-- [ ] README and design brought up to date. All tests, types and packaging. Commit. Nothing pushed.
+- [x] The measurements of the design again with this code: scores, pieces and turns, with a television before, after and through the user, in Dutch and English. Speed, memory, and the time added after the last word.
+- [x] The packaged app with a made microphone: profile, "only me", television, doubt, off.
+- [x] README and design brought up to date. All tests, types and packaging. Commit. Nothing pushed.
+
+## What came out of it
+
+Measured on the Mac (M3) with public recordings: 28 readers, half Dutch and half English, known from 30 seconds of one book and tested on another. "Television" is somebody else's voice, narrow and echoing.
+
+| | Dutch | English |
+|---|---|---|
+| A sentence of 3 seconds: accepted / asked / refused | 41 / 1 / 0 of 42 | 42 / 0 / 0 of 42 |
+| One second, with nobody recognized before | 18 / 6 / 0 of 28 (4 were silence) | 22 / 6 / 0 of 28 |
+| Television alone, 8 seconds: accepted / asked | 0 / 3 of 28 | 0 / 0 of 28 |
+| Television, user, television: accepted / asked | 27 / 1 of 28 | 27 / 1 of 28 |
+| Of the user's words cut out there | 2.5% | 0.5% |
+| Of the television left in | 42% | 29% |
+| Turn over after the last word, television still on | 1.7 s, at most 3.9 | 1.7 s, at most 3.4 |
+
+- **In the packaged app,** with a made microphone: 50 ms extra from the last word to the command. A sentence between a television went to the speech engine as 3.5 to 3.9 of 20 seconds. A television alone sent nothing. Off: no process. Talking over Chute worked; a television paused it twice for less than a second, and then no more.
+- **The process** takes 200 to 400 MB while it runs. The app grows by 15 MB, the download is 30 MB.
+- **The first 0.7 seconds of speech can score low** through the browser's own processing (0.2, and 0.8 half a second later). So nobody is called somebody else before 1.2 seconds. The process also looks at each last second by itself, which halved the words lost where one voice goes over in another.
+- **What is left of a television** in the text is the part right next to the user's words, and what sounds through them. That is for step 4.
+- The scores and rules were tuned on these same recordings, so real use will be somewhat worse. **Not measured:** real microphones and rooms, Windows, Linux, children, a cold.

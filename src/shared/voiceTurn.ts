@@ -57,7 +57,7 @@ export class Turn {
 
   /** How much what was said last sounds like this person. */
   latest(id: string): number | undefined {
-    return this.all.filter((p) => p.scores).at(-1)?.scores?.[id];
+    return this.all.filter((p) => p.scores && p.spoken >= TELLING_MS).at(-1)?.scores?.[id];
   }
 
   /** When the first word of somebody Chute listens to began. */
@@ -72,6 +72,11 @@ export class Turn {
   get known(): number {
     const open = this.all.at(-1);
     return open?.open && !open.scores ? open.from : this.at;
+  }
+  /** Every piece is over, with a pause behind it. */
+  get settled(): boolean {
+    const last = this.all.at(-1);
+    return last !== undefined && !last.open && this.at - last.to > PAUSE_MS;
   }
   /** Somebody else is heard in it too. */
   get others(): boolean {
@@ -148,7 +153,8 @@ export class Turn {
     const { mixed } = this;
     const last = this.all.filter((p) => {
       const l = this.label(p);
-      return l === 'mine' || l === 'doubt' || (l === 'short' && (p.open || !mixed)) || (l === 'unlike' && !mixed && !p.open);
+      // The first second can sound unlike anybody. Until it is sure, the user may be in the middle of a sentence.
+      return l === 'mine' || l === 'doubt' || (l !== 'other' && (p.open || !mixed));
     }).at(-1);
     return last?.to;
   }

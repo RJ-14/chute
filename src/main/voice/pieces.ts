@@ -90,7 +90,8 @@ export class Pieces {
     this.piece ??= { n: this.count++, from: Math.round(from), to: 0, open: true, spoken: 0 };
     const { piece } = this;
     this.sound.push(frame);
-    piece.to = Math.round(now);
+    // A word dies out in the room for a while; it ends where it was surely speech.
+    if (sure >= STARTS) piece.to = Math.round(now);
     piece.spoken = Math.round(this.sound.length * FRAME_MS);
     this.changed.set(piece.n, piece);
     this.run = [...this.run.slice(1 - PART), { sound: frame, at: from }];

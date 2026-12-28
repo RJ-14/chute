@@ -1,14 +1,13 @@
 import { BUILT_IN, MicSettings, STANDARD } from '../../shared/micFilters';
 import type { Sample } from '../../shared/voice';
 import { Microphone, openMicrophone } from './microphone';
-import { tap } from './tap';
+import { tap, TAP_RATE } from './tap';
 
-const LUMP_MS = 100;
 /** Enough to be a sentence, then this much silence ends it. */
 const SPOKEN_MS = 1500;
 const PAUSE_MS = 900;
 const MOST_MS = 15_000;
-const LEAD = 3;
+const LEAD_MS = 300;
 
 const loudness = (s: Float32Array): number => Math.sqrt(s.reduce((sum, x) => sum + x * x, 0) / s.length);
 function join(lumps: Float32Array[]): Float32Array {
@@ -52,6 +51,7 @@ export class Reading {
       let room = 0.004;
       let spoken = 0;
       let quiet = 0;
+      let kept = 0;
       const done = () => {
         this.taking = this.give = undefined;
         resolve(this.closed || standard.length === 0 ? undefined : { bare: join(bare), standard: join(standard) });
@@ -61,19 +61,22 @@ export class Reading {
         bare.push(b);
         standard.push(s);
         const level = loudness(s);
+        const ms = (s.length * 1000) / TAP_RATE;
+        kept += ms;
         if (level > Math.max(0.008, room * 3)) {
-          spoken += LUMP_MS;
+          spoken += ms;
           quiet = 0;
         } else {
           room = room * 0.9 + level * 0.1;
-          quiet += LUMP_MS;
+          quiet += ms;
           // Waiting for the first word takes as long as it takes.
-          if (spoken === 0 && bare.length > LEAD) {
+          if (spoken === 0 && kept > LEAD_MS) {
+            kept -= ms;
             bare.shift();
             standard.shift();
           }
         }
-        if ((spoken >= SPOKEN_MS && quiet >= PAUSE_MS) || bare.length * LUMP_MS >= MOST_MS) done();
+        if ((spoken >= SPOKEN_MS && quiet >= PAUSE_MS) || kept >= MOST_MS) done();
       };
     });
   }

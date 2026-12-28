@@ -95,6 +95,13 @@ describe('with a television on', () => {
     expect(turn([[2000, TV]]).end.short).toBe(false);
   });
 
+  it('does not end in the middle of a sentence because its second half begins unlike me', () => {
+    const t = new Turn({ listenTo: ['me'] });
+    t.take({ at: 1500, pieces: [{ n: 0, from: 0, to: 1500, open: false, spoken: 1500, scores: ME }] });
+    t.take({ at: 3100, pieces: [{ n: 1, from: 2400, to: 3100, open: true, spoken: 700, scores: { me: 0.22 } }] });
+    expect(t.lastMine).toBe(3100);
+  });
+
   it('is over when I stop, however long the television goes on', () => {
     const t = new Turn({ listenTo: ['me'] });
     const give = (at: number, p: Piece) => (t.take({ at, pieces: [p] }), t.lastMine);
@@ -102,9 +109,12 @@ describe('with a television on', () => {
     expect(give(1500, { n: 0, from: 0, to: 1500, open: true, spoken: 1500, scores: ME })).toBe(1500);
     // Not known yet, so it may be me.
     expect(give(2400, { n: 1, from: 2000, to: 2400, open: true, spoken: 400 })).toBe(2400);
-    // It was not.
-    expect(give(2800, { n: 1, from: 2000, to: 2800, open: true, spoken: 800, scores: TV })).toBe(1500);
+    // Less than a second says too little: ending now could be in the middle of my sentence.
+    expect(give(2800, { n: 1, from: 2000, to: 2800, open: true, spoken: 800, scores: TV })).toBe(2800);
+    // It was not me.
+    expect(give(3200, { n: 1, from: 2000, to: 3200, open: true, spoken: 1200, scores: TV })).toBe(1500);
     expect(give(4000, { n: 1, from: 2000, to: 4000, open: false, spoken: 2000, scores: TV })).toBe(1500);
+    // It goes on without a pause, so this is still the same voice.
     expect(give(4600, { n: 2, from: 4000, to: 4600, open: true, spoken: 600 })).toBe(1500);
     expect(t.clearlyOther).toBe(false);
   });

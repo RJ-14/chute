@@ -42,7 +42,7 @@ const Identities: React.FC<{ onPick: (identity?: { id: string; label: string }) 
   return (
     <div className="flex flex-wrap gap-2">
       {list?.map((p) => <button key={p.id} type="button" className="choice" onClick={() => onPick({ id: p.id, label: p.label })}>{p.label}</button>)}
-      <button type="button" className="choice" onClick={() => onPick(undefined)}>the one chosen then</button>
+      <button type="button" className="choice" onClick={() => onPick(undefined)}>the identity you choose then</button>
     </div>
   );
 };
@@ -74,7 +74,7 @@ const Page: React.FC<{ member: Member }> = ({ member: m }) => {
     name: 'Speed', label: rate[1], value: String(rate[0]), choices: SPEEDS.map(([v, label]) => ({ value: String(v), label })),
     onChange: (v) => (own ? void updateSettings({ ttsRate: Number(v) }) : save({ ttsRate: Number(v) })),
   };
-  const identity: Phrase = { name: 'Identity for sites', label: m.identity?.label ?? 'the one chosen then', body: (close) => <Identities onPick={(i) => (save({ identity: i }), close())} /> };
+  const identity: Phrase = { name: 'Identity for sites', label: m.identity?.label ?? 'the identity you choose then', body: (close) => <Identities onPick={(i) => (save({ identity: i }), close())} /> };
 
   return (
     <div className="max-w-xl space-y-4">
@@ -176,7 +176,7 @@ export function memberStops(s: Store): Stop[] {
       return {
         id: m.id,
         title: called(m),
-        note: m.id === OWNER ? 'The owner: logins, permissions and settings are theirs' : m.id in s.voices.profiles ? 'Chute knows this voice' : 'No voice learned',
+        note: m.id === OWNER ? 'The owner: logins, permissions and settings are yours' : m.id in s.voices.profiles ? 'Chute knows this voice' : 'No voice learned',
         words: 'person language name persoon taal',
         body: <Page key={`${m.id} ${m.name}`} member={m} />,
         items: [

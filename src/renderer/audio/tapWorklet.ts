@@ -2,8 +2,8 @@
 declare const registerProcessor: (name: string, made: new () => object) => void;
 declare const AudioWorkletProcessor: new () => { readonly port: MessagePort };
 
-/** A tenth of a second at 16 kHz. */
-const LUMP = 1600;
+/** A twentieth of a second at 16 kHz. */
+const LUMP = 800;
 
 /** Hands over the sound itself: the first input is the microphone, the second what comes out of the filter. */
 class MicTapProcessor extends AudioWorkletProcessor {

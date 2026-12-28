@@ -12,6 +12,7 @@ const BEFORE_MS = 5_000;
 const LEAD_MS = 250;
 /** Longer without a word from the model means that it is stuck. */
 const STUCK_MS = 6_000;
+const FRESH_MS = 120;
 
 /** Listens to an open microphone together with the model that tells voices apart. */
 export class Recognition {
@@ -28,6 +29,7 @@ export class Recognition {
   private sent = 0;
   private from = 0;
   private started = false;
+  private tookAt = 0;
 
   constructor(private who: { listenTo: ListenTo; last?: () => { who: string; ago: number } | undefined }) {
     this.turn = this.fresh();
@@ -70,6 +72,7 @@ export class Recognition {
   }
 
   private take(update: NonNullable<VoiceHeard['update']>): void {
+    this.tookAt = Date.now();
     this.turn.take({ at: update.at, pieces: update.pieces.filter((p) => p.to > this.from), parts: update.parts?.filter((p) => p.from >= this.from) });
   }
 
@@ -89,13 +92,16 @@ export class Recognition {
   /** How long nobody Chute listens to has said anything. Undefined while they have not said a word. */
   get quiet(): number | undefined {
     const { lastMine, at } = this.turn;
-    return lastMine === undefined ? undefined : at - lastMine;
+    // The time since the last word from the model counts too; what it has not heard yet comes within a moment.
+    return lastMine === undefined ? undefined : at - lastMine + Math.min(FRESH_MS, Date.now() - this.tookAt);
   }
 
   async finish(): Promise<TurnEnd | undefined> {
     this.stopTap?.();
     this.stopTap = undefined;
     if (this.broken) return undefined;
+    // After a pause everything is known already.
+    if (this.turn.settled) return this.turn.end();
     const reply = await window.chute?.voices({ do: 'finish', turn: this.id }).catch(() => undefined);
     // It broke on the last word.
     if (!reply?.ok || this.broken) return undefined;

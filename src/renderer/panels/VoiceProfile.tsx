@@ -162,7 +162,7 @@ const Make: React.FC<{ member: Member; onEnd: () => void }> = ({ member, onEnd }
         {`${own ? 'You read' : `${member.name} reads`} six sentences in ${languageName(language)}, half a minute in all. Chute keeps them, and what it learns from them, encrypted on this computer. Nothing of it is sent anywhere, and you can remove it at any moment.`}
       </p>
       {state.model !== 'ready' && <p className="text-[13px] text-slate-400">Before the first time Chute downloads what it needs for this, 30 MB. After that it works without internet.</p>}
-      <p className="text-[13px] text-slate-400">Somebody can play a recording of a voice. So a voice never opens your vault and never approves anything.</p>
+      <p className="text-[13px] text-slate-400">Somebody can play a recording of a voice. So a voice that Chute knows opens no vault, and gives nobody more rights than without it.</p>
       <label className="flex items-start gap-3 text-[15px]">
         <input type="checkbox" className="mt-1" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
         {own ? 'This is my own voice, and I agree.' : `${member.name} is here and agrees.`}
