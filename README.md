@@ -113,19 +113,13 @@ The settings are sentences. Click the underlined words to change them, or type w
 
 ## Download
 
-Everything is on the [releases page](https://github.com/RJ-14/chute/releases).
-
-| | File | Good to know |
+| | How to get it | Good to know |
 |---|---|---|
-| **Windows** | `Chute-*-win-x64-setup.exe` or `-portable.exe` | Windows 10 or 11 (x64) |
-| **macOS** | `Chute-*-mac-*.dmg` or `.zip` | macOS 13 or later. Allow **Accessibility** and **Screen Recording** in System Settings |
-| **Linux** | `Chute-*-linux-*.AppImage` or `.deb` | X11 with `xdotool`, or Wayland with `ydotool`. `python3-gi` and `gir1.2-atspi-2.0` let it read the controls. Restart a browser that was already open once |
+| **Linux** | Free on the [releases page](https://github.com/RJ-14/chute/releases): `.AppImage` or `.deb` | X11 with `xdotool`, or Wayland with `ydotool`. `python3-gi` and `gir1.2-atspi-2.0` let it read the controls. Restart a browser that was already open once |
+| **Windows** 10 or 11 | [Build it yourself](docs/building.md) for free, or wait for the ready-made app | 64-bit Intel and AMD |
+| **macOS** 13 or later | [Build it yourself](docs/building.md) for free, or wait for the ready-made app | Allow **Accessibility** and **Screen Recording** in System Settings |
 
-**macOS says Chute is damaged.** It is not, but it is not signed by Apple either. Move Chute to Applications, then run this once in Terminal:
-
-```bash
-xattr -cr /Applications/Chute.app
-```
+**Rather not build anything?** Ready-made apps for Windows and macOS are planned for **$1.99**, less than a cup of coffee. No tools and no terminal, and you help Chute along.
 
 ## Before you jump
 
@@ -178,13 +172,7 @@ To let Chute click and type while you develop:
 
 If your package manager skipped unpacking Electron, `pnpm dev` repairs it the first time.
 
-**Installers** end up in `release/`. Make each on its own system:
-
-```bash
-pnpm package:win
-CSC_IDENTITY_AUTO_DISCOVERY=false pnpm package:mac
-pnpm package:linux
-```
+To make an app you can install, follow [Building Chute](docs/building.md).
 
 **Models and voices on your own computer.** Install [Ollama](https://ollama.com/download), start it with `ollama serve`, and download a model such as `qwen2.5vl:3b` or `qwen2.5:7b` under **Thinking and voice**. For a voice, run a server such as [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) on `http://localhost:8880/v1` and choose Kokoro in the same place.
 
@@ -201,9 +189,7 @@ pnpm package:linux
 | `pnpm build` | Build the app without packaging it |
 | `pnpm package:win`, `:mac`, `:linux` | Make the installers |
 | `pnpm package:dir` | Make the app as a folder in `release/`, for a quick try |
-| `pnpm release:mac v0.7.0` | On a Mac, after GitHub made the draft release: test, build and add the Mac app, then make the release public |
-| `pnpm build:website` | Write the website from `website/src/` into `website/public/` |
-| `pnpm pictures` | Take the pictures in this readme and the icons of the website again, from the app’s own components |
+| `pnpm pictures` | Take the pictures in this readme again, from the app’s own components |
 
 </details>
 

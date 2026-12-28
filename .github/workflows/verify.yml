@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS is tested on a real Mac by scripts/release-mac.mjs: GitHub often has no Mac to give.
+        # macOS is tested on a real Mac: GitHub often has no Mac to give.
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25

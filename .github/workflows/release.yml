@@ -1,4 +1,4 @@
-name: Release Cross-Platform Binaries
+name: Release for Linux
 
 on:
   push:
@@ -20,17 +20,8 @@ jobs:
     uses: ./.github/workflows/verify.yml
 
   build:
-    name: Build (${{ matrix.os }})
     needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            pkg_cmd: pnpm package:win
-          - os: ubuntu-latest
-            pkg_cmd: pnpm package:linux
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -44,31 +35,30 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: ${{ matrix.pkg_cmd }}
+      - run: pnpm package:linux
       - uses: actions/upload-artifact@v7
         with:
-          name: installers-${{ matrix.os }}
+          name: installers-linux
           if-no-files-found: error
           path: |
-            release/*.exe
             release/*.AppImage
             release/*.deb
             release/*.yml
             release/*.blockmap
             !release/builder-debug.yml
 
-  # A draft nobody sees yet. scripts/release-mac.mjs tests and adds the Mac app, then makes it public,
-  # so a release never appears without one of its systems.
+  # A draft nobody sees yet, so its text can be checked before it is made public.
   publish:
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           # Not the screenshots that the tests leave behind.
-          pattern: installers-*
+          pattern: installers-linux
           path: installers
           merge-multiple: true
       - uses: softprops/action-gh-release@v3
@@ -77,15 +67,6 @@ jobs:
           name: Chute ${{ inputs.tag || github.ref_name }} (Experimental Alpha)
           prerelease: true
           draft: true
-          generate_release_notes: true
           fail_on_unmatched_files: true
-          body: |
-            > [!WARNING]
-            > **Highly Experimental Release — Use at Your Own Risk.**
-            > Chute can control your mouse, keyboard, windows, and browser in `LIVE` mode. It starts in `DRY-RUN` preview mode by default. Press `Esc` anytime to stop.
-
-            ### Downloads
-            - **Windows**: `.exe` installer or portable executable
-            - **macOS**: `.dmg` or `.zip` (unsigned community build — macOS may flag it as damaged/broken; run `xattr -cr /Applications/Chute.app` in Terminal after installing)
-            - **Linux**: `.AppImage` or `.deb`
+          body_path: docs/releases/${{ inputs.tag || github.ref_name }}.md
           files: installers/*
