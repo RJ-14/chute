@@ -177,7 +177,7 @@ Only from speech that meets all of these: at least 3 seconds, one voice, good qu
 1. **Microphone filters**, because they build the path for the sound that the rest uses.
 2. **People and recognition.** Done, see the [plan](../plans/2026-12-28-people-and-recognition.md) for what was measured and decided differently. The switch for all of it, people page, voice profile, the switch, the three outcomes, end of turn by voice, separate memories, language and spoken voice, and the table under "Somebody else".
 3. **Learning during use**, and adding samples. Done, see the [plan](../plans/2026-12-28-learning-during-use.md).
-4. **Separating voices that overlap.** Comes with a native part for each system.
+4. **Separating voices that overlap.** Comes with a native part for each system. Done, see the [plan](../plans/2026-12-28-separating-voices.md).
 
 ## Numbers to reach
 
