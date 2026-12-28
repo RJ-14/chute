@@ -40,6 +40,8 @@ export interface MemoryItem {
   category: MemoryCategory;
   content: string;
   appScope?: string;
+  /** Whose it is: a member, or `shared`. Nothing for the owner; see shared/people.ts. */
+  of?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -273,6 +275,10 @@ export interface AgentQuestion {
   kind: 'confirm' | 'choice' | 'input' | 'approval' | 'signin';
   suggestions: string[];
   createdAt: number;
+  /** Asks for a permission or an approval, so not every voice may say yes. */
+  leave?: true;
+  /** Whose task it is, when that is not the owner. */
+  by?: string;
   approval?: {
     risk: 'send' | 'publish' | 'pay' | 'delete' | 'signin' | 'act';
     /** The app it happens in. */
@@ -285,14 +291,15 @@ export interface AgentQuestion {
 
 /** One question of a sign-in. The answer is one of the words in SIGN_IN_ANSWER or the id of a login, never anything secret. */
 export type SignInAsk = { place: string; note?: string } & (
-  | { step: 'allow'; as: string }
+  /** `once`: asked for somebody other than the owner, so there is no "always". */
+  | { step: 'allow'; as: string; once?: true }
   | { step: 'choose'; options: Array<{ id: string; title: string; username?: string }> }
   | { step: 'unlock' | 'vault' | 'code' }
   /** `host` or `app`: where the new login is for. */
   | { step: 'add'; host?: string; app?: { publisher: string; id: string; name: string } }
   | { step: 'yours'; what: string }
-  /** Which identity, and yes to these details and the terms. The answer is the id of the identity. */
-  | { step: 'signup'; keys: PersonKey[]; handle: boolean }
+  /** Which identity, and yes to these details and the terms. The answer is the id of the identity; `identity` is the usual one of whoever asks. */
+  | { step: 'signup'; keys: PersonKey[]; handle: boolean; identity?: string }
   /** `handle`: a username is wanted too. */
   | { step: 'share'; keys: PersonKey[]; person: { id: string; label: string }; handle?: true }
   /** The user corrects a form with a password in it; `login` gets the password if they chose another one. */
@@ -317,6 +324,8 @@ export interface LearnedTask {
   id: string;
   goal: string;
   steps: string[];
+  /** Who asked for it, when that was not the owner. */
+  by?: string;
   /** The task these steps come from. */
   sessionId: string;
   runs: number;
@@ -752,6 +761,8 @@ export interface SessionRecord {
   fullPrompt?: string;
   mode: ExecutionModeId;
   provider: ProviderId;
+  /** The name of who asked, when that was not the owner. */
+  askedBy?: string;
   createdAt: number;
   updatedAt: number;
 }

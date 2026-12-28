@@ -169,6 +169,8 @@ export interface SendCommandRequest {
   screenshotBase64?: string;
   dryRun?: boolean;
   shortcutId?: string;
+  /** Whose voice it was: a member, or `unknown`. Nothing when no voice was recognized. */
+  who?: string;
   /** Who asks, when it is not the user. */
   origin?: CommandOrigin;
 }

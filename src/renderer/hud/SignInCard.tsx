@@ -116,7 +116,7 @@ const Body: React.FC<{ about: SignInAsk; answer: Answer }> = ({ about, answer })
           <Buttons>
             <Button onClick={() => answer(CANCEL)}>No</Button>
             {/* In a page of somebody else it is asked every time. */}
-            {!about.note?.includes('inside a page of') && <Button onClick={() => answer(SIGN_IN_ANSWER.always)}>Always here</Button>}
+            {!about.once && !about.note?.includes('inside a page of') && <Button onClick={() => answer(SIGN_IN_ANSWER.always)}>Always here</Button>}
             <Button main onClick={() => answer(SIGN_IN_ANSWER.yes)}>Yes</Button>
           </Buttons>
         </>

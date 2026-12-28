@@ -36,7 +36,7 @@ const complete = async (person: Person | undefined, more: PersonInput): Promise<
 export const SignUpCard: React.FC<{ about: Of<'signup'>; answer: Answer }> = ({ about, answer }) => {
   const [people] = usePeople();
   const [boxes] = useVaultList(() => ask({ do: 'mailboxes' }));
-  const [chosen, setChosen] = useState<string>();
+  const [chosen, setChosen] = useState<string | undefined>(about.identity);
   const [more, setMore] = useState<PersonInput>({ label: '' });
   const [handle, setHandle] = useState('');
   const { busy, problem, run, setProblem } = useWork();

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { A11ySnapshot, ComputerAction } from '../../shared/types';
 import {
-  answersFor, appFiles, atLevel, baseName, decideNeed, GodMode, isLevel, Level, LEVELS, Need, PermissionInput, PermissionRule, permissionSentence, SavedLevel, samePath, targetName, within,
+  AnyLevel, answersFor, appFiles, atLevel, baseName, decideNeed, forGuest, GodMode, guestLevel, isLevel, Level, levelName, Need, PermissionInput, PermissionRule, permissionSentence, SavedLevel, samePath, targetName, within,
 } from '../../shared/permissions';
 import { LocalStore } from '../db/store';
 import { evaluateGuardrail } from '../security/guardrails';
@@ -30,6 +30,8 @@ const HOUR_MS = 3_600_000;
 export class Permissions {
   /** Whether the user's own task is running: automations and other programs never work in God mode. */
   forUser: () => boolean = () => false;
+  /** Whether what is done now was asked by somebody other than the owner. */
+  guest: () => boolean = () => false;
   onGod: (god: GodMode | null) => void = () => {};
   /** The devices on the network a name or address can stand for. More than one when Chute does not know which network this is. */
   deviceAt: (host: string) => Array<{ id: string; name: string }> = () => [];
@@ -54,9 +56,11 @@ export class Permissions {
     return this.godMode;
   }
 
-  level(): Level {
+  level(): AnyLevel {
     const { level } = this.store.getSettings();
-    return this.god && this.forUser() ? 'god' : isLevel(level) && (level as Level) !== 'god' ? level : 'sensible';
+    const own = isLevel(level) && (level as Level) !== 'god' ? level : 'sensible';
+    if (this.guest()) return guestLevel(own);
+    return this.god && this.forUser() ? 'god' : own;
   }
 
   startGod(forever = false): GodMode {
@@ -119,6 +123,13 @@ export class Permissions {
     this.write([{ ...from, ...to, answer, target: kept }, ...this.own().filter((r) => r !== from && r.id !== from.id && r.id !== to?.id)]);
   }
 
+  /** What the level and the rules say about this, for whoever asks now. `more`: rules for this task only. */
+  decide(need: Need, more: PermissionRule[] = []): ReturnType<typeof decideNeed> {
+    const all = this.list();
+    const { says, rule } = decideNeed(this.level(), [...more, ...(this.guest() ? forGuest(all, need) : all)], need);
+    return { says, rule: rule && (all.find((r) => r.id === rule.id) ?? rule) };
+  }
+
   private own(): PermissionRule[] {
     return this.list().filter((r) => r.id !== 'own-documents');
   }
@@ -132,7 +143,7 @@ export class Permissions {
 
   /** Whether the user forbids this altogether. For what was approved long before it happens. */
   forbids(need: Need): string | undefined {
-    const { says, rule } = decideNeed(this.level(), this.list(), need);
+    const { says, rule } = this.decide(need);
     return says === 'never' ? this.why(need, rule) : undefined;
   }
 
@@ -161,7 +172,7 @@ export class Permissions {
       const need = raw.kind === 'file' && raw.path ? { ...raw, path: realPath(raw.path) } : raw;
       if (need.kind === 'feature' && action.type === 'mcp_call') need.name = `the tool ${this.toolName(action.serverId) ?? action.serverId}`;
       if (need.kind === 'file' && need.path && drives) need.drive = await driveKind(need.path);
-      const { says, rule } = decideNeed(level, rules, need);
+      const { says, rule } = this.decide(need, more.forNow);
       if (says === 'yes') continue;
       // Switching off counts down in view, with a button to stop it. That is the question.
       if (action.type === 'power' && says === 'ask') continue;
@@ -181,7 +192,7 @@ export class Permissions {
 
   private why(need: Need, rule?: PermissionRule): string {
     if (rule) return permissionSentence(rule);
-    const level = LEVELS.find((l) => l.id === this.level())!.name;
+    const level = levelName(this.level());
     const what = need.kind === 'file' ? (need.path ? baseName(need.path) : (need.name ?? 'files')) : targetName({ kind: need.kind, target: need.id, name: need.name });
     return `At “${level}” Chute has no permission for ${what}. The user can give it in the settings.`;
   }

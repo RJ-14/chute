@@ -71,7 +71,6 @@ import { SessionOrchestrator } from './engine/orchestrator';
 import { NetworkService, Scanner } from './network/service';
 import { toOpenableUrl } from './security/urls';
 import { callIt, deviceTarget, NetworkRequest } from '../shared/network';
-import { decideNeed } from '../shared/permissions';
 import { Learner } from './engine/learner';
 import { TelemetryService } from './analytics/telemetry';
 import { AutoUpdaterService } from './updater/autoUpdater';
@@ -1100,7 +1099,7 @@ async function bootstrap(): Promise<void> {
           if (learned) hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, { sessionId: run.sessionId, mode: store.getSettings().activeMode, status: 'idle', learned, timestamp: Date.now() });
         }).catch((err: unknown) => console.error('[chute] Learning:', err)),
       },
-      devicesFor: (prompt) => network.forTask(prompt, (d) => decideNeed(ruleBook.permissions.level(), ruleBook.permissions.list(), { kind: 'device', id: deviceTarget(d.id) }).says !== 'never'),
+      devicesFor: (prompt) => network.forTask(prompt, (d) => ruleBook.permissions.decide({ kind: 'device', id: deviceTarget(d.id) }).says !== 'never'),
       signIn: (req) => signIn.run(req),
       signUp: (req) => signUp.run(req),
       scrub: async (text) => (await identities.scrub([text]))[0],

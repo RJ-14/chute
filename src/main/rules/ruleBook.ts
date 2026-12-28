@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { ABILITIES, Ability, AppRule, decide, hostOf, isBrowser, Place, RuleAnswer, RuleInput, ruleSentence, RuleSuggestion, sameTarget, withDefaults } from '../../shared/rules';
 import { A11ySnapshot, ComputerAction } from '../../shared/types';
-import { atLevel, LEVELS } from '../../shared/permissions';
+import { atLevel, levelName } from '../../shared/permissions';
 import { LocalStore } from '../db/store';
 import { Permissions } from '../permissions/permissions';
 import { assessRisk, inChat, Risk, RiskKind } from '../engine/approvals';
@@ -67,7 +67,9 @@ export class RuleBook {
 
   private decide(ability: Ability, place: Place, recipient?: string): AppRule | undefined {
     // In God mode only what the user forbade by hand still counts.
-    const rules = this.permissions.level() === 'god' ? this.list().filter((r) => r.answer === 'never') : withDefaults(this.list());
+    // What the owner allows is not for somebody else.
+    const own = this.permissions.guest() ? this.list().filter((r) => r.answer !== 'yes') : this.list();
+    const rules = this.permissions.level() === 'god' ? own.filter((r) => r.answer === 'never') : withDefaults(own);
     return decide(rules, ability, place, recipient);
   }
 
@@ -124,7 +126,7 @@ export class RuleBook {
     const says = atLevel(level, topic);
     const always = risk.kind === 'pay' || forGood || (ability === 'send' && !recipient);
     const stranger = ability === 'send' && recipient !== undefined && !this.cases()[keyOf(risk.kind, place, recipient)];
-    if (!rule && says === 'never') return { ...no(ability), reason: `At “${LEVELS.find((l) => l.id === level)!.name}” Chute never ${risk.kind === 'pay' ? 'pays' : 'deletes for good'}.` };
+    if (!rule && says === 'never') return { ...no(ability), reason: `At “${levelName(level)}” Chute never ${risk.kind === 'pay' ? 'pays' : 'deletes for good'}.` };
     let answer: RuleAnswer = rule?.answer ?? (says === 'yes' ? 'yes' : 'ask');
     if (rule?.answer === 'yes' && says !== 'yes' && (always || (stranger && !rule.recipient))) answer = 'ask';
     return { answer, place, ability, risk, recipient, learnable: !always, ruled: rule !== undefined };
@@ -133,7 +135,8 @@ export class RuleBook {
   /** Remembers how an approval went: what kind of action, where and to whom. Never what it said. */
   noted(verdict: Verdict, outcome: 'same' | 'changed' | 'refused'): void {
     const { risk, place, recipient, ability } = verdict;
-    if (!verdict.learnable || !risk || !ability) return;
+    // What is learned becomes a rule of the owner, so only their own answers count.
+    if (!verdict.learnable || !risk || !ability || this.permissions.guest()) return;
     const key = keyOf(risk.kind, place, recipient);
     const cases = this.cases();
     if (outcome !== 'same' && !cases[key]) return;

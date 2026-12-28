@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { LearnedTask } from '../../shared/types';
 import { lasted } from '../../shared/describe';
+import { OWNER, UNKNOWN } from '../../shared/people';
 import type { LocalStore } from '../db/store';
 
 /** One thing a task did or tried, in the order it happened. */
@@ -20,6 +21,8 @@ export interface Recalled {
 }
 
 export interface FinishedRun {
+  /** Who asked: what is learned is theirs. */
+  by?: string;
   prompt: string;
   sessionId: string;
   /** `unsure`: nobody saw that it worked, or the user stopped it. */
@@ -82,12 +85,12 @@ export class Learner {
     if (left.length < all.length) this.save(left);
   }
 
-  recall(prompt: string): Recalled | undefined {
+  recall(prompt: string, by: string = OWNER): Recalled | undefined {
     if (!this.on) return undefined;
     const key = wordsOf(prompt).join(' ');
     const mine = telling(prompt);
     let best: { task: LearnedTask; score: number } | undefined;
-    for (const task of this.list()) {
+    for (const task of this.of(by)) {
       const score = key && wordsOf(task.goal).join(' ') === key ? 2 : alike(mine, telling(task.goal));
       if (score >= ALIKE && score > (best?.score ?? 0)) best = { task, score };
     }
@@ -97,7 +100,9 @@ export class Learner {
   /** What the user is told about it, or undefined when there is nothing to tell. */
   async finished(run: FinishedRun): Promise<string | undefined> {
     if (!this.on || run.end === 'unsure') return undefined;
-    const { used } = run;
+    const { used, by = OWNER } = run;
+    // Nobody to keep it for.
+    if (by === UNKNOWN) return undefined;
     const known = used && this.list().find((t) => t.id === used.id);
     if (run.end === 'failed') {
       if (known) this.save(known.misses + 1 >= MISSES ? this.list().filter((t) => t.id !== known.id) : this.with({ ...known, misses: known.misses + 1 }));
@@ -118,14 +123,18 @@ export class Learner {
     const kept = await this.pick(run, useful);
     if (kept.length === 0 || !this.on) return undefined;
     const now = Date.now();
-    const same = this.list().find((t) => wordsOf(t.goal).join(' ') === wordsOf(run.prompt).join(' '));
+    const same = this.of(by).find((t) => wordsOf(t.goal).join(' ') === wordsOf(run.prompt).join(' '));
     this.save([
-      { id: same?.id ?? crypto.randomUUID(), goal: run.prompt.trim().slice(0, 500), steps: written(kept), sessionId: run.sessionId, runs: (same?.runs ?? 0) + 1, misses: 0, firstMs: same?.firstMs ?? run.ms, lastMs: run.ms, createdAt: same?.createdAt ?? now, lastUsedAt: now },
+      { id: same?.id ?? crypto.randomUUID(), goal: run.prompt.trim().slice(0, 500), steps: written(kept), ...(by !== OWNER && { by }), sessionId: run.sessionId, runs: (same?.runs ?? 0) + 1, misses: 0, firstMs: same?.firstMs ?? run.ms, lastMs: run.ms, createdAt: same?.createdAt ?? now, lastUsedAt: now },
       ...this.list().filter((t) => t.id !== same?.id),
     ]);
     const tried = run.done.filter((d) => !d.text.startsWith('[')).length;
     const skips = tried - kept.length;
     return `Chute learned ${same ? 'a new way' : 'how'} to do this.${skips > 0 ? ` Next time it skips ${skips} of the ${tried} steps it tried.` : ''}`;
+  }
+
+  private of(by: string): LearnedTask[] {
+    return this.list().filter((t) => (t.by ?? OWNER) === by);
   }
 
   private get on(): boolean {

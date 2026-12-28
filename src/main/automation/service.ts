@@ -16,7 +16,8 @@ import { Runner, TaskEnd } from './runner';
 import { Scheduler } from './scheduler';
 import { homePath, SignalSources, Signals } from './signals';
 
-export type AskedBy = 'user' | 'model' | 'program';
+/** `name`: somebody other than the owner. */
+export type AskedBy = 'user' | 'model' | 'program' | { name: string };
 
 export interface AutomationHost {
   store: LocalStore;
@@ -165,13 +166,14 @@ export class AutomationService {
     const said = sentence(draft, this.host.now());
     if (!replaces && this.book.list().filter((a) => a.state !== 'done').length >= MOST_AUTOMATIONS) throw new Error(`There are already ${MOST_AUTOMATIONS} automations.`);
     const notes = await this.check(draft);
-    if (!acts(draft) && from !== 'program' && !replaces) {
+    const guest = typeof from === 'object' ? from.name : undefined;
+    if (!acts(draft) && from !== 'program' && !guest && !replaces) {
       const started = this.book.add(draft);
       this.settled();
       return { started, sentence: said };
     }
     if (!replaces && this.proposals.length >= MOST_PROPOSALS) throw new Error(`The user still has ${MOST_PROPOSALS} proposals to look at.`);
-    const proposal: Proposal = { id: crypto.randomUUID(), draft, notes, ...(from === 'program' ? { fromProgram: true } : {}), ...(replaces ? { replaces } : {}) };
+    const proposal: Proposal = { id: crypto.randomUUID(), draft, notes, ...(from === 'program' ? { fromProgram: true } : {}), ...(guest ? { askedBy: guest } : {}), ...(replaces ? { replaces } : {}) };
     this.proposals = [...this.proposals.filter((p) => !replaces || p.replaces !== replaces), proposal];
     this.changed();
     this.host.attention();
