@@ -638,6 +638,11 @@ func identify() throws -> JSON? {
     return out
 }
 
+/// How much is in a field, also in one that hides it. -1 when it does not tell.
+func lengthOf(_ el: AXUIElement) -> Int {
+    (attr(el, kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue ?? (attr(el, kAXValueAttribute) as? String)?.utf16.count ?? -1
+}
+
 /// Types without the pasteboard, and stops at the first character that would go somewhere else.
 func fillSecret(_ c: JSON) throws -> JSON {
     let stopped: JSON = ["typed": "stopped"]
@@ -669,6 +674,7 @@ func fillSecret(_ c: JSON) throws -> JSON {
         }
     }
     if !field.empty { try pressKeys(["meta"], "a") }
+    var tells = !moves, typed = 0
     for ch in text {
         guard still(places) else { return stopped }
         let units = Array(String(ch).utf16)
@@ -678,7 +684,15 @@ func fillSecret(_ c: JSON) throws -> JSON {
             e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             e.post(tap: .cghidEventTap)
         }
-        usleep(moves ? 60_000 : 4_000)
+        if moves { usleep(60_000); continue }
+        // The page moves the cursor only once it has the character. Without waiting for that, the next ones are on their way already.
+        typed += units.count
+        usleep(tells ? 8_000 : 25_000)
+        let end = CFAbsoluteTimeGetCurrent() + 0.4
+        while tells, lengthOf(field.el) != typed {
+            guard still(places) else { return stopped }
+            if CFAbsoluteTimeGetCurrent() > end { tells = false } else { usleep(4_000) }
+        }
     }
     if (c["enter"] as? Bool) == true {
         usleep(30_000)
