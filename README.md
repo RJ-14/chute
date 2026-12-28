@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  Chute is a free, open-source assistant that uses your computer for you.<br />
+  Chute is an open-source assistant that uses your computer for you.<br />
   Inspired by OpenAI’s Skydive, for Windows, macOS and Linux, with the AI model you choose.
 </p>
 
@@ -115,13 +115,15 @@ The settings are sentences. Click the underlined words to change them, or type w
 
 There are three ways to get Chute. The code is the same for everyone, and stays open.
 
+<p><a href="https://chute.omnisyncfi.nl/get"><img src="docs/assets/get.svg" alt="Get Chute ready to install, for $1.99" height="56" /></a></p>
+
 | | What you get | What it takes |
 |---|---|---|
 | **Build it yourself** | The newest Chute, for Windows, macOS and Linux | Free. A few tools and a terminal: [how to build it](docs/building.md) |
-| **Donate $1.99** (soon) | The newest Chute, ready to install | Less than a cup of tea. No tools, no terminal |
+| **[Get it ready to install](https://chute.omnisyncfi.nl/get)** | The newest Chute, for Windows, macOS and Linux | $1.99 once, less than a cup of tea. No tools, no terminal |
 | **Take 0.7.0** | An older Chute for Windows and Linux, ready to install | Free, on the [releases page](https://github.com/RJ-14/chute/releases). It keeps working, but gets no more updates and does not have the new voice features |
 
-**Why ask for anything?** I am not trying to get rich from this. Chute took a lot of work, and it needs hardware, subscriptions and more to keep going, like my other projects. A small donation covers a little of that. If you would rather not, or cannot, build it yourself with my blessing: it is the same Chute.
+**Why ask for anything?** I am not trying to get rich from this. Chute took a lot of work, and it needs hardware, subscriptions and more to keep going, like my other projects. The $1.99 covers a little of that. If you would rather not, or cannot, build it yourself with my blessing: it is the same Chute.
 
 **Good to know**
 

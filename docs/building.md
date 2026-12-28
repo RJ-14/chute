@@ -2,7 +2,7 @@
 
 Chute is open source, so you can make the newest version yourself, for free, on Windows, macOS and Linux. It takes some developer tools and some time in a terminal, mostly waiting for downloads.
 
-**Rather skip this?** Soon you can donate **$1.99**, less than a cup of tea, and get the newest version ready to install. It helps pay for the hours, hardware and subscriptions behind Chute.
+**Rather skip this?** [Get the newest version ready to install](https://chute.omnisyncfi.nl/get) for **$1.99**, less than a cup of tea. It covers a little of the work, hardware and subscriptions behind Chute.
 
 ## What you need
 
