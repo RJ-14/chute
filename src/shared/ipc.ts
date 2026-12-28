@@ -47,7 +47,9 @@ import { AutomationState, Draft, JournalEntry } from './automation';
 import { VaultAnswers, VaultReply, VaultRequest, VaultState } from './identity';
 import { NetworkRequest, NetworkState } from './network';
 import { GodMode, PermissionInput, PermissionRule, PermissionsView } from './permissions';
+import { MemberInput, PeopleState } from './people';
 import { AppRule, RuleInput, RuleSuggestion } from './rules';
+import { VoiceHeard, VoiceReply, VoiceRequest, VoiceState } from './voice';
 
 export const IPC_CHANNELS = {
   SESSION_SEND: 'chute:session:send',
@@ -56,6 +58,15 @@ export const IPC_CHANNELS = {
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   SESSION_UNDO: 'chute:session:undo',
+  PEOPLE_STATE: 'chute:people:state',
+  PEOPLE_SAVE: 'chute:people:save',
+  PEOPLE_REMOVE: 'chute:people:remove',
+  PEOPLE_CHOOSE: 'chute:people:choose',
+  PEOPLE_CHANGED: 'chute:people:changed',
+  VOICES_ASK: 'chute:voices:ask',
+  VOICES_HEAR: 'chute:voices:hear',
+  VOICES_HEARD: 'chute:voices:heard',
+  VOICES_CHANGED: 'chute:voices:changed',
   NETWORK_ASK: 'chute:network:ask',
   NETWORK_OPEN: 'chute:network:open',
   NETWORK_CHANGED: 'chute:network:changed',
@@ -101,6 +112,7 @@ export const IPC_CHANNELS = {
   MEMORY_LIST: 'chute:memory:list',
   MEMORY_ADD: 'chute:memory:add',
   MEMORY_DELETE: 'chute:memory:delete',
+  MEMORY_SHARE: 'chute:memory:share',
   SKILLS_LIST: 'chute:skills:list',
   SKILLS_SAVE: 'chute:skills:save',
   SKILLS_DELETE: 'chute:skills:delete',
@@ -169,6 +181,8 @@ export interface SendCommandRequest {
   screenshotBase64?: string;
   dryRun?: boolean;
   shortcutId?: string;
+  /** Whose voice it was: a member, or `unknown`. Nothing when no voice was recognized. */
+  who?: string;
   /** Who asks, when it is not the user. */
   origin?: CommandOrigin;
 }
@@ -224,12 +238,25 @@ export type AutomationAction = 'on' | 'paused' | 'run' | 'remove';
 
 export interface ChuteBridgeAPI {
   sendCommand: (req: SendCommandRequest) => Promise<SendCommandResponse>;
-  steerSession: (instruction: string, interruptCurrent?: boolean) => Promise<{ ok: boolean; queued: boolean }>;
-  answerQuestion: (questionId: string, answer: string) => Promise<{ ok: boolean }>;
+  /** `who`: whose voice said it, when Chute recognizes voices. */
+  steerSession: (instruction: string, interruptCurrent?: boolean, who?: string) => Promise<{ ok: boolean; queued: boolean }>;
+  /** `spoken`: said, not clicked or typed. */
+  answerQuestion: (questionId: string, answer: string, spoken?: { who?: string }) => Promise<{ ok: boolean }>;
   interrupt: () => Promise<{ ok: boolean }>;
   /** Without an id: everything that can be put back. */
   undoLastRun: (changeId?: string) => Promise<UndoResult>;
   /** The user's own and learned rules; the built-in ones are in shared/rules.ts. */
+  /** Who talks to Chute, and who was chosen by hand. A mistake is an `error`, a sentence for the user. */
+  people: () => Promise<PeopleState>;
+  savePerson: (person: MemberInput) => Promise<PeopleState | { error: string }>;
+  removePerson: (id: string) => Promise<PeopleState | { error: string }>;
+  choosePerson: (id: string | null) => Promise<PeopleState>;
+  onPeopleChanged: (callback: (state: PeopleState) => void) => () => void;
+  voices: (request: VoiceRequest) => Promise<VoiceReply>;
+  /** What the microphone hears, 16 000 numbers a second. */
+  hearVoice: (turn: string, samples: Float32Array) => void;
+  onVoiceHeard: (callback: (heard: VoiceHeard) => void) => () => void;
+  onVoicesChanged: (callback: (state: VoiceState) => void) => () => void;
   network: (request: NetworkRequest) => Promise<NetworkState>;
   /** Opens the page or shared folder of a service. */
   openService: (deviceId: string, index: number) => Promise<void>;
@@ -249,7 +276,7 @@ export interface ChuteBridgeAPI {
   answerRuleSuggestion: (id: string, yes: boolean) => Promise<AppRule[]>;
   getAutomations: () => Promise<AutomationState>;
   /** Starts it when it only tells or asks something; otherwise it becomes a proposal. `error` says why not. */
-  proposeAutomation: (draft: Draft) => Promise<{ startedId?: string; error?: string }>;
+  proposeAutomation: (draft: Draft, who?: string) => Promise<{ startedId?: string; error?: string }>;
   acceptAutomation: (proposalId: string, draft: Draft) => Promise<{ error?: string }>;
   refuseAutomation: (proposalId: string) => Promise<void>;
   changeAutomation: (id: string, draft: Draft) => Promise<{ error?: string }>;
@@ -280,8 +307,10 @@ export interface ChuteBridgeAPI {
   getFailoverChain: () => Promise<FailoverChainEntry[]>;
   setFailoverChain: (chain: FailoverChainEntry[]) => Promise<FailoverChainEntry[]>;
   resetFailoverChain: () => Promise<FailoverChainEntry[]>;
+  /** Of everybody; `of` says whose. */
   listMemories: () => Promise<MemoryItem[]>;
-  addMemory: (req: { content: string; category?: MemoryCategory; appScope?: string }) => Promise<MemoryItem>;
+  shareMemory: (id: string, shared: boolean) => Promise<void>;
+  addMemory: (req: { content: string; category?: MemoryCategory; appScope?: string; of?: string }) => Promise<MemoryItem>;
   deleteMemory: (id: string) => Promise<{ ok: boolean }>;
   listSkills: () => Promise<ChuteSkill[]>;
   saveSkill: (skill: Partial<ChuteSkill> & { name: string; appName: string; instructions: string }) => Promise<ChuteSkill>;

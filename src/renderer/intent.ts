@@ -4,7 +4,7 @@ import type { AppSettings } from '../shared/types';
 import type { SavedLevel } from '../shared/permissions';
 import { readWhen } from '../shared/when';
 
-export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts' | 'network';
+export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts' | 'network' | 'people';
 
 /** What Enter will do. `label` follows "Enter: "; `done` says what happened. */
 export type Intent =
@@ -36,6 +36,8 @@ const PHRASES: Array<[RegExp, Partial<AppSettings>, label: string, done: string]
   [/^(safe mode|be (very |extra )?careful|veilige modus|wees voorzichtig)$/, { level: 'safe' }, 'work at the level Safe', 'Chute works at “Safe”.'],
   [/^(roll up|hide the bar) while working$|^verberg de balk tijdens het werk$/, { autoOrbMode: true }, 'roll up into the orb while working', 'The bar rolls up while Chute works.'],
   [/^keep the bar (visible|open)$|^houd de balk zichtbaar$/, { autoOrbMode: false }, 'keep the bar in view', 'The bar stays while Chute works.'],
+  // Whom Chute listens to: words only make it stricter. More people are chosen by hand.
+  [/^(only listen to me|listen (only )?to (only )?me( only)?|luister alleen (nog )?naar mij)$/, { voiceListenTo: ['owner'] }, 'listen only to you', 'Chute only listens to you.'],
   [/^(be quiet|don['’]?t talk|wees stil|praat niet)$/, { voiceFeedback: false }, 'stop speaking answers', 'Chute no longer speaks its answers.'],
 ];
 
@@ -77,6 +79,8 @@ const PLACES: Array<[names: string, panel: PanelId, say: string, path?: string[]
   ['api keys?|api[- ]sleutels', 'thinking', 'the keys', ['keys']],
   ['voices?|stemmen', 'thinking', 'the voices', ['voice']],
   ['microphone|mic(?:rophone)? filters?|microfoon|microfoonfilters?', 'thinking', 'how Chute hears you', ['microphone']],
+  ['people|mensen|personen', 'people', 'People'],
+  ['voice (?:profiles?|recognition)|stem(?:profiel(?:en)?|herkenning)', 'people', 'recognizing voices', ['voices']],
   ['app rules|safety|appregels|veiligheid', 'home', 'the app rules'],
   ['chute settings|instellingen van chute', 'home', 'the settings'],
 ];
@@ -85,6 +89,7 @@ const BARE: typeof PLACES = [
   ['(?:my |mijn )?(?:accounts|passwords|logins|wachtwoorden|inloggegevens)', 'accounts', 'Accounts'],
   ['settings|instellingen', 'home', 'the settings'],
   ['updates?', 'computer', 'updates', ['updates']],
+  ['listen to (?:everyone|everybody)|luister naar iedereen', 'people', 'whom Chute listens to', ['voices']],
   ['history|geschiedenis|what (?:did you do|have you done)(?: today)?|wat heb je (?:vandaag )?gedaan', 'did', 'What Chute did'],
   ['what do you (?:know|remember)(?: about me)?|wat (?:weet|onthoud) je(?: (?:over|van) mij)?', 'known', 'What Chute knows'],
 ];

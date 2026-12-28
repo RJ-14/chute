@@ -178,7 +178,7 @@ class Attempt extends Walk {
       const host = where.page ? hostFrom(where.page.frame) : undefined;
       // An address is needed for the login itself, also when the form asks for it on a later page.
       const keys = [...new Set<PersonKey>([...wanted, 'email'])];
-      const id = await this.ask({ step: 'signup', place, keys, handle, note: here.some((l) => !l.unconfirmed) ? `You already have a login for ${place}.` : undefined });
+      const id = await this.ask({ step: 'signup', place, keys, handle, ...(this.req.identity && { identity: this.req.identity }), note: here.some((l) => !l.unconfirmed) ? `You already have a login for ${place}.` : undefined });
       this.person = (await this.deps.vault.people()).find((p) => p.id === id);
       if (!this.person) throw stop('No identity was chosen.');
       const { publisher, id: app, name } = where.app;

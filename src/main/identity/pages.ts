@@ -41,6 +41,10 @@ export interface SignInDeps {
 
 export interface SignInRequest {
   as?: string;
+  /** Somebody other than the owner asks, so every login takes a yes on the screen, each time. */
+  guest?: boolean;
+  /** Which identity whoever asks usually signs up with. */
+  identity?: string;
   automation: boolean;
   /** What was sent where in this task, over all its sign-ins: the same password never goes to the same site twice. */
   given: Set<string>;

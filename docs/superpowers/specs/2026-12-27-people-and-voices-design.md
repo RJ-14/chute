@@ -154,7 +154,7 @@ Only from speech that meets all of these: at least 3 seconds, one voice, good qu
 | Separate voices | VoxLock, 8-bit | 78 MB | Apache 2.0 |
 
 - They run in a process of their own, like the vault and the network scan, so the window never stutters. It starts with the microphone and stops after 10 minutes without use. With the microphone closed it costs nothing.
-- They are not in the installer. Chute gets the recognition model when the first profile is made, and the one for separating voices when that is turned on; both from Chute's own releases, checked against a hash that is in the app. After that no internet is needed.
+- They are not in the installer. Chute gets the recognition model when the first profile is made, and the one for separating voices when that is turned on; straight from their makers, checked against a hash that is in the app. After that no internet is needed.
 - Each profile says which model made it. The recording of the read sentences is kept as well, encrypted, so a better model later does not mean reading again.
 
 ### Where it is kept
@@ -175,7 +175,7 @@ Only from speech that meets all of these: at least 3 seconds, one voice, good qu
 
 0. **Measure first.** Done on the Mac, see below. Still to do: Windows, and real microphones.
 1. **Microphone filters**, because they build the path for the sound that the rest uses.
-2. **People and recognition.** The switch for all of it, people page, voice profile, the switch, the three outcomes, end of turn by voice, separate memories, language and spoken voice, and the table under "Somebody else".
+2. **People and recognition.** Done, see the [plan](../plans/2026-12-28-people-and-recognition.md) for what was measured and decided differently. The switch for all of it, people page, voice profile, the switch, the three outcomes, end of turn by voice, separate memories, language and spoken voice, and the table under "Somebody else".
 3. **Learning during use**, and adding samples.
 4. **Separating voices that overlap.** Comes with a native part for each system.
 

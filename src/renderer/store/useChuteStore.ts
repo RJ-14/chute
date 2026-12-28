@@ -48,6 +48,8 @@ import {
 } from '../audio/ttsPlayer';
 
 import { NetworkRequest, NetworkState } from '../../shared/network';
+import { Member, MemberInput, nameOf, OWNER, PeopleState, speechOf, UNKNOWN } from '../../shared/people';
+import { VoiceState } from '../../shared/voice';
 import { GodMode, LEVELS, PermissionInput, PermissionRule } from '../../shared/permissions';
 import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
 import { acts, AutomationState, AutomationView, Card, CHECK_FIRST, Draft, inSentence, JournalEntry, Proposal, triggerText } from '../../shared/automation';
@@ -76,6 +78,8 @@ export interface RunStep {
 /** The task being worked on, or the last one, as the bar shows it. */
 export interface RunView {
   prompt: string;
+  /** Whose task it is, when a voice said so. */
+  who?: string;
   /** It is an automation that is working. */
   automation?: boolean;
   app?: string;
@@ -151,6 +155,14 @@ interface ChuteUIState {
   voiceTranscript: { text: string; final: boolean } | null;
   voiceLevel: number;
   voiceNotice: string | null;
+  /** Words Chute is not sure about. `answer` is what the button said. */
+  doubt: { text: string; who: string; until: number; answer?: boolean } | null;
+  /** A moment ago it heard somebody it does not listen to. */
+  otherVoice: boolean;
+  members: Member[];
+  /** Chosen by hand, for what is typed. */
+  byHand: string | null;
+  voices: VoiceState;
   updateState: UpdateState | null;
   systemStatus: SystemIntegrationStatus | null;
   mcpServerStatus: ChuteMcpServerStatus | null;
@@ -170,7 +182,15 @@ interface ChuteUIState {
   promoteProviderToTopOfFailover: (providerId: ProviderId, model: string, label?: string) => Promise<void>;
   setFailoverChain: (chain: FailoverChainEntry[]) => Promise<void>;
   resetFailoverChain: () => Promise<void>;
-  addMemory: (content: string, category: MemoryCategory, appScope?: string) => Promise<void>;
+  addMemory: (content: string, category: MemoryCategory, appScope?: string, of?: string) => Promise<void>;
+  shareMemory: (id: string, shared: boolean) => Promise<void>;
+  /** These two say why not. */
+  savePerson: (person: MemberInput) => Promise<string | undefined>;
+  removePerson: (id: string) => Promise<string | undefined>;
+  choosePerson: (id: string | null) => Promise<void>;
+  applyPeople: (state: PeopleState) => void;
+  applyVoices: (state: VoiceState) => void;
+  settleDoubt: (mine: boolean) => void;
   deleteMemory: (id: string) => Promise<void>;
   toggleSkill: (id: string, enabled: boolean) => Promise<void>;
   deleteSkill: (id: string) => Promise<void>;
@@ -188,10 +208,11 @@ interface ChuteUIState {
   deleteLocalModel: (tag: string) => Promise<void>;
   useLocalModel: (tag: string) => Promise<void>;
   applyLocalModelProgress: (progress: LocalModelDownloadProgress) => void;
-  sendCommand: (prompt: string, opts?: { shortcutId?: string; anyway?: boolean }) => Promise<void>;
+  /** `who`: whose voice it was. */
+  sendCommand: (prompt: string, opts?: { shortcutId?: string; anyway?: boolean; who?: string }) => Promise<void>;
   /** What was said or typed: a setting, a rule, something to open, or a task. */
-  submit: (text: string, opts?: { spoken?: boolean }) => Promise<void>;
-  applyIntent: (intent: Intent) => Promise<void>;
+  submit: (text: string, opts?: { spoken?: boolean; who?: string }) => Promise<void>;
+  applyIntent: (intent: Intent, who?: string) => Promise<void>;
   openAt: (panel: PanelId, path?: string[]) => void;
   setHeight: (subject: string, path: string[]) => void;
   askNetwork: (request: NetworkRequest) => Promise<void>;
@@ -211,8 +232,9 @@ interface ChuteUIState {
   saveShortcut: (name: string, run: { sessionId: string; prompt: string }) => Promise<void>;
   deleteShortcut: (id: string) => Promise<void>;
   dismissRun: () => void;
-  steerSession: (instruction: string, interruptCurrent?: boolean, anyway?: boolean) => Promise<void>;
-  answerQuestion: (questionId: string, answer: string) => Promise<void>;
+  steerSession: (instruction: string, interruptCurrent?: boolean, anyway?: boolean, who?: string) => Promise<void>;
+  /** `spoken`: said instead of clicked or typed, and by whom. */
+  answerQuestion: (questionId: string, answer: string, spoken?: { who?: string }) => Promise<void>;
   refreshNerdStats: () => Promise<void>;
   interrupt: () => Promise<void>;
   clearOverlay: () => Promise<void>;
@@ -234,7 +256,7 @@ interface ChuteUIState {
   forgetLearned: (id: string) => Promise<void>;
   removeAnswers: (ids: string[]) => Promise<void>;
   setListeningVoice: (listening: boolean) => void;
-  setVoice: (patch: Partial<Pick<ChuteUIState, 'voiceTranscript' | 'voiceLevel' | 'voiceNotice'>>) => void;
+  setVoice: (patch: Partial<Pick<ChuteUIState, 'voiceTranscript' | 'voiceLevel' | 'voiceNotice' | 'doubt' | 'otherVoice'>>) => void;
   applyStreamEvent: (event: SessionStreamEvent) => void;
   applyUpdateStatus: (state: UpdateState) => void;
   applySettings: (settings: AppSettings) => void;
@@ -291,6 +313,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
   voiceChimesEnabled: true,
   voiceLiveTranscript: true,
+  voiceRecognition: false,
+  voiceListenTo: 'everyone',
   ...MIC_DEFAULTS,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
@@ -305,6 +329,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   vaultRestoredFrom: null,
 };
 
+/** What only the owner decides. Opening a page and locking the vault are not in here. */
+const OWNERS = new Set<Intent['kind']>(['setting', 'rule', 'cancel']);
 /** The result that pointed at the proposal has done its work. */
 const answered = (s: ChuteUIState): Partial<ChuteUIState> => (s.run?.outcome?.text === CHECK_FIRST ? { run: null } : {});
 /** What was in the bar before an automation started working. */
@@ -439,6 +465,11 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   voiceTranscript: null,
   voiceLevel: 0,
   voiceNotice: null,
+  doubt: null,
+  otherVoice: false,
+  members: [],
+  byHand: null,
+  voices: { on: false, canKeep: true, model: 'none', profiles: {} },
   updateState: null,
   systemStatus: null,
   mcpServerStatus: null,
@@ -520,6 +551,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     });
     void get().loadLearned().catch(() => undefined);
     void get().loadPermissions().catch(() => undefined);
+    void api.people?.().then((state) => state && get().applyPeople(state), () => undefined);
+    void api.voices?.({ do: 'state' }).then((r) => r?.ok && r.state && get().applyVoices(r.state), () => undefined);
     void get().askNetwork({ do: 'state' }).catch(() => undefined);
     if (settings.tour === 'new') void get().checkModels();
     if ('vault' in api) void ask({ do: 'state' }).then(get().applyVault, () => undefined);
@@ -712,13 +745,43 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     set({ failoverChain: reset, statusMessage: 'Reset failover chain to default free model ladder.' });
   },
 
-  addMemory: async (content, category, appScope) => {
+  addMemory: async (content, category, appScope, of) => {
     const api = window.chute;
     if (!api) return;
-    await api.addMemory({ content, category, appScope });
+    await api.addMemory({ content, category, appScope, ...(of && { of }) });
     const memories = await api.listMemories();
     set({ memories, statusMessage: 'Saved to persistent memory.' });
   },
+
+  shareMemory: async (id, shared) => {
+    await window.chute?.shareMemory(id, shared);
+    const memories = await window.chute?.listMemories();
+    if (memories) set({ memories });
+  },
+  savePerson: async (person) => {
+    const state = await window.chute?.savePerson(person);
+    if (!state) return undefined;
+    if ('error' in state) return state.error;
+    get().applyPeople(state);
+    return undefined;
+  },
+  removePerson: async (id) => {
+    const api = window.chute;
+    const state = await api?.removePerson(id);
+    if (!api || !state) return undefined;
+    if ('error' in state) return state.error;
+    get().applyPeople(state);
+    set({ memories: await api.listMemories() });
+    void get().loadLearned();
+    return undefined;
+  },
+  choosePerson: async (id) => {
+    const state = await window.chute?.choosePerson(id);
+    if (state) get().applyPeople(state);
+  },
+  applyPeople: ({ members, byHand }) => set({ members, byHand }),
+  applyVoices: (voices) => set({ voices }),
+  settleDoubt: (answer) => set((s) => ({ doubt: s.doubt && { ...s.doubt, answer } })),
 
   deleteMemory: async (id) => {
     const api = window.chute;
@@ -828,12 +891,14 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     set({ sessions });
   },
 
-  steerSession: async (instruction, interruptCurrent = false, anyway = false) => {
+  steerSession: async (instruction, interruptCurrent = false, anyway = false, who) => {
     const api = window.chute;
     const clean = instruction.trim();
     if (!clean || !api) return;
-    if (!anyway && holdsPassword(clean)) return set({ notice: passwordNotice(() => void get().steerSession(instruction, interruptCurrent, true)) });
-    await api.steerSession(clean, interruptCurrent);
+    if (!anyway && holdsPassword(clean)) return set({ notice: passwordNotice(() => void get().steerSession(instruction, interruptCurrent, true, who)) });
+    const res = await api.steerSession(clean, interruptCurrent, who);
+    // It works with the freedom of whoever started it.
+    if (who && !res?.queued && get().status !== 'idle') set({ voiceNotice: 'Chute is busy for somebody else. Ask again when it is done.' });
   },
 
   refreshLocalModels: async () => {
@@ -907,7 +972,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     set({
       status: 'thinking',
       statusMessage: 'Looking at the screen',
-      run: { prompt: task, steps: [] },
+      run: { prompt: task, steps: [], who: opts?.who },
       notice: null,
       recentActions: [],
     });
@@ -935,6 +1000,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       mode: settings.activeMode,
       dryRun: settings.dryRun,
       shortcutId: shortcut?.id,
+      ...(opts?.who && { who: opts.who }),
     });
 
     const [metrics, sessions, nerdStats, saved] = await Promise.all([
@@ -990,10 +1056,11 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     }
 
     if (settings.voiceFeedback && res.status === 'completed') {
+      const { ttsProvider, ttsVoice, ttsRate } = speechOf(settings, get().members, opts?.who ?? get().byHand ?? undefined);
       const outcome = await playSpeech(res.answerText || res.summary, {
-        provider: settings.ttsProvider,
-        voice: settings.ttsVoice,
-        rate: settings.ttsRate,
+        provider: ttsProvider,
+        voice: ttsVoice,
+        rate: ttsRate,
         pitch: settings.ttsPitch,
         volume: settings.ttsVolume,
         streamSentences: settings.ttsStreamSentences,
@@ -1023,14 +1090,17 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     });
   },
 
-  answerQuestion: async (questionId, answer) => {
+  answerQuestion: async (questionId, answer, spoken) => {
     // First here, then to the engine: its next events must win.
+    const question = get().pendingQuestion;
     set({
       pendingQuestion: null,
       status: answer === CANCEL ? 'idle' : 'thinking',
       statusMessage: answer === CANCEL ? 'Cancelled.' : 'Continuing',
     });
-    await window.chute?.answerQuestion?.(questionId, answer);
+    const res = await (spoken ? window.chute?.answerQuestion?.(questionId, answer, spoken) : window.chute?.answerQuestion?.(questionId, answer));
+    // The engine has the last word on who may answer; then the question is still there.
+    if (spoken && res && !res.ok && question && get().pendingQuestion === null && get().status === 'thinking') set({ pendingQuestion: question, status: 'question' });
   },
 
   refreshNerdStats: async () => {
@@ -1074,13 +1144,18 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     const intent = readLine(text, get());
     // Something a microphone picks up may never give Chute more freedom.
     const loosens = intent.kind === 'setting' && intent.patch.dryRun === false;
+    const who = opts?.who ?? get().byHand ?? OWNER;
     if (intent.kind === 'task' || (opts?.spoken && loosens)) {
       if (get().expandedPanel !== 'none') set({ expandedPanel: 'none' });
-      await get().sendCommand(text);
-    } else await get().applyIntent(intent);
+      await (opts?.who ? get().sendCommand(text, { who: opts.who }) : get().sendCommand(text));
+    } else if (who !== OWNER && OWNERS.has(intent.kind)) {
+      // How Chute works is up to the owner, who is asked on the screen.
+      const name = who === UNKNOWN ? 'Somebody' : nameOf(get().members, who);
+      set({ notice: { text: `${name} wants to ${intent.label}. Do it?`, choices: [{ label: 'Yes', go: () => (set({ notice: null }), void get().applyIntent(intent)) }, { label: 'No', go: () => set({ notice: null }) }] } });
+    } else await get().applyIntent(intent, who);
   },
 
-  applyIntent: async (intent) => {
+  applyIntent: async (intent, who) => {
     const before = get();
     if (intent.kind === 'open') before.openAt(intent.panel, intent.path);
     if (intent.kind === 'tour') {
@@ -1097,7 +1172,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     }
     if (intent.kind === 'automation') {
       const { draft } = intent;
-      const made = await window.chute?.proposeAutomation(draft);
+      const made = await (who && who !== OWNER ? window.chute?.proposeAutomation(draft, who) : window.chute?.proposeAutomation(draft));
       if (made?.error) set({ notice: { text: made.error } });
       if (!made?.startedId) return;
       const id = made.startedId;
@@ -1111,6 +1186,9 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
           },
         },
       });
+    }
+    if (intent.kind === 'setting' && intent.patch.voiceListenTo && !(before.voices.on && OWNER in before.voices.profiles)) {
+      return set({ notice: { text: 'For that Chute has to know your voice.', choices: [{ label: 'Show me', go: () => get().openAt('people', ['voices']) }] } });
     }
     if (intent.kind === 'setting') {
       const old = Object.fromEntries(Object.keys(intent.patch).map((k) => [k, before.settings[k as keyof AppSettings]])) as Partial<AppSettings>;
@@ -1424,12 +1502,13 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       return;
     }
     if (event.speak) {
-      const { settings } = get();
+      const { settings, members, run, byHand } = get();
       if (settings.voiceFeedback) {
+        const { ttsProvider, ttsVoice, ttsRate } = speechOf(settings, members, run?.who ?? byHand ?? undefined);
         void playSpeech(event.speak, {
-          provider: settings.ttsProvider,
-          voice: settings.ttsVoice,
-          rate: settings.ttsRate,
+          provider: ttsProvider,
+          voice: ttsVoice,
+          rate: ttsRate,
           pitch: settings.ttsPitch,
           volume: settings.ttsVolume,
           streamSentences: false,

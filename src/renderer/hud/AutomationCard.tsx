@@ -12,7 +12,7 @@ export const AutomationCard: React.FC<{ proposal: Proposal }> = ({ proposal }) =
   const notes = proposal.notes.filter((n) => !(draft.trigger.kind === 'idle' && draft.trigger.evenIfAwake && n.startsWith('Another app')));
   return (
     <section role="dialog" aria-label="Start this automation?" className="chute-card no-drag space-y-3">
-      <p className="text-[13px] text-slate-400">{proposal.replaces ? 'Change it to this?' : proposal.fromProgram ? 'Another program asks for this. Start it?' : 'Start this?'}</p>
+      <p className="text-[13px] text-slate-400">{proposal.replaces ? 'Change it to this?' : proposal.fromProgram ? 'Another program asks for this. Start it?' : proposal.askedBy ? `${proposal.askedBy} asks for this. Start it?` : 'Start this?'}</p>
       <AutomationSentence draft={draft} onChange={setDraft} />
       {(notes.length > 0 || works) && (
         <div className="space-y-1 text-[13px] text-slate-400">

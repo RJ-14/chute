@@ -1,6 +1,8 @@
 /** How free Chute is, and what the user allows or forbids. The engine decides with this; a model never does. */
 export type Level = 'safe' | 'sensible' | 'leash' | 'permissive' | 'god';
 export type SavedLevel = Exclude<Level, 'god'>;
+/** `guest`: somebody else asks while the owner's level is freer than Sensible. No level to choose. */
+export type AnyLevel = Level | 'guest';
 export const LEVELS: Array<{ id: Level; name: string; note: string }> = [
   { id: 'safe', name: 'Safe', note: 'Stays out of everything you did not allow, and never pays.' },
   { id: 'sensible', name: 'Sensible', note: 'Asks once about new folders and devices, and before it sends, pays or deletes.' },
@@ -10,6 +12,7 @@ export const LEVELS: Array<{ id: Level; name: string; note: string }> = [
 ];
 export const isLevel = (v: unknown): v is Level => LEVELS.some((l) => l.id === v);
 const rank = (l: Level): number => LEVELS.findIndex((x) => x.id === l);
+export const levelName = (level: AnyLevel): string => LEVELS.find((l) => l.id === level)?.name ?? 'Sensible';
 
 /** `once`: asked the first time, and the answer can become a rule. */
 export type Says = 'yes' | 'once' | 'ask' | 'never';
@@ -28,7 +31,21 @@ const TABLE: Record<Topic, [safe: Says, sensible: Says, leash: Says, permissive:
   pay: ['never', 'ask', 'ask', 'ask'],
   wipe: ['never', 'never', 'never', 'ask'],
 };
-export const atLevel = (level: Level, topic: Topic): Says => (level === 'god' ? 'yes' : TABLE[topic][rank(level)]);
+const SAYS: Says[] = ['yes', 'once', 'ask', 'never'];
+/** For a guest the stricter of Sensible and On a leash: neither is the stricter one everywhere. */
+export const atLevel = (level: AnyLevel, topic: Topic): Says =>
+  level === 'god' ? 'yes'
+    : level === 'guest' ? SAYS[Math.max(SAYS.indexOf(atLevel('sensible', topic)), SAYS.indexOf(atLevel('leash', topic)))]
+      : TABLE[topic][rank(level)];
+/** Never freer than Sensible, whatever the owner allows for themselves. */
+export const guestLevel = (level: Level): AnyLevel => (level === 'safe' || level === 'sensible' ? level : 'guest');
+/** What the owner forbade, or wants to be asked about, counts for everybody. What they allowed is only theirs, except Chute's own folder. */
+export const forGuest = (rules: PermissionRule[], need: Need): PermissionRule[] =>
+  rules.flatMap((r) => {
+    if (r.answer === 'never' || r.answer === 'ask' || r.id === 'own-documents') return [r];
+    // "May only open" lets nobody else open anything, but nobody else may change it either.
+    return r.answer === 'read' && !r.asked && need.kind === 'file' && need.change ? [{ ...r, answer: 'never' as const }] : [];
+  });
 
 export type PermissionAnswer = 'never' | 'ask' | 'read' | 'yes';
 export interface PermissionRule {
@@ -117,7 +134,7 @@ function ruleFor(rules: PermissionRule[], need: Need): PermissionRule | undefine
   return need.drive && strictest(rules.filter((r) => r.kind === 'device' && r.target === need.drive));
 }
 
-export function decideNeed(level: Level, rules: PermissionRule[], need: Need): { says: Says; rule?: PermissionRule } {
+export function decideNeed(level: AnyLevel, rules: PermissionRule[], need: Need): { says: Says; rule?: PermissionRule } {
   const rule = ruleFor(rules, need);
   if (level === 'god') return rule?.answer === 'never' || (rule?.answer === 'read' && !rule.asked && need.kind === 'file' && need.change) ? { says: 'never', rule } : { says: 'yes' };
   if (rule) {

@@ -20,10 +20,12 @@ import {
   TaskShortcut,
   SessionRecord,
   StoredActionRecord,
+  LearnedTask,
 } from '../../shared/types';
 import { describeAction } from '../../shared/describe';
 import { isLevel } from '../../shared/permissions';
 import { MIC_DEFAULTS } from '../../shared/micFilters';
+import { ofScope, OWNER, SHARED, UNKNOWN } from '../../shared/people';
 import { BUILTIN_SKILLS } from '../skills/builtins';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -65,6 +67,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
   voiceChimesEnabled: true,
   voiceLiveTranscript: true,
+  voiceRecognition: false,
+  voiceListenTo: 'everyone',
   ...MIC_DEFAULTS,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
@@ -266,8 +270,16 @@ export class LocalStore {
       CREATE INDEX IF NOT EXISTS idx_skills_app
         ON skills(app_name, enabled);
     `);
+    // Added later. What was there before belongs to the owner, which is what an empty one means.
+    this.addColumn('memories', 'of_member');
+    this.addColumn('sessions', 'asked_by');
     this.seedBuiltinSkills();
     this.persist();
+  }
+
+  private addColumn(table: string, name: string): void {
+    const there = this.db.exec(`PRAGMA table_info(${table})`)[0]?.values.some((row) => row[1] === name);
+    if (!there) this.db.run(`ALTER TABLE ${table} ADD COLUMN ${name} TEXT`);
   }
 
   private seedBuiltinSkills(): void {
@@ -469,7 +481,7 @@ export class LocalStore {
     this.persist();
   }
 
-  createSession(title: string, mode: ExecutionModeId, provider: ProviderId): SessionRecord {
+  createSession(title: string, mode: ExecutionModeId, provider: ProviderId, askedBy?: string): SessionRecord {
     const now = Date.now();
     const cleanTitle = title.trim().slice(0, 2000) || 'Untitled Session';
     const record: SessionRecord = {
@@ -478,12 +490,13 @@ export class LocalStore {
       fullPrompt: cleanTitle,
       mode,
       provider,
+      ...(askedBy && { askedBy }),
       createdAt: now,
       updatedAt: now,
     };
     this.db.run(
-      'INSERT INTO sessions (id, title, mode, provider, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-      [record.id, record.title, record.mode, record.provider, record.createdAt, record.updatedAt],
+      'INSERT INTO sessions (id, title, mode, provider, asked_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [record.id, record.title, record.mode, record.provider, askedBy ?? null, record.createdAt, record.updatedAt],
     );
     this.persist();
     return record;
@@ -496,6 +509,7 @@ export class LocalStore {
         s.title,
         s.mode,
         s.provider,
+        s.asked_by,
         s.created_at,
         s.updated_at,
         (
@@ -521,6 +535,7 @@ export class LocalStore {
         fullPrompt,
         mode: r.mode as ExecutionModeId,
         provider: r.provider as ProviderId,
+        ...(r.asked_by ? { askedBy: String(r.asked_by) } : {}),
         createdAt: Number(r.created_at),
         updatedAt: Number(r.updated_at),
       });
@@ -648,31 +663,32 @@ export class LocalStore {
 
   // ---- Persistent Memory System ----
 
-  listMemories(limit = 50): MemoryItem[] {
-    const stmt = this.db.prepare(
-      'SELECT id, category, content, app_scope, created_at, updated_at FROM memories ORDER BY updated_at DESC LIMIT ?',
-    );
-    stmt.bind([limit]);
+  /** Own and shared. `whose` is a member, somebody unknown, or `all` for the page that shows everything. */
+  listMemories(limit = 50, whose: string = OWNER): MemoryItem[] {
+    const stmt = this.db.prepare('SELECT id, category, content, app_scope, of_member, created_at, updated_at FROM memories ORDER BY updated_at DESC');
     const rows: MemoryItem[] = [];
-    while (stmt.step()) {
+    while (rows.length < limit && stmt.step()) {
       const r = stmt.getAsObject() as Record<string, unknown>;
-      rows.push({
+      const item: MemoryItem = {
         id: String(r.id),
         category: r.category as MemoryCategory,
         content: String(r.content),
         appScope: r.app_scope ? String(r.app_scope) : undefined,
+        ...(r.of_member ? { of: String(r.of_member) } : {}),
         createdAt: Number(r.created_at),
         updatedAt: Number(r.updated_at),
-      });
+      };
+      if (whose === 'all' || ofScope(item, whose)) rows.push(item);
     }
     stmt.free();
     return rows;
   }
 
-  addMemory(content: string, category: MemoryCategory = 'fact', appScope?: string): MemoryItem {
+  addMemory(content: string, category: MemoryCategory = 'fact', appScope?: string, whose: string = OWNER): MemoryItem {
+    if (whose === UNKNOWN) throw new Error('Chute does not know whose memory this is.');
     const clean = content.trim().slice(0, 600);
     // Avoid exact duplicates
-    const existing = this.listMemories(100).find(
+    const existing = this.listMemories(100, whose).find(
       (m) => m.content.toLowerCase() === clean.toLowerCase(),
     );
     if (existing) return existing;
@@ -683,16 +699,30 @@ export class LocalStore {
       category,
       content: clean,
       appScope: appScope?.trim() || undefined,
+      ...(whose !== OWNER && { of: whose }),
       createdAt: now,
       updatedAt: now,
     };
     this.db.run(
-      `INSERT INTO memories (id, category, content, app_scope, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [item.id, item.category, item.content, item.appScope ?? null, item.createdAt, item.updatedAt],
+      `INSERT INTO memories (id, category, content, app_scope, of_member, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [item.id, item.category, item.content, item.appScope ?? null, item.of ?? null, item.createdAt, item.updatedAt],
     );
     this.persist();
     return item;
+  }
+
+  /** For everybody, or only for the owner again. */
+  shareMemory(id: string, shared: boolean): void {
+    this.db.run('UPDATE memories SET of_member = ? WHERE id = ?', [shared ? SHARED : null, id]);
+    this.persist();
+  }
+
+  /** Everything Chute knows from somebody who is removed. */
+  forgetMember(id: string): void {
+    if (id === OWNER || id === SHARED) return;
+    this.db.run('DELETE FROM memories WHERE of_member = ?', [id]);
+    this.setSettingValue('learned', this.getSettingValue<LearnedTask[]>('learned', []).filter((t) => t.by !== id));
   }
 
   deleteMemory(id: string): void {

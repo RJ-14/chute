@@ -18,6 +18,9 @@ import { answerStops, automationStops } from './automations';
 import { KeysPanel } from './KeysPanel';
 import { MicFilterPanel } from './MicFilterPanel';
 import { networkStops } from './network';
+import { factStop, ownOf, SORT } from './facts';
+import { memberStops } from './members';
+import { OWNER, SHARED } from '../../shared/people';
 import { ScreenPanel } from './ScreenPanel';
 
 type Store = ReturnType<typeof useChuteStore.getState>;
@@ -27,7 +30,6 @@ interface Subject {
   stops: Stop[];
 }
 
-const day = (at: number) => new Date(at).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' });
 const when = (at: number): string => {
   const d = new Date(at);
   const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -121,8 +123,8 @@ function did(s: Store, onEdit: (prompt: string) => void): Subject {
       ...s.sessions.map((t) => ({
         id: t.id,
         title: t.title,
-        note: when(t.updatedAt),
-        words: t.fullPrompt,
+        note: t.askedBy ? `${t.askedBy}, ${when(t.updatedAt)}` : when(t.updatedAt),
+        words: `${t.fullPrompt ?? ''} ${t.askedBy ?? ''}`,
         body: <Task key={t.id} session={t} onEdit={onEdit} />,
         items: s.sessionDetails[t.id]?.actions.map((a) => {
           const problem = a.status === 'failed' || a.status === 'blocked';
@@ -247,8 +249,6 @@ function skills(s: Store): Subject {
 
 /* ---------------------------------------------------------------- what Chute knows */
 
-const SORT: Record<MemoryCategory, string> = { preference: 'a preference', fact: 'a fact', 'app-note': 'a note about an app', workflow: 'a way of working' };
-
 const NewFact: React.FC = () => {
   const { addMemory } = useChuteStore();
   const [content, setContent] = useState('');
@@ -308,32 +308,18 @@ function known(s: Store): Subject {
       </div>
     ),
   });
-  const fact = (m: MemoryItem): Stop => ({
-    id: m.id,
-    title: m.content,
-    note: day(m.createdAt),
-    body: (
-      <div className="space-y-3">
-        <Text>{m.content}</Text>
-        <p className="text-[13px] text-slate-400">
-          Saved on {day(m.createdAt)} as {SORT[m.category] ?? m.category}
-          {m.appScope && `, only for ${m.appScope}`}.
-        </p>
-        <button type="button" className="btn" onClick={() => void s.deleteMemory(m.id)}>
-          Forget this
-        </button>
-      </div>
-    ),
-  });
-  const about = (id: string, title: string, facts: MemoryItem[]): Stop => ({ id, title, note: facts.length === 1 ? '1 thing' : `${facts.length} things`, items: facts.map(fact) });
-  const apps = [...new Set(s.memories.flatMap((m) => (m.appScope ? [m.appScope] : [])))];
-  const general = s.memories.filter((m) => !m.appScope);
+  const about = (id: string, title: string, facts: MemoryItem[]): Stop => ({ id, title, note: facts.length === 1 ? '1 thing' : `${facts.length} things`, items: facts.map(factStop) });
+  // What others told Chute is on their own page.
+  const memories = s.memories.filter((m) => m.of === SHARED || ownOf([m], OWNER).length > 0);
+  const learnedTasks = s.learnedTasks.filter((t) => !t.by);
+  const apps = [...new Set(memories.flatMap((m) => (m.appScope ? [m.appScope] : [])))];
+  const general = memories.filter((m) => !m.appScope);
   return {
     title: 'What Chute knows',
     stops: [
       ...(general.length ? [about('general', 'You and your work', general)] : []),
-      ...apps.map((app) => about(`app:${app}`, app, s.memories.filter((m) => m.appScope === app))),
-      ...(s.learnedTasks.length ? [{ id: 'learned', title: 'Tasks it learned', note: 'Only the steps that worked', items: s.learnedTasks.map(learned) }] : []),
+      ...apps.map((app) => about(`app:${app}`, app, memories.filter((m) => m.appScope === app))),
+      ...(learnedTasks.length ? [{ id: 'learned', title: 'Tasks it learned', note: 'Only the steps that worked', items: learnedTasks.map(learned) }] : []),
       ...answerStops(s),
       { id: 'add', title: 'Add something', note: 'Or just say “remember that…”', body: <NewFact /> },
     ],
@@ -542,6 +528,8 @@ export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Su
       return known(s);
     case 'network':
       return { title: 'My network', stops: networkStops(s) };
+    case 'people':
+      return { title: 'People', stops: memberStops(s) };
     case 'automations':
       return { title: 'Automations', empty: 'Say “remind me in an hour” or “every day at 20:00, ask how I feel”.', stops: automationStops(s) };
     case 'accounts':

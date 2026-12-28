@@ -173,11 +173,11 @@ class Attempt extends Walk {
     const key = `${login.id}|${place}`;
     if (this.agreed.has(key)) return;
     const asks = this.deps.rule([{ app: where.app.name, url: where.page?.frame }, { app: where.app.id, url: where.page?.top }]).answer === 'ask';
-    if (sure && !asks) return;
+    if (sure && !asks && !this.req.guest) return;
     if (this.req.automation) throw stop(`Signing in to ${place} needs your yes. Choose “Always here” once, then this can do it by itself.`);
-    const answer = await this.ask({ step: 'allow', place, as: login.username ?? login.title, note });
-    if (answer === SIGN_IN_ANSWER.always) await this.deps.vault.allow(login.id, where);
-    else if (answer !== SIGN_IN_ANSWER.yes) throw stop('The user did not want to sign in here.', 'stop');
+    const answer = await this.ask({ step: 'allow', place, as: login.username ?? login.title, note, ...(this.req.guest && { once: true as const }) });
+    if (answer === SIGN_IN_ANSWER.always && !this.req.guest) await this.deps.vault.allow(login.id, where);
+    else if (answer !== SIGN_IN_ANSWER.yes && answer !== SIGN_IN_ANSWER.always) throw stop('The user did not want to sign in here.', 'stop');
     this.agreed.add(key);
   }
 

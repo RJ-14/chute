@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ArrowUp, GripVertical, Menu, Mic, Square, VolumeX, X } from 'lucide-react';
+import { ArrowUp, GripVertical, Menu, Mic, Square, UserRoundX, VolumeX, X } from 'lucide-react';
+import { nameOf } from '../../shared/people';
 import { godWords } from '../panels/Permissions';
 import { VoiceTranscript } from '../components/VoiceTranscript';
 import { PanelKeys } from '../panels/Panel';
@@ -21,7 +22,7 @@ interface CommandRowProps {
 export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps, panelKeys, enterLabel }) => {
   const {
     settings, status, statusMessage, run, shortcuts, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel, automations,
-    god, setGodMode, updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, openAt, updateSettings, installUpdateNow, vault, vaultStep,
+    god, setGodMode, updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, openAt, updateSettings, installUpdateNow, vault, vaultStep, members, byHand, choosePerson, otherVoice,
   } = useChuteStore();
   const [noting, setNoting] = useState(false);
   const busy = status === 'thinking' || status === 'acting';
@@ -115,6 +116,11 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
             God mode
           </button>
         )}
+        {byHand && !busy && !voice && (
+          <button type="button" className="btn-quiet text-sky-300" title="What you type is theirs. Click to be the owner again." onClick={() => void choosePerson(null)}>
+            {`As ${nameOf(members, byHand)}`}
+          </button>
+        )}
         {settings.dryRun && !busy && !voice && (
           <button type="button" className="btn-quiet text-amber-300" title="Chute only shows what it would do. Click to let it click and type." onClick={() => void updateSettings({ dryRun: false })}>
             Preview only
@@ -163,19 +169,20 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
             )}
           </>
         )}
+        {otherVoice && <span role="status" className="sr-only">Heard another voice</span>}
         {!noting && !pendingQuestion && (
           <button
             type="button"
             onClick={toggleVoice}
             aria-label={isListeningVoice ? 'Stop voice input' : 'Start voice input'}
-            title={isListeningVoice ? 'Done talking' : 'Talk. Right-click for how Chute hears you'}
+            title={isListeningVoice ? 'Done talking' : otherVoice ? 'That was somebody Chute does not listen to' : 'Talk. Right-click for how Chute hears you'}
             onContextMenu={(e) => {
               e.preventDefault();
               if (!isListeningVoice) openAt('thinking', ['microphone']);
             }}
             className={isListeningVoice ? 'btn-primary' : 'btn-icon'}
           >
-            {isListeningVoice ? 'Send now' : <Mic className="h-5 w-5" />}
+            {isListeningVoice ? 'Send now' : otherVoice ? <UserRoundX aria-hidden="true" className="h-5 w-5 text-amber-300" /> : <Mic className="h-5 w-5" />}
           </button>
         )}
         {busy && (

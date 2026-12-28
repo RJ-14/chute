@@ -86,6 +86,8 @@ export interface Proposal {
   draft: Draft;
   notes: string[];
   fromProgram?: boolean;
+  /** The name of who asked, when that was not the owner. */
+  askedBy?: string;
   /** Set when it changes an automation that exists. */
   replaces?: string;
 }

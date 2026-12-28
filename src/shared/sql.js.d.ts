@@ -9,6 +9,7 @@ declare module 'sql.js' {
   export class Database {
     constructor(data?: ArrayLike<number> | Buffer | null);
     run(sql: string, params?: unknown[] | Record<string, unknown>): Database;
+    exec(sql: string): Array<{ columns: string[]; values: unknown[][] }>;
     prepare(sql: string, params?: unknown[] | Record<string, unknown>): Statement;
     export(): Uint8Array;
     close(): void;

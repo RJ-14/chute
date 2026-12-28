@@ -50,6 +50,7 @@
     "imapflow": "^2.15.2",
     "lucide-react": "^1.96.0",
     "mailparser": "^3.15.14",
+    "onnxruntime-web": "^1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sql.js": "^1.17.0",
