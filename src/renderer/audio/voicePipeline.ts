@@ -190,6 +190,8 @@ export interface VoiceCaptureResult {
   sure?: boolean;
   /** Voices could not be told apart this time. */
   broken?: boolean;
+  /** Somebody else was heard in it too. */
+  others?: boolean;
   /** In doubt: the turn to learn from when it was them. */
   teach?: string;
 }
@@ -300,24 +302,17 @@ export class AudioClipRecorder {
     const send = async (sound: Blob, language = opts.language): Promise<SttTranscribeResult> =>
       api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine });
     const everything = () => new Blob(this.chunks, { type: mimeType });
-    /** Nothing that is clearly from somebody else is sent, and with others in it also nothing that is not known yet. */
-    const sofar = (): { sound: Blob; key: string } => {
-      const turn = recognition && !recognition.broken ? recognition.turn : undefined;
-      if (!turn?.others) return { sound: everything(), key: '' };
-      const { cut } = turn.end();
-      const until = Math.min(turn.known, (turn.lastMine ?? 0) + 200);
-      return { sound: recognition!.without(cut, until), key: `${JSON.stringify(cut)} ${until}` };
-    };
-    const transcribe = () => send(sofar().sound);
+    const sofar = () => recognition?.sofar() ?? { key: '' };
+    const sound = async (of: ReturnType<typeof sofar>) => (await of.sound?.()) ?? everything();
+    const transcribe = async (language?: string) => send(await sound(sofar()), language);
 
     const startInterim = () => {
       interimDone = false;
       voicedAtInterim = voicedMs;
       // The first word appears after a second; later updates come less often.
       nextInterimMs = Math.min(8_000, Math.round(nextInterimMs * 1.6));
-      const { sound, key } = sofar();
-      interimCut = key;
-      const result = send(sound).catch(
+      interimCut = sofar().key;
+      const result = transcribe().catch(
         (err: unknown): SttTranscribeResult => ({
           ok: false,
           text: '',
@@ -367,19 +362,19 @@ export class AudioClipRecorder {
         }
 
         if (recognition && !recognition.broken) {
-          const { turn, elapsed, quiet } = recognition;
+          const { elapsed, quiet, spoken } = recognition;
           // The voice counts, not the room: a television does not keep a turn open.
           if (quiet !== undefined) lastVoicedAt = now - quiet;
-          voicedMs = turn.spoken;
-          if (!told && turn.sureMs >= SURE_MS) {
+          voicedMs = spoken;
+          if (!told && recognition.sureMs >= SURE_MS) {
             told = true;
             opts.onSure?.();
           }
           const over = quiet === undefined ? elapsed >= NOTHING_HEARD_MS : quiet >= (opts.heard && laterMs < WENT_ON_MS ? Math.min(silenceMs, IN_DOUBT_MS) : silenceMs);
-          if (now - started >= MAX_TURN_MS || over || (opts.heard && turn.clearlyOther)) return this.stop();
+          if (now - started >= MAX_TURN_MS || over || (opts.heard && recognition.clearlyOther)) return this.stop();
           const fresh = voicedMs - voicedAtInterim;
           const due = fresh >= nextInterimMs || (fresh >= MIN_VOICED_MS && (quiet ?? 0) >= 350);
-          if (!livePaused && interimDone && turn.maySend && due) startInterim();
+          if (!livePaused && interimDone && recognition.maySend && due) startInterim();
           return;
         }
         const spoke = voicedMs >= MIN_VOICED_MS;
@@ -403,10 +398,10 @@ export class AudioClipRecorder {
     if (recognition) {
       const end = await recognition.finish();
       if (!end) voicedMs = Math.max(voicedMs, recognition.turn.spoken);
-      const said = await this.judged(recognition, end, { voicedMs, lastVoicedAt, interim: interim && { ...interim, cut: interimCut }, sofar, send, opts });
+      const said = await this.judged(recognition, end, { voicedMs, lastVoicedAt, interim: interim && { ...interim, cut: interimCut }, transcribe, send, opts });
       this.cleanup();
       if (this.cancelled) return { outcome: 'cancelled', text: '' };
-      return { ...said, ...unfiltered, ...(said.outcome === 'spoken' && opts.heard && laterMs >= WENT_ON_MS && { wentOn: true }) };
+      return { ...said, ...unfiltered, ...(recognition.others && { others: true }), ...(said.outcome === 'spoken' && opts.heard && laterMs >= WENT_ON_MS && { wentOn: true }) };
     }
     this.cleanup();
     if (voicedMs < MIN_VOICED_MS) return { outcome: 'silent', text: '' };
@@ -424,11 +419,11 @@ export class AudioClipRecorder {
   private async judged(
     recognition: Recognition,
     end: TurnEnd | undefined,
-    { voicedMs, lastVoicedAt, interim, sofar, send, opts }: {
+    { voicedMs, lastVoicedAt, interim, transcribe, send, opts }: {
       voicedMs: number;
       lastVoicedAt: number;
       interim?: { at: number; result: Promise<SttTranscribeResult>; cut: string };
-      sofar: () => { sound: Blob; key: string };
+      transcribe: (language?: string) => Promise<SttTranscribeResult>;
       send: (sound: Blob, language?: string) => Promise<SttTranscribeResult>;
       opts: { heard?: Heard; language?: string; languageOf?: (who: string) => string | undefined; canStop?: () => boolean };
     },
@@ -445,18 +440,17 @@ export class AudioClipRecorder {
     }
 
     const language = end?.verdict === 'mine' ? (opts.languageOf?.(end.who) ?? opts.language) : opts.language;
-    const { sound, key } = sofar();
-    const covered = interim !== undefined && interim.at >= lastVoicedAt + 150 && interim.cut === key && language === opts.language;
-    let final = covered ? await interim.result : await send(sound, language);
-    if (covered && !final.ok) final = await send(sound, language);
+    const covered = interim !== undefined && interim.at >= lastVoicedAt + 150 && interim.cut === recognition.sofar().key && language === opts.language;
+    let final = covered ? await interim.result : await transcribe(language);
+    if (covered && !final.ok) final = await transcribe(language);
     if (!final.ok) return { outcome: 'failed', text: '', error: final.error || 'Speech could not be transcribed.' };
     const text = cleanTranscript(final.text);
     if (!text) return silent;
     // While Chute was speaking its own voice may be in it.
     const learn = (later: boolean) => (end && !opts.heard ? recognition.learn(end.who, later) : undefined);
     if (end?.verdict === 'mine') {
-      if (recognition.turn.who) learn(false);
-      return { outcome: 'spoken', text, who: end.who, ...(recognition.turn.who && { sure: true }) };
+      if (recognition.sure) learn(false);
+      return { outcome: 'spoken', text, who: end.who, ...(recognition.sure && { sure: true }) };
     }
     if (isStopPhrase(text)) return { outcome: 'spoken', text, who: UNKNOWN };
     const teach = learn(true);

@@ -47,7 +47,7 @@ const bridge = {
 const update = vi.fn(async (patch: object) => useChuteStore.setState((x) => ({ settings: { ...x.settings, ...patch }, voices: { ...x.voices, on: (patch as { voiceRecognition?: boolean }).voiceRecognition ?? x.voices.on } })));
 
 async function open(path: string[] = [], o: { members?: object[]; voices?: Partial<VoiceState>; panel?: 'people' | 'home' | 'known' } = {}) {
-  state = { on: false, canKeep: true, model: 'none', profiles: {}, ...o.voices };
+  state = { on: false, canKeep: true, separator: 'none', model: 'none', profiles: {}, ...o.voices };
   render(<HudApp />);
   await act(async () =>
     useChuteStore.setState((x) => ({
@@ -273,7 +273,7 @@ describe('making a voice better known', () => {
 });
 
 describe('the switch', () => {
-  const two = { on: true, canKeep: true, model: 'ready' as const, profiles: { [OWNER]: { seconds: 30, madeAt: 1 }, anna: { seconds: 30, madeAt: 1 } } };
+  const two = { on: true, canKeep: true, separator: 'none' as const, model: 'ready' as const, profiles: { [OWNER]: { seconds: 30, madeAt: 1 }, anna: { seconds: 30, madeAt: 1 } } };
 
   it('turns all of it on and off, and says that the voices are kept', async () => {
     await open(['voices'], { voices: two });

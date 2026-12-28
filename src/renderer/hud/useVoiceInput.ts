@@ -14,6 +14,8 @@ const isBusy = (status: string) => status === 'thinking' || status === 'acting' 
 /** Asked "was that you?", the user has this long. */
 export const DOUBT_MS = 8000;
 const OTHER_SHOWN_MS = 2500;
+/** A television that was heard this short ago is probably still on. */
+const OTHERS_MS = 60_000;
 /** After this many times Chute's voice is no longer paused before it is sure who talks. */
 const FALSE_PAUSES = 2;
 
@@ -26,6 +28,8 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
   const ownVoiceRef = useRef(new OwnVoice());
   /** Whose voice was recognized last. */
   const lastRef = useRef<{ who: string; at: number } | undefined>(undefined);
+  /** When somebody was heard whom Chute does not listen to. */
+  const othersRef = useRef(0);
   /** How often this answer was paused for somebody Chute does not listen to. */
   const pausesRef = useRef(0);
   /** From the first sound until it is known what was said. */
@@ -39,6 +43,8 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     return new Recognition({
       listenTo: chosen.length > 0 ? chosen : 'everyone',
       last: () => lastRef.current && { who: lastRef.current.who, ago: Date.now() - lastRef.current.at },
+      separates: cfg.voiceSeparation && voices.separator === 'ready',
+      othersLately: Date.now() - othersRef.current < OTHERS_MS,
     });
   }, []);
 
@@ -113,6 +119,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     recorderRef.current = null;
     const wasMe = heard && (result.outcome === 'silent' || (result.outcome === 'spoken' && !result.wentOn && mine(result.text)) || (result.outcome === 'doubt' && mine(result.text)));
     const other = result.outcome === 'other';
+    if (other || result.others) othersRef.current = Date.now();
     if (other && heard) pausesRef.current++;
     if (result.sure && result.who) lastRef.current = { who: result.who, at: Date.now() };
     if (wasMe) ownVoiceRef.current.wasMe(heard.echo);

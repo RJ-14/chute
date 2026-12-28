@@ -8,7 +8,7 @@ import * as player from '../../src/renderer/audio/ttsPlayer';
 import { useVoiceInput } from '../../src/renderer/hud/useVoiceInput';
 import { useChuteStore } from '../../src/renderer/store/useChuteStore';
 import { OWNER, UNKNOWN } from '../../src/shared/people';
-import type { VoiceHeard, VoiceRequest } from '../../src/shared/voice';
+import type { Update, VoiceHeard, VoiceRequest } from '../../src/shared/voice';
 
 const { taps } = vi.hoisted(() => ({ taps: [] as Array<(a: Float32Array, b: Float32Array) => void> }));
 vi.mock('../../src/renderer/audio/tap', () => ({
@@ -17,8 +17,12 @@ vi.mock('../../src/renderer/audio/tap', () => ({
 }));
 
 const VOICE: Record<string, [number, number[]]> = {
-  me: [0.9, [1, 0, 0]], anna: [0.8, [0, 1, 0]], tv: [0.7, [0, 0, 1]], vague: [0.6, [0.37, 0, 0.93]], chute: [0.5, [0, 0, -1]],
+  me: [0.9, [1, 0, 0]], over: [0.75, [0.2, 0, 0.98]], anna: [0.8, [0, 1, 0]], tv: [0.7, [0, 0, 1]], vague: [0.6, [0.37, 0, 0.93]], chute: [0.5, [0, 0, -1]],
 };
+/** What is left when everybody but me is taken away. `over` is me with a loud television through it. */
+const alone = (sound: Float32Array) => sound.map((x) => (Math.abs(x - 0.75) < 0.01 || Math.abs(x - 0.9) < 0.01 ? 0.9 : 0));
+/** What the separator does: works, is too slow, fails, or lets the television through. */
+let separator: 'works' | 'slow' | 'fails' | 'leaks' = 'works';
 /** Who makes a sound now. */
 let talks: keyof typeof VOICE | null = null;
 const loud = () => (talks ? 0.2 : 0);
@@ -87,7 +91,7 @@ async function setup(o: { listenTo?: 'everyone' | string[]; on?: boolean; settin
   useChuteStore.setState((s) => ({
     settings: { ...s.settings, voiceChimesEnabled: false, voiceConversationMode: false, voiceRecognition: o.on !== false, voiceListenTo: o.listenTo ?? [OWNER], ...o.settings },
     members: [{ id: OWNER, name: 'Sam', createdAt: 1 }, { id: 'anna', name: 'Anna', language: 'nl-NL', createdAt: 1 }],
-    voices: { on: o.on !== false, canKeep: true, model: 'ready', profiles: { [OWNER]: { seconds: 30, madeAt: 1 }, anna: { seconds: 30, madeAt: 1 } } },
+    voices: { on: o.on !== false, canKeep: true, model: 'ready', separator: 'ready', profiles: { [OWNER]: { seconds: 30, madeAt: 1 }, anna: { seconds: 30, madeAt: 1 } } },
     submit: submit as never,
   }));
   render(<Voice />);
@@ -100,7 +104,7 @@ const listen = async () => {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  [talks, words, broken] = [null, 'Open my calendar', false];
+  [talks, words, broken, separator] = [null, 'Open my calendar', false, 'works'];
   HOLD.held = false;
   sent.length = asked.length = taps.length = 0;
   vi.stubGlobal('MediaRecorder', FakeRecorder);
@@ -112,6 +116,8 @@ beforeEach(() => {
   }, 100);
   const turns = new Map<string, Pieces>();
   const listeners = new Set<(h: VoiceHeard) => void>();
+  const sounds = new Map<string, Float32Array[]>();
+  const lones = new Map<string, { more: (s: Float32Array) => Promise<Update>; end: () => Promise<Update>; kept: Float32Array[]; start: number }>();
   const known = { [OWNER]: vector(0.9), anna: vector(0.8), 'chute:x': vector(0.5) };
   (window as unknown as { chute: unknown }).chute = {
     setCaption: vi.fn(async () => ({ ok: true })),
@@ -120,11 +126,37 @@ beforeEach(() => {
       asked.push(r);
       if (r.do === 'open') turns.set(r.turn, new Pieces(models, known));
       if (r.do === 'close') turns.delete(r.turn);
+      if (r.do === 'separate') {
+        const pieces = new Pieces(models, known);
+        const start = Math.max(0, Math.round(r.from / 100));
+        const kept: Float32Array[] = [];
+        const more = async (sound: Float32Array) => {
+          const out = separator === 'leaks' ? sound : alone(sound);
+          kept.push(out);
+          const u = await pieces.hear(out);
+          const moved = <T extends { from: number; to: number }>(p: T): T => ({ ...p, from: p.from + start * 100, to: p.to + start * 100 });
+          return { at: u.at + start * 100, pieces: u.pieces.map(moved), parts: u.parts?.map(moved) };
+        };
+        lones.set(r.turn, { more, end: async () => { const u = await pieces.finish(); return { at: u.at + start * 100, pieces: u.pieces.map((p) => ({ ...p, from: p.from + start * 100, to: p.to + start * 100 })) }; }, kept, start });
+        if (separator === 'works' || separator === 'leaks') for (const s of sounds.get(r.turn)!.slice(start)) { const separated = await more(s); listeners.forEach((l) => l({ turn: r.turn, separated })); }
+      }
+      if (r.do === 'finishSeparated') {
+        if (separator === 'slow') await new Promise((ok) => setTimeout(ok, 2000));
+        if (separator === 'fails') return { ok: false, error: 'x' };
+        return { ok: true, update: await lones.get(r.turn)!.end() };
+      }
+      if (r.do === 'separated') {
+        const { kept, start } = lones.get(r.turn)!;
+        const flat = Float32Array.from(kept.flatMap((k) => [...k]));
+        return { ok: true, sound: Float32Array.from(r.parts.flatMap(([a, b]) => [...flat.slice(Math.max(0, (a - start * 100) * 16), (b - start * 100) * 16)])) };
+      }
       if (r.do === 'finish') return broken || !turns.has(r.turn) ? { ok: false, error: 'x' } : { ok: true, update: await turns.get(r.turn)!.finish() };
       return { ok: true };
     },
     hearVoice: (turn: string, samples: Float32Array) => {
       if (broken) return listeners.forEach((l) => l({ turn }));
+      sounds.set(turn, [...(sounds.get(turn) ?? []), samples]);
+      if (separator === 'works' || separator === 'leaks') void lones.get(turn)?.more(samples).then((separated) => listeners.forEach((l) => l({ turn, separated })));
       void turns.get(turn)?.hear(samples).then((update) => listeners.forEach((l) => l({ turn, update })));
     },
     onVoiceHeard: (l: (h: VoiceHeard) => void) => (listeners.add(l), () => listeners.delete(l)),
@@ -396,6 +428,132 @@ describe('talking while Chute speaks', () => {
     await say('chute', 2500);
     await pass(1500);
     expect([submit.mock.calls.length, store().isSpeaking]).toEqual([0, true]);
+  });
+});
+
+describe('others talking through me', () => {
+  const separating = { voiceSeparation: true };
+  const separated = () => asked.filter((r) => r.do === 'separate').length;
+
+  it('without separating: nobody is recognized, and nothing happens', async () => {
+    await setup();
+    await listen();
+    await say('over', 3000);
+    await pass(8000);
+    expect([submit.mock.calls.length, separated()]).toEqual([0, 0]);
+  });
+
+  it('with it: my words are taken out, from the first one, and only they are sent', async () => {
+    await setup({ settings: separating });
+    await listen();
+    await say('over', 3000);
+    talks = 'tv';
+    await pass(2500);
+    expect(submit).toHaveBeenCalledWith('Open my calendar', { spoken: true, who: OWNER });
+    expect(separated()).toBe(1);
+    expect(sent.every((s) => s.who === 'm' && s.wav)).toBe(true);
+    expect(sent.at(-1)!.seconds).toBeGreaterThan(2.8);
+  });
+
+  it('a turn does not end while I talk through a television, though the room sounds like it alone', async () => {
+    await setup({ settings: separating });
+    await listen();
+    await say('me', 1500);
+    await say('over', 4000);
+    expect(submit).not.toHaveBeenCalled();
+    talks = 'tv';
+    await pass(2500);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(sent.at(-1)!.seconds).toBeGreaterThan(5.2);
+  });
+
+  it('a television alone stays nobody, also when some of it leaks through', async () => {
+    for (separator of ['works', 'leaks'] as const) {
+      await setup({ settings: separating });
+      await listen();
+      await say('tv', 9000);
+      await pass(1500);
+      expect([submit.mock.calls.length, store().doubt, sent.length]).toEqual([0, null, 0]);
+      cleanup();
+    }
+  });
+
+  it.each(['slow', 'fails'] as const)('when the separator %s, the others are only cut out', async (how) => {
+    separator = how;
+    await setup({ settings: separating });
+    await listen();
+    await say('tv', 2000);
+    await pass(400);
+    await say('me', 2000);
+    await pass(400);
+    talks = 'tv';
+    await pass(3000);
+    expect(separated()).toBe(1);
+    expect(submit).toHaveBeenCalledWith('Open my calendar', { spoken: true, who: OWNER });
+    expect(asked.some((r) => r.do === 'separated')).toBe(false);
+    expect(sent.at(-1)).toMatchObject({ who: 'm', wav: true });
+  });
+
+  it('is not used for one voice, nor for everyone', async () => {
+    await setup({ settings: separating });
+    await listen();
+    await say('me', 2500);
+    await pass(1500);
+    expect(sent.at(-1)).toMatchObject({ wav: false });
+    cleanup();
+    await setup({ settings: separating, listenTo: 'everyone' });
+    await listen();
+    await say('over', 2500);
+    await pass(1500);
+    expect(separated()).toBe(0);
+  });
+
+  it('starts at once when others were heard a moment ago', async () => {
+    await setup({ settings: separating });
+    await listen();
+    await say('tv', 2000);
+    await pass(8000);
+    const before = separated();
+    await listen();
+    await pass(200);
+    expect(separated()).toBe(before + 1);
+    await say('me', 2000);
+    await pass(1500);
+    expect(submit).toHaveBeenCalledTimes(1);
+    // Alone in the room after all: the recording as it was.
+    expect(sent.at(-1)).toMatchObject({ who: 'm' });
+    await pass(61_000);
+    await listen();
+    await pass(200);
+    expect(separated()).toBe(before + 1);
+    act(() => voice.cancelVoice());
+    await pass(500);
+  });
+
+  it('teaches nothing, and nothing comes after Esc', async () => {
+    await setup({ settings: separating });
+    await listen();
+    await say('over', 4000);
+    talks = 'tv';
+    await pass(2500);
+    expect(asked.some((r) => r.do === 'learn')).toBe(false);
+    submit.mockClear();
+    await listen();
+    await say('over', 2000);
+    act(() => voice.cancelVoice());
+    await pass(3000);
+    expect([submit.mock.calls.length, store().doubt, store().isListeningVoice]).toEqual([0, null, false]);
+  });
+
+  it('works when I talk over Chute with a television on', async () => {
+    await setup({ settings: { ...separating, voiceBargeIn: true } });
+    await act(async () => useChuteStore.setState({ isSpeaking: true }));
+    await pass(600);
+    await say('over', 3000);
+    talks = 'tv';
+    await pass(2500);
+    expect(submit).toHaveBeenCalledWith('Open my calendar', { spoken: true, who: OWNER });
+    expect(player.stopSpeechPlayback).toHaveBeenCalled();
   });
 });
 

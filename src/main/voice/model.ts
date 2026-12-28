@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MODEL_FILES } from './engine';
+import { SEPARATOR_FILES } from './separate';
 
 interface ModelFile {
   name: string;
@@ -26,6 +27,12 @@ export const MODELS: ModelFile[] = [
     size: 28_281_165,
     sha256: '53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b',
   },
+];
+const VOXLOCK = 'https://huggingface.co/arbazsiddiqui/voxlock/resolve/6a064f44eea3181d1e14bdf677667934f6c5714a/onnx/v2';
+/** VoxLock, the one with 8-bit numbers, Apache 2.0. */
+export const SEPARATOR: ModelFile[] = [
+  { name: SEPARATOR_FILES.voice, url: `${VOXLOCK}/enroll.onnx`, size: 21_023_799, sha256: '81f305c9b7a32f13d1401f53bb4c6301826a607c9e807e60912f36ef1b9fae29' },
+  { name: SEPARATOR_FILES.sound, url: `${VOXLOCK}/chunk_int8.onnx`, size: 56_560_589, sha256: 'c50ffdc8d723fd4f91cb08889f3d0143491f95967b705f35c444a0b4afe88172' },
 ];
 /** Prints of one model say nothing to another. */
 export const modelId = (models = MODELS): string => models.find((m) => m.name === MODEL_FILES.voice)!.sha256.slice(0, 12);

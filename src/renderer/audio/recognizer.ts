@@ -1,5 +1,5 @@
 import type { ListenTo } from '../../shared/voiceTurn';
-import { Turn, TurnEnd } from '../../shared/voiceTurn';
+import { both, Turn, TurnEnd } from '../../shared/voiceTurn';
 import type { VoiceHeard } from '../../shared/voice';
 import type { Microphone } from './microphone';
 import { tap, TAP_RATE } from './tap';
@@ -10,11 +10,20 @@ const PER_MS = TAP_RATE / 1000;
 const BEFORE_MS = 5_000;
 /** A piece starts a little after the first sound of a word. */
 const LEAD_MS = 250;
+/** And ends a little after its last one. */
+const TAIL_MS = 200;
 /** Longer without a word from the model means that it is stuck. */
 const STUCK_MS = 6_000;
 const FRESH_MS = 120;
 /** Less speech says too little about a voice. */
 const LEARN_MS = 3000;
+/** The separator gets this long after the last word. What it has not done by then is not used. */
+const WAIT_MS = 300;
+/** Further behind than this it cannot say whether the user still talks. */
+const BEHIND_MS = 1500;
+/** The separator hears a bit of what came before, or it can take the first word for part of the room. */
+const BEFORE_WORD_MS = 1000;
+type Parts = Array<[from: number, to: number]>;
 
 /** Listens to an open microphone together with the model that tells voices apart. */
 export class Recognition {
@@ -25,6 +34,11 @@ export class Recognition {
   private stopTap?: () => void;
   private off?: () => void;
   private closed = false;
+  /** The same turn, of only the voice that is taken out of the others. */
+  private lone?: Turn;
+  /** How it ended there, when it was ready in time. */
+  private loneEnd?: TurnEnd;
+  private asked = false;
   /** What the speech engine would get, from `keptFrom` ms on. */
   private kept: Float32Array[] = [];
   private keptFrom = 0;
@@ -33,12 +47,13 @@ export class Recognition {
   private started = false;
   private tookAt = 0;
 
-  constructor(private who: { listenTo: ListenTo; last?: () => { who: string; ago: number } | undefined }) {
+  /** `separates`: one voice can be taken out of others. `othersLately`: others were heard a moment ago, so do that at once. */
+  constructor(private who: { listenTo: ListenTo; last?: () => { who: string; ago: number } | undefined; separates?: boolean; othersLately?: boolean }) {
     this.turn = this.fresh();
   }
 
-  private fresh(): Turn {
-    return new Turn({ listenTo: this.who.listenTo, last: this.who.last?.() });
+  private fresh(strict = false): Turn {
+    return new Turn({ listenTo: this.who.listenTo, last: this.who.last?.(), strict });
   }
 
   /** Begins at once; what is heard before the model is ready waits for it. */
@@ -67,15 +82,28 @@ export class Recognition {
     if (this.sent - this.turn.at > STUCK_MS && this.sent > STUCK_MS) this.broken = true;
   }
 
-  private heard({ turn, update }: VoiceHeard): void {
+  private heard({ turn, update, separated }: VoiceHeard): void {
     if (turn !== this.id || this.closed) return;
-    if (!update) this.broken = true;
+    if (separated) this.lone?.take(separated);
+    else if (!update) this.broken = true;
     else this.take(update);
+  }
+
+  /** From the beginning of the turn, however late it turned out to be needed. */
+  private separate(): void {
+    const { listenTo, separates } = this.who;
+    if (this.asked || !separates || !this.started || listenTo === 'everyone') return;
+    if (!this.who.othersLately && !this.turn.unclear) return;
+    const member = this.turn.who ?? this.turn.likely ?? this.who.last?.()?.who;
+    this.asked = true;
+    this.lone = this.fresh(true);
+    void window.chute?.voices({ do: 'separate', turn: this.id, member: member && listenTo.includes(member) ? member : listenTo[0], from: Math.max(0, this.from - BEFORE_WORD_MS) }).catch(() => undefined);
   }
 
   private take(update: NonNullable<VoiceHeard['update']>): void {
     this.tookAt = Date.now();
     this.turn.take({ at: update.at, pieces: update.pieces.filter((p) => p.to > this.from), parts: update.parts?.filter((p) => p.from >= this.from) });
+    this.separate();
   }
 
   /** Somebody starts talking about now: what was said before is not part of it. */
@@ -85,23 +113,61 @@ export class Recognition {
     const pieces = this.turn.since(this.from);
     this.turn = this.fresh();
     this.turn.take(pieces);
+    this.separate();
   }
 
   /** How long this turn has lasted, as far as was listened to. */
   get elapsed(): number {
     return Math.max(0, this.turn.at - this.from);
   }
+  /** The voice that is taken out, unless that is not working or too far behind to be of use. */
+  private get heardAlone(): Turn | undefined {
+    return this.lone && this.lone.at > 0 && this.turn.at - this.lone.at <= BEHIND_MS ? this.lone : undefined;
+  }
   /** How long nobody Chute listens to has said anything. Undefined while they have not said a word. */
   get quiet(): number | undefined {
-    const { lastMine, at } = this.turn;
+    const alone = this.heardAlone;
+    // Once the voice is recognized by itself, only that counts: the room can go on for hours.
+    const words = [alone?.lastMine, alone?.who ? undefined : this.turn.lastMine].filter((t) => t !== undefined);
+    if (words.length === 0) return undefined;
     // The time since the last word from the model counts too; what it has not heard yet comes within a moment.
-    return lastMine === undefined ? undefined : at - lastMine + Math.min(FRESH_MS, Date.now() - this.tookAt);
+    return (alone ?? this.turn).at - Math.max(...words) + Math.min(FRESH_MS, Date.now() - this.tookAt);
+  }
+  get sureMs(): number {
+    return Math.max(this.turn.sureMs, this.lone?.sureMs ?? 0);
+  }
+  get others(): boolean {
+    return this.turn.others;
+  }
+  get spoken(): number {
+    return this.turn.spoken;
+  }
+  get maySend(): boolean {
+    return this.turn.maySend || Boolean(this.lone?.who);
+  }
+  /** Not before it is known what is left when the others are taken away. */
+  get clearlyOther(): boolean {
+    if (!this.turn.clearlyOther) return false;
+    const alone = this.heardAlone;
+    return !alone || (this.turn.at - alone.at < 600 && !['mine', 'doubt'].includes(alone.end().verdict));
+  }
+  /** The voice was recognized in this turn, not only taken to be the same as before. */
+  get sure(): boolean {
+    return Boolean(this.turn.who ?? this.loneEnd?.verdict === 'mine');
   }
 
   async finish(): Promise<TurnEnd | undefined> {
     this.stopTap?.();
     this.stopTap = undefined;
     if (this.broken) return undefined;
+    const [room, lone] = await Promise.all([this.finishRoom(), this.finishLone()]);
+    if (!room) return undefined;
+    const end = both(room, lone);
+    this.loneEnd = end.lone ? lone : undefined;
+    return end;
+  }
+
+  private async finishRoom(): Promise<TurnEnd | undefined> {
     // After a pause everything is known already.
     if (this.turn.settled) return this.turn.end();
     const reply = await window.chute?.voices({ do: 'finish', turn: this.id }).catch(() => undefined);
@@ -111,30 +177,69 @@ export class Recognition {
     return this.turn.end();
   }
 
+  /** Undefined when there is none, or when it takes too long: then the others are only cut out. */
+  private async finishLone(): Promise<TurnEnd | undefined> {
+    const { lone } = this;
+    if (!lone || lone.at === 0) return undefined;
+    if (lone.settled && this.turn.at - lone.at < 600) return lone.end();
+    const reply = await Promise.race([
+      window.chute?.voices({ do: 'finishSeparated', turn: this.id }).catch(() => undefined),
+      new Promise<undefined>((r) => setTimeout(r, WAIT_MS, undefined)),
+    ]);
+    if (!reply?.ok) return undefined;
+    if (reply.update) lone.take(reply.update);
+    return lone.end();
+  }
+
+  /**
+   * What a speech engine may have of this turn so far: nothing that is clearly from somebody else, and with others in it
+   * also nothing that is not known yet. `sound` is nothing when all of the recording will do. The same `key`: the same sound.
+   */
+  sofar(): { sound?: () => Promise<Blob>; key: string } {
+    if (this.broken) return { key: '' };
+    const alone = this.loneEnd ? this.lone : this.lone?.who && !this.stopped ? this.lone : undefined;
+    if (alone) {
+      const parts = this.parts(alone, alone.end().cut, (alone.lastMine ?? 0) + TAIL_MS, 0);
+      return { key: `alone ${JSON.stringify(parts)}`, sound: () => this.loneSound(parts) };
+    }
+    if (!this.turn.others) return { key: '' };
+    const parts = this.parts(this.turn, this.turn.end().cut, Math.min(this.turn.known, (this.turn.lastMine ?? 0) + TAIL_MS), this.keptFrom);
+    return { key: JSON.stringify(parts), sound: async () => this.only(parts) };
+  }
+  private get stopped(): boolean {
+    return this.stopTap === undefined;
+  }
+
+  private async loneSound(parts: Parts): Promise<Blob> {
+    const reply = await window.chute!.voices({ do: 'separated', turn: this.id, parts }).catch(() => undefined);
+    // It stopped just now. Then only without what is clearly from others.
+    return reply?.ok && reply.sound ? wav(reply.sound, TAP_RATE) : this.only(this.parts(this.turn, this.turn.end().cut, this.sent, this.keptFrom));
+  }
+
   /**
    * Chute may get to know this voice better from this turn. `later`: when they say that it was them; gives what to say
    * it about. Undefined when there is nothing to learn from.
    */
   learn(who: string, later = false): string | undefined {
-    if (this.broken || this.turn.spoken < LEARN_MS || (later ? this.turn.others : !this.turn.clean)) return undefined;
+    if (this.broken || this.loneEnd || this.turn.spoken < LEARN_MS || (later ? this.turn.others : !this.turn.clean)) return undefined;
     void window.chute?.voices({ do: 'learn', turn: this.id, member: who, ...(later && { later }) }).catch(() => undefined);
     return this.id;
   }
 
-  /** The turn as a sound file, without these parts. */
-  without(cut: Array<[from: number, to: number]>, until = Infinity): Blob {
-    const parts: Array<[number, number]> = [];
-    let at = Math.max(this.keptFrom, (this.turn.first ?? 0) - LEAD_MS);
+  /** What is left of a turn without the parts to leave out. */
+  private parts(turn: Turn, cut: Parts, until: number, least: number): Parts {
+    const parts: Parts = [];
+    let at = Math.max(least, (turn.first ?? 0) - LEAD_MS);
     for (const [from, to] of [...cut].sort((a, b) => a[0] - b[0])) {
-      if (from > at) parts.push([at, from]);
+      if (from > at) parts.push([at, Math.min(from, until)]);
       at = Math.max(at, to);
     }
     const end = Math.min(until, this.sent);
     if (end > at) parts.push([at, end]);
-    return this.only(parts.map(([a, b]) => [a, Math.min(b, end)]));
+    return parts.filter(([a, b]) => b > a);
   }
 
-  only(parts: Array<[from: number, to: number]>): Blob {
+  only(parts: Parts): Blob {
     const all = new Float32Array(this.kept.reduce((n, k) => n + k.length, 0));
     let n = 0;
     for (const k of this.kept) {
