@@ -9,7 +9,9 @@ import {
   CheckCircle2,
   ShieldCheck,
 } from 'lucide-react';
+import { NEW_VERSION } from '../../shared/lastFree';
 import { AppSettings, SystemIntegrationStatus, UpdateState } from '../../shared/types';
+import { openPage } from '../openPage';
 
 interface SystemUpdatesPanelProps {
   settings: AppSettings;
@@ -49,6 +51,7 @@ export const SystemUpdatesPanel: React.FC<SystemUpdatesPanelProps> = ({
   };
 
   const version = systemStatus?.appVersion || updateState?.currentVersion || '0.2.0';
+  const ended = updateState?.status === 'ended';
   const startupEnabled = systemStatus?.launchAtStartup ?? settings.launchAtStartup;
 
   return (
@@ -63,6 +66,7 @@ export const SystemUpdatesPanel: React.FC<SystemUpdatesPanelProps> = ({
               v{version}
             </span>
           </div>
+          {!ended && (
           <label className="flex items-center gap-1.5 cursor-pointer text-[13px] text-slate-300">
             <input
               type="checkbox"
@@ -72,6 +76,7 @@ export const SystemUpdatesPanel: React.FC<SystemUpdatesPanelProps> = ({
             />
             Automatic
           </label>
+          )}
         </div>
 
         <div className="flex items-center justify-between gap-2 py-2">
@@ -107,6 +112,10 @@ export const SystemUpdatesPanel: React.FC<SystemUpdatesPanelProps> = ({
               >
                 <RotateCcw className="w-3 h-3" />
                 Restart &amp; Install
+              </button>
+            ) : ended ? (
+              <button type="button" className="btn" onClick={() => openPage(NEW_VERSION)}>
+                Get the new version
               </button>
             ) : (
               <button

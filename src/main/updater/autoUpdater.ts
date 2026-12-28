@@ -29,6 +29,8 @@ export class AutoUpdaterService {
     telemetry?: TelemetryService;
     onStateChange: (state: UpdateState) => void;
     driver?: AutoUpdaterDriver | null;
+    /** This version stays as it is: it never asks for a newer one. */
+    ended?: boolean;
   }) {
     this.store = options.store;
     this.telemetry = options.telemetry;
@@ -42,7 +44,10 @@ export class AutoUpdaterService {
         : 'Auto-updates run automatically in packaged releases (GitHub Releases).',
     };
 
-    if (options.driver !== undefined) {
+    if (options.ended) {
+      this.driver = null;
+      this.state = { status: 'ended', currentVersion: options.currentVersion, message: 'This version gets no more updates.' };
+    } else if (options.driver !== undefined) {
       this.driver = options.driver;
     } else if (options.isPackaged) {
       try {
@@ -167,6 +172,7 @@ export class AutoUpdaterService {
   }
 
   async checkForUpdates(): Promise<UpdateState> {
+    if (this.state.status === 'ended') return this.getState();
     if (!this.isPackaged || !this.driver) {
       return this.emit({
         status: 'dev-mode',

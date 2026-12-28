@@ -701,7 +701,9 @@ export type UpdateStatusKind =
   | 'downloaded'
   | 'up-to-date'
   | 'error'
-  | 'dev-mode';
+  | 'dev-mode'
+  /** The last version of its kind: nothing is looked for or downloaded. */
+  | 'ended';
 
 export interface UpdateState {
   status: UpdateStatusKind;

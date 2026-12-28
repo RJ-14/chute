@@ -25,7 +25,6 @@ const SWITCHES: Array<[key: keyof AppSettings, names: string, say: string, plura
   ['voiceFeedback', 'spoken answers|voice answers|voice feedback|gesproken antwoorden', 'spoken answers', true],
   ['voiceChimesEnabled', 'chimes|chute sounds|geluidjes', 'chimes', true],
   ['voiceConversationMode', 'hands[- ]?free(?: conversation| mode)?|handsfree', 'hands-free conversation'],
-  ['autoUpdateEnabled', 'auto(?:matic)?[- ]updates?|automatische updates', 'automatic updates', true],
   ['analyticsEnabled', 'usage statistics|gebruiksstatistieken', 'usage statistics', true],
 ];
 

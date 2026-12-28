@@ -111,19 +111,15 @@ The settings are sentences. Click the underlined words to change them, or type w
 
 ## Download
 
-Everything is on the [releases page](https://github.com/RJ-14/chute/releases).
+> [!IMPORTANT]
+> **This is 0.7.0, an older version that gets no more updates.** The [newest Chute](https://github.com/RJ-14/chute#download) is better.
+
+This version is on the [releases page](https://github.com/RJ-14/chute/releases).
 
 | | File | Good to know |
 |---|---|---|
 | **Windows** | `Chute-*-win-x64-setup.exe` or `-portable.exe` | Windows 10 or 11 (x64) |
-| **macOS** | `Chute-*-mac-*.dmg` or `.zip` | macOS 13 or later. Allow **Accessibility** and **Screen Recording** in System Settings |
 | **Linux** | `Chute-*-linux-*.AppImage` or `.deb` | X11 with `xdotool`, or Wayland with `ydotool`. `python3-gi` and `gir1.2-atspi-2.0` let it read the controls. Restart a browser that was already open once |
-
-**macOS says Chute is damaged.** It is not, but it is not signed by Apple either. Move Chute to Applications, then run this once in Terminal:
-
-```bash
-xattr -cr /Applications/Chute.app
-```
 
 ## Before you jump
 
@@ -199,9 +195,6 @@ pnpm package:linux
 | `pnpm build` | Build the app without packaging it |
 | `pnpm package:win`, `:mac`, `:linux` | Make the installers |
 | `pnpm package:dir` | Make the app as a folder in `release/`, for a quick try |
-| `pnpm release:mac v0.7.0` | On a Mac, after GitHub made the draft release: test, build and add the Mac app, then make the release public |
-| `pnpm build:website` | Write the website from `website/src/` into `website/public/` |
-| `pnpm pictures` | Take the pictures in this readme and the icons of the website again, from the app’s own components |
 
 </details>
 

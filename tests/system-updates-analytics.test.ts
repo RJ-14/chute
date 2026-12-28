@@ -145,6 +145,25 @@ describe('AutoUpdaterService', () => {
     expect(res.ok).toBe(true);
     expect(quitAndInstall).toHaveBeenCalledTimes(1);
   });
+
+  it('asks for nothing once updates have ended, also when they were on', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new LocalStore(null);
+      await store.init();
+      store.updateSettings({ autoUpdateEnabled: true });
+      const driver = { autoDownload: true, autoInstallOnAppQuit: true, on: vi.fn(), checkForUpdates: vi.fn(), downloadUpdate: vi.fn(), quitAndInstall: vi.fn() };
+      const updater = new AutoUpdaterService({ currentVersion: '0.7.0', isPackaged: true, ended: true, store, driver, onStateChange: vi.fn() });
+      updater.startBackgroundSchedule();
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect((await updater.checkForUpdates()).status).toBe('ended');
+      expect((await updater.downloadUpdate()).status).toBe('ended');
+      expect(updater.quitAndInstall()).toEqual({ ok: false });
+      for (const used of [driver.on, driver.checkForUpdates, driver.downloadUpdate, driver.quitAndInstall]) expect(used).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('SystemIntegrationService', () => {

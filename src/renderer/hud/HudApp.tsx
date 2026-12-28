@@ -10,6 +10,7 @@ import { AskLater, useAskLater } from './AskLater';
 import { AutomationCard } from './AutomationCard';
 import { EventCard, firstCard } from './EventCard';
 import { NoticeCard } from './NoticeCard';
+import { OutdatedCard } from './OutdatedCard';
 import { SignInCard } from './SignInCard';
 import { Tour } from './Tour';
 import { useVoiceInput } from './useVoiceInput';
@@ -23,7 +24,7 @@ const MARGIN = 20 * (15 / 13);
  */
 export const HudApp: React.FC = () => {
   const {
-    settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice, cards: said, proposals,
+    settings, status, updateState, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice, cards: said, proposals,
     hydrate, setHudLevel, setExpandedPanel, answerQuestion, interrupt,
     applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god,
   } = useChuteStore();
@@ -164,6 +165,7 @@ export const HudApp: React.FC = () => {
       {event && <EventCard key={event.id} card={event} more={said.length - 1} />}
       {proposal && !event && <AutomationCard key={proposal.id} proposal={proposal} />}
       {notice && !busy && !proposal && <NoticeCard {...notice} />}
+      {updateState?.status === 'ended' && !busy && !needsRoom && !later && expandedPanel === 'none' && <OutdatedCard />}
       {settings.tour !== 'done' && !busy && !needsRoom && !later && <Tour edge={edge} />}
       {expandedPanel !== 'none' && <Panel filter={input} setFilter={setInput} inputRef={inputRef} onEdit={edit} keys={panelKeys} onEnterLabel={setEnterLabel} />}
       {pendingQuestion && (pendingQuestion.signIn ? <SignInCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} /> : <QuestionCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} />)}

@@ -75,6 +75,7 @@ import { decideNeed } from '../shared/permissions';
 import { Learner } from './engine/learner';
 import { TelemetryService } from './analytics/telemetry';
 import { AutoUpdaterService } from './updater/autoUpdater';
+import { NEW_VERSION, UPDATES_END_HERE } from '../shared/lastFree';
 import { SystemIntegrationService } from './system/systemIntegration';
 import { watchLock } from './system/lock';
 import { ChuteMcpServer } from './mcp/mcpServer';
@@ -1059,6 +1060,7 @@ async function bootstrap(): Promise<void> {
   updater = new AutoUpdaterService({
     currentVersion: app.getVersion(),
     isPackaged: app.isPackaged,
+    ended: UPDATES_END_HERE,
     store,
     telemetry,
     onStateChange: (state) => {
@@ -1335,11 +1337,8 @@ function buildTrayMenu(): Menu {
       },
     },
     {
-      label: 'Check for Updates',
-      click: () => {
-        void updater.checkForUpdates();
-        hudWindow?.show();
-      },
+      label: 'Get the new version of Chute',
+      click: () => void shell.openExternal(NEW_VERSION),
     },
     { type: 'separator' },
     {
