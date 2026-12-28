@@ -38,6 +38,10 @@ const small = (f: Float32Array): string => {
   return Buffer.from(s.buffer).toString('base64');
 };
 
+const large = (t: string): Float32Array => {
+  const b = Buffer.from(t, 'base64');
+  return Float32Array.from({ length: b.length >> 1 }, (_, i) => b.readInt16LE(i * 2) / 32767);
+};
 const sounds = (s: Sample) => ({ bare: small(s.bare), standard: small(s.standard) });
 
 /** Voice profiles on disk, one file for each person, with a key that the system keeps. Never without: a voice cannot be changed like a password. */
@@ -62,6 +66,25 @@ export class Profiles {
   async load(member: string): Promise<Profile> {
     const { sound: _sound, extra = [], ...kept } = await this.read<Kept>(this.file(member), member);
     return { ...kept, prints: kept.prints.map(floats), extra: extra.map((e) => ({ about: e.about, prints: e.prints.map(floats) })) };
+  }
+
+  /** Three seconds of this voice for the separator: the loudest that was read aloud. */
+  async sample(member: string, length: number): Promise<Float32Array | undefined> {
+    const { sound } = await this.read<Kept>(this.file(member), member);
+    let best: { loud: number; sound: Float32Array } | undefined;
+    for (const s of sound) {
+      const all = large(s.standard);
+      const sums = new Float64Array(all.length + 1);
+      all.forEach((x, i) => (sums[i + 1] = sums[i] + x * x));
+      for (let i = 0; i + length <= all.length; i += 800) {
+        const loud = sums[i + length] - sums[i];
+        if (loud > (best?.loud ?? 0)) best = { loud, sound: all.slice(i, i + length) };
+      }
+    }
+    if (!best) return undefined;
+    // As loud as speech usually is.
+    const level = Math.sqrt(best.loud / length);
+    return best.sound.map((x) => (x * 0.056) / level);
   }
 
   /** The six sentences. What was there of this voice goes. */

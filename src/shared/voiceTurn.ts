@@ -42,7 +42,8 @@ export class Turn {
   /** Up to where has been listened, in ms. */
   at = 0;
 
-  constructor(private o: { listenTo: ListenTo; last?: { who: string; ago: number } }) {}
+  /** `strict`: this is not the microphone itself but a voice taken out of it, and what leaks through can sound like the user. */
+  constructor(private o: { listenTo: ListenTo; last?: { who: string; ago: number }; strict?: boolean }) {}
 
   take({ at, pieces, parts }: Update): void {
     this.at = Math.max(this.at, at);
@@ -58,6 +59,16 @@ export class Turn {
   /** How much what was said last sounds like this person. */
   latest(id: string): number | undefined {
     return this.all.filter((p) => p.scores && p.spoken >= TELLING_MS).at(-1)?.scores?.[id];
+  }
+
+  /** Somebody may be talking through the user, or instead of them. */
+  get unclear(): boolean {
+    return !this.everyone && this.all.some((p) => p.scores !== undefined && p.spoken >= TELLING_MS && this.label(p) !== 'mine');
+  }
+  /** Who of the people Chute listens to this sounds like most. */
+  get likely(): string | undefined {
+    const all = this.all.filter((p) => p.scores).map((p) => this.best(p)).sort((a, b) => b.score - a.score);
+    return all[0]?.who;
   }
 
   /** Nothing in it but this one voice, beyond doubt. */
@@ -125,7 +136,7 @@ export class Turn {
   }
 
   private get mixed(): boolean {
-    return this.all.some((p) => this.label(p) === 'other');
+    return this.o.strict || this.all.some((p) => this.label(p) === 'other');
   }
 
   /** Who it is beyond doubt, with how much they said. */
@@ -219,4 +230,18 @@ export class Turn {
     if (left.length === 0 || (!like && (mixed || ms >= TELLING_MS))) return end('other', UNKNOWN);
     return end('doubt', like?.who ?? again ?? (this.o.listenTo as string[])[0] ?? UNKNOWN);
   }
+}
+
+/**
+ * One answer from the sound of the room and the voice that was taken out of it. Taking out proves nothing by itself, so
+ * it only counts with a voice that is recognized in it. `lone`: use what was taken out.
+ */
+export function both(room: TurnEnd, lone?: TurnEnd): TurnEnd & { lone: boolean } {
+  if (!lone || room.verdict === 'none') return { ...room, lone: false };
+  if (lone.verdict === 'mine') return { ...lone, lone: true };
+  // The room is beyond doubt; the separator may have lost it.
+  if (room.verdict === 'mine') return { ...room, lone: false };
+  if (lone.verdict === 'doubt') return { ...lone, short: room.short, lone: true };
+  // Nothing of the user is left when everything else is taken away.
+  return { ...room, verdict: 'other', cut: [], lone: false };
 }

@@ -651,7 +651,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (ev, { level, ...rest }: Partial<AppSettings>) => {
-    const { voiceRecognition, voiceListenTo, voiceLearning, ...others } = rest;
+    const { voiceRecognition, voiceListenTo, voiceLearning, voiceSeparation, ...others } = rest;
     // Whom Chute listens to is chosen in its own window too.
     const patch: Partial<AppSettings> = fromHud(ev) ? rest : others;
     // How free Chute is, is chosen in its own window and nowhere else.
@@ -662,7 +662,7 @@ function registerIpcHandlers(): void {
     }
     if (patch.vaultLockMinutes) identities.configure();
     if (patch.size) applySize();
-    if (patch.voiceRecognition !== undefined) void voices.switched();
+    if (patch.voiceRecognition !== undefined || patch.voiceSeparation !== undefined) void voices.switched();
     registerShortcuts();
     return updated;
   });
@@ -809,7 +809,7 @@ function registerIpcHandlers(): void {
     const reply = await voices.ask(request);
     if (request.do === 'forget') dropListener(request.member);
     if (request.do === 'removeAll') {
-      const settings = store.updateSettings({ voiceRecognition: false, voiceListenTo: 'everyone' });
+      const settings = store.updateSettings({ voiceRecognition: false, voiceListenTo: 'everyone', voiceSeparation: false });
       hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, settings);
     }
     return reply;
@@ -1045,6 +1045,17 @@ function registerIpcHandlers(): void {
   });
 }
 
+/** The native part of the separator is not made for every computer, such as a Mac with an Intel processor. */
+function canSeparate(): boolean {
+  try {
+    const root = path.dirname(require.resolve('onnxruntime-node/package.json'));
+    // In the app the file itself lies next to the archive.
+    return fs.existsSync(path.join(root, 'bin', 'napi-v6', process.platform, process.arch, 'onnxruntime_binding.node'));
+  } catch {
+    return false;
+  }
+}
+
 /** Whoever has no voice profile any more cannot be listened for. Without anybody left, the owner decides again. */
 function dropListener(id: string): void {
   const { voiceListenTo } = store.getSettings();
@@ -1089,6 +1100,8 @@ async function bootstrap(): Promise<void> {
     }),
     on: () => store.getSettings().voiceRecognition,
     learns: () => store.getSettings().voiceLearning,
+    separates: () => store.getSettings().voiceSeparation,
+    canSeparate: canSeparate(),
     isMember: (id) => people.list().some((m) => m.id === id),
     changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.VOICES_CHANGED, state),
     heard: (heard) => hudWindow?.webContents.send(IPC_CHANNELS.VOICES_HEARD, heard),

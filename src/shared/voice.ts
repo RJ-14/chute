@@ -94,6 +94,8 @@ export interface VoiceState {
   model: 'none' | 'getting' | 'ready';
   percent?: number;
   problem?: string;
+  /** The part that takes one voice out of others. cannot: not on this computer. */
+  separator: 'cannot' | 'none' | 'getting' | 'ready';
   /** Of whom there is a profile. Never what is in it. */
   profiles: Record<string, KnownVoice>;
 }
@@ -108,6 +110,7 @@ export interface Sample {
 export type VoiceRequest =
   | { do: 'state' }
   | { do: 'getModel' }
+  | { do: 'getSeparator' }
   /** One sentence. Next to it what was good before, or `adding` to the profile of this member. */
   | { do: 'examine'; sample: Sample; earlier: Sample[]; adding?: string }
   | { do: 'save'; member: string; samples: Sample[] }
@@ -121,13 +124,20 @@ export type VoiceRequest =
   /** `trying`: also while recognition is off, for the page that makes a profile. */
   | { do: 'open'; turn: string; trying?: boolean }
   | { do: 'finish'; turn: string }
+  /** From this moment of the turn on, take the voice of this member out of the others. */
+  | { do: 'separate'; turn: string; member: string; from: number }
+  | { do: 'finishSeparated'; turn: string }
+  /** The sound of that voice, only these parts. */
+  | { do: 'separated'; turn: string; parts: Array<[from: number, to: number]> }
   | { do: 'close'; turn: string }
   /** What Chute's own voice sounds like. */
   | { do: 'own'; voice: string; samples: Float32Array };
-export type VoiceReply = { ok: true; state?: VoiceState; update?: Update; trouble?: Trouble } | { ok: false; error: string };
+export type VoiceReply = { ok: true; state?: VoiceState; update?: Update; trouble?: Trouble; sound?: Float32Array } | { ok: false; error: string };
 
 /** What the page hears while somebody talks. Without an update: recognition broke, and nothing more follows. */
 export interface VoiceHeard {
   turn: string;
   update?: Update;
+  /** The same for the voice that is taken out of the others. null: that does not work, this time. */
+  separated?: Update | null;
 }

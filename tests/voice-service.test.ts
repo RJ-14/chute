@@ -20,7 +20,8 @@ afterEach(() => {
 
 const files = [{ name: 'speech.onnx', data: 'a'.repeat(3000) }, { name: 'voice.onnx', data: 'b'.repeat(9000) }];
 const models = files.map((f) => ({ name: f.name, url: `https://x/${f.name}`, size: f.data.length, sha256: crypto.createHash('sha256').update(f.data).digest('hex') }));
-const serve = (change = (d: string) => d) => vi.fn(async (url: string) => new Response(change(files.find((f) => url.endsWith(f.name))!.data)));
+const separator = [{ name: 'separate-voice.onnx', data: 'c'.repeat(500) }, { name: 'separate.onnx', data: 'd'.repeat(700) }].map((f) => (files.push(f), { name: f.name, url: `https://x/${f.name}`, size: f.data.length, sha256: crypto.createHash('sha256').update(f.data).digest('hex') }));
+const serve = (change = (d: string) => d) => vi.fn(async (url: string) => new Response(change(files.find((f) => url.endsWith(`/${f.name}`))!.data)));
 const keychain = (more = {}) => ({
   isAsyncEncryptionAvailable: async () => true,
   encryptStringAsync: async (t: string) => Buffer.from([...Buffer.from(t)].map((b) => b ^ 0x5a)),
@@ -33,11 +34,11 @@ const voice = (who: number) => Float32Array.from([Math.sin(who * Math.PI), Math.
 const sound = (who: number, n = 32000) => Float32Array.from({ length: n }, (_, i) => (i === 0 ? who : Math.sin(i)));
 const sample = (who = 0.5): Sample => ({ bare: sound(who), standard: sound(who) });
 
-function setup(o: { system?: object; on?: boolean; fetch?: ReturnType<typeof serve>; ready?: boolean } = {}) {
-  const world = { on: o.on ?? true, learns: true, members: new Set(['owner', 'anna']), forks: [] as Array<{ got: ToVoices[]; say: (m: FromVoices) => void; die: () => void; killed: boolean }>, states: [] as VoiceState[], heard: [] as VoiceHeard[], examined: {} as Partial<Examined>, silent: false };
+function setup(o: { can?: boolean; system?: object; on?: boolean; fetch?: ReturnType<typeof serve>; ready?: boolean } = {}) {
+  const world = { on: o.on ?? true, learns: true, separates: false, members: new Set(['owner', 'anna']), forks: [] as Array<{ got: ToVoices[]; say: (m: FromVoices) => void; die: () => void; killed: boolean }>, states: [] as VoiceState[], heard: [] as VoiceHeard[], examined: {} as Partial<Examined>, silent: false };
   if (o.ready !== false) {
     fs.mkdirSync(path.join(dir, 'model'), { recursive: true });
-    for (const f of files) fs.writeFileSync(path.join(dir, 'model', f.name), f.data);
+    for (const f of files.slice(0, 2)) fs.writeFileSync(path.join(dir, 'model', f.name), f.data);
   }
   const fetchFn = o.fetch ?? serve();
   const make = () => new VoiceService({
@@ -51,7 +52,8 @@ function setup(o: { system?: object; on?: boolean; fetch?: ReturnType<typeof ser
           if (world.silent) return;
           if (m.do === 'examine') setImmediate(() => me.say({ is: 'done', id: m.id, examined: { spoken: 4000, level: -30, between: -60, clipped: 0, halves: 0.9, print: voice(m.samples[0]), ...world.examined } }));
           if (m.do === 'whole') setImmediate(() => me.say({ is: 'done', id: m.id, examined: { spoken: 4000, level: -30, between: -60, clipped: 0, halves: 0.9, print: voice(0.5), ...world.examined } }));
-          if (m.do === 'finish') setImmediate(() => me.say({ is: 'done', id: m.id, update: { at: 1, pieces: [] } }));
+          if (m.do === 'separated') setImmediate(() => me.say({ is: 'done', id: m.id, sound: sound(0.3, 10) }));
+          if (m.do === 'finish' || m.do === 'finishSeparated') setImmediate(() => me.say({ is: 'done', id: m.id, update: { at: 1, pieces: [] } }));
         },
         on: (event: string, fn: never) => (on[event] = fn),
         kill: () => (me.killed = true),
@@ -59,7 +61,7 @@ function setup(o: { system?: object; on?: boolean; fetch?: ReturnType<typeof ser
     },
     dir: path.join(dir, 'model'),
     profiles: new Profiles(path.join(dir, 'voices'), keychain(o.system)),
-    on: () => world.on, learns: () => world.learns, isMember: (id) => world.members.has(id),
+    on: () => world.on, learns: () => world.learns, separates: () => world.separates, canSeparate: o.can !== false, separator, isMember: (id) => world.members.has(id),
     changed: (s) => world.states.push(s), heard: (h) => world.heard.push(h), fetch: fetchFn as never, models,
   });
   return { ...world, world, service: make(), again: make, fetchFn };
@@ -374,6 +376,75 @@ describe('samples in other situations', () => {
     s.world.examined = { level: -62, between: -70 };
     expect(await ask(0.4)).toEqual({ ok: true, trouble: undefined });
     expect(await ask(0)).toEqual({ ok: true, trouble: 'other' });
+  });
+});
+
+describe('separating', () => {
+  const load = (s: ReturnType<typeof setup>, i = -1) => s.world.forks.at(i)!.got.find((m) => m.do === 'load') as Extract<ToVoices, { do: 'load' }>;
+  const told = (s: ReturnType<typeof setup>) => s.world.forks.at(-1)!.got.filter((m) => m.do === 'voices').at(-1) as Extract<ToVoices, { do: 'voices' }>;
+  const on = async (s: ReturnType<typeof setup>) => {
+    s.world.separates = true;
+    return s.service.ask({ do: 'getSeparator' });
+  };
+  const long = (): Sample => ({ bare: sound(0.5, 80_000), standard: sound(0.5, 80_000) });
+
+  it('off: nothing of it is loaded, given or kept', async () => {
+    const s = setup();
+    await made(s);
+    await s.service.ask({ do: 'open', turn: 't' });
+    expect(load(s).separator).toBeUndefined();
+    expect(told(s).samples).toBeUndefined();
+    await s.service.ask({ do: 'separate', turn: 't', member: 'owner', from: 0 });
+    expect(s.world.forks[0].got.some((m) => m.do === 'separate')).toBe(false);
+    expect(s.service.state().separator).toBe('none');
+  });
+
+  it('on: after its own download, with three seconds of the voice, as loud as speech usually is', async () => {
+    const s = setup();
+    await s.service.ask({ do: 'save', member: 'owner', samples: [long()] });
+    expect(await on(s)).toMatchObject({ ok: true, state: { separator: 'ready', model: 'ready' } });
+    expect(s.fetchFn).toHaveBeenCalledTimes(2);
+    await s.service.ask({ do: 'open', turn: 't' });
+    // It had to start again to have it in memory.
+    expect(s.world.forks).toHaveLength(2);
+    expect(load(s).separator).toBe(true);
+    const mine = told(s).samples!.owner;
+    expect(mine).toHaveLength(48_000);
+    expect(Math.sqrt(mine.reduce((a, x) => a + x * x, 0) / mine.length)).toBeCloseTo(0.056, 3);
+    await s.service.ask({ do: 'separate', turn: 't', member: 'owner', from: 300 });
+    expect(s.world.forks[1].got.at(-1)).toEqual({ do: 'separate', turn: 't', member: 'owner', from: 300 });
+    s.world.forks[1].say({ is: 'separated', turn: 't', update: { at: 7, pieces: [] } });
+    expect(s.world.heard).toEqual([{ turn: 't', separated: { at: 7, pieces: [] } }]);
+    expect(await s.service.ask({ do: 'separated', turn: 't', parts: [[0, 5]] })).toMatchObject({ ok: true, sound: sound(0.3, 10) });
+    s.world.separates = false;
+    await s.service.switched();
+    expect(s.world.forks[1].killed).toBe(true);
+  });
+
+  it('is not asked for a voice of which there are no three seconds', async () => {
+    const s = setup();
+    await made(s);
+    await on(s);
+    await s.service.ask({ do: 'open', turn: 't' });
+    await s.service.ask({ do: 'separate', turn: 't', member: 'owner', from: 0 });
+    expect(s.world.forks.at(-1)!.got.some((m) => m.do === 'separate')).toBe(false);
+  });
+
+  it('where it does not run, the rest does', async () => {
+    const no = setup({ can: false });
+    await made(no);
+    expect(await on(no)).toMatchObject({ ok: false });
+    expect([no.service.state().separator, no.fetchFn.mock.calls.length]).toEqual(['cannot', 0]);
+    // Or it turns out only when it is loaded.
+    const s = setup();
+    await s.service.ask({ do: 'save', member: 'owner', samples: [long()] });
+    await on(s);
+    await s.service.ask({ do: 'open', turn: 't' });
+    s.world.forks.at(-1)!.say({ is: 'cannotSeparate', error: 'x' });
+    expect(s.service.state()).toMatchObject({ separator: 'cannot', model: 'ready' });
+    expect(await s.service.ask({ do: 'finish', turn: 't' })).toMatchObject({ ok: true });
+    await s.service.ask({ do: 'separate', turn: 't', member: 'owner', from: 0 });
+    expect(s.world.forks.at(-1)!.got.some((m) => m.do === 'separate')).toBe(false);
   });
 });
 

@@ -36,6 +36,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['People', 'family person user profile somebody else add', ['people']],
   ['Recognizing voices', 'voice recognition only me everyone television speaker profile', ['people', 'voices']],
   ['Learning a voice while you talk', 'improve voice profile sample better recognition', ['people', 'voices']],
+  ['Talking while a television is on', 'separate voices background noise others through each other isolate', ['people', 'voices']],
   ['Whom Chute listens to', 'only me everyone voice', 'Whom Chute listens to'],
   ['Passwords and logins', 'accounts vault sign in', ['accounts']],
   ['Master password and locking', 'vault recovery code', ['accounts', 'vault']],

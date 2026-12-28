@@ -694,6 +694,8 @@ export interface AppSettings extends MicSettings {
   voiceListenTo: 'everyone' | string[];
   /** Chute gets better at a voice while it is used. */
   voiceLearning: boolean;
+  /** Take the voice of somebody Chute listens to out of others that talk through it. */
+  voiceSeparation: boolean;
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;

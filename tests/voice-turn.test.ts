@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { UNKNOWN } from '../src/shared/people';
 import { Piece } from '../src/shared/voice';
-import { ListenTo, NOT, SURE, Turn } from '../src/shared/voiceTurn';
+import { both, ListenTo, NOT, SURE, Turn, TurnEnd } from '../src/shared/voiceTurn';
 
 type P = [spoken: number, scores?: Record<string, number>, gap?: number];
 const ME = { me: 0.7, anna: 0.1 };
@@ -147,5 +147,41 @@ describe('more people', () => {
     expect(outcome([[2000, { me: 0.1, 'chute:Emma': 0.8 }]], all)[0]).toBe('other');
     const { t, end } = turn([[2000, TV], [2000, ME]], all);
     expect([t.maySend, end.cut, t.lastMine]).toEqual([true, [], 5000]);
+  });
+});
+
+describe('a voice that was taken out of others', () => {
+  const end = (verdict: TurnEnd['verdict'], who = 'me', cut: TurnEnd['cut'] = [[1, 2]]): TurnEnd => ({ verdict, who, cut, short: true });
+
+  it('needs more to be believed: what leaks through a separator can sound like me', () => {
+    const t = (score: number) => {
+      const x = new Turn({ listenTo: ['me'], strict: true });
+      x.take({ at: 2500, pieces: [{ n: 0, from: 0, to: 2000, open: false, spoken: 2000, scores: { me: score } }] });
+      return x.end().verdict;
+    };
+    expect([t(0.51), t(0.47), t(0.33)]).toEqual(['mine', 'doubt', 'other']);
+  });
+
+  it.each<[TurnEnd['verdict'], TurnEnd['verdict'] | undefined, TurnEnd['verdict'], boolean]>([
+    ['mine', undefined, 'mine', false], ['doubt', undefined, 'doubt', false], ['other', undefined, 'other', false],
+    ['other', 'mine', 'mine', true], ['doubt', 'mine', 'mine', true], ['mine', 'mine', 'mine', true],
+    ['mine', 'other', 'mine', false], ['mine', 'doubt', 'mine', false], ['mine', 'none', 'mine', false],
+    ['doubt', 'doubt', 'doubt', true], ['other', 'doubt', 'doubt', true],
+    ['doubt', 'other', 'other', false], ['doubt', 'none', 'other', false], ['other', 'none', 'other', false],
+    ['none', 'mine', 'none', false],
+  ])('the room says %s and the voice by itself %s: %s', (room, lone, verdict, used) => {
+    const e = both(end(room), lone && end(lone, 'me', []));
+    expect([e.verdict, e.lone]).toEqual([verdict, used]);
+    // Nothing is cut from what has the others out of it already, or from what is not used.
+    expect(e.cut).toEqual(used || lone && verdict === 'other' ? [] : [[1, 2]]);
+    expect(e.short).toBe(true);
+  });
+
+  it('is asked for as soon as the turn is not only me', () => {
+    const t = turn([[2000, ME]]).t;
+    expect([t.unclear, t.likely]).toEqual([false, 'me']);
+    for (const p of [TV, VAGUE, ANNA]) expect(turn([[2000, ME], [1300, p]]).t.unclear).toBe(true);
+    expect(turn([[900, TV]]).t.unclear).toBe(false);
+    expect(turn([[2000, TV]], { listenTo: 'everyone' }).t.unclear).toBe(false);
   });
 });
