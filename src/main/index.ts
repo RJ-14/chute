@@ -47,6 +47,11 @@ import { VaultClient, VaultProcess } from './identity/client';
 import { sameOn, SignInDeps } from './identity/pages';
 import { SignIn } from './identity/signIn';
 import { SignUp } from './identity/signUp';
+import { People } from './people/people';
+import { MemberInput } from '../shared/people';
+import { Profiles } from './voice/profiles';
+import { VoiceService, Voices } from './voice/service';
+import { VoiceRequest } from '../shared/voice';
 import { Person, PERSON_KEYS } from '../shared/person';
 import type { Confirmation } from './identity/serve';
 import { setOutgoingFilter } from './ai/wire';
@@ -89,6 +94,8 @@ let vault: SecretVault;
 /** The user's logins, in a process of their own; `vault` above holds Chute's API keys. */
 let identities: VaultClient;
 let osDriver: OSDriver;
+let people: People;
+let voices: VoiceService;
 let ruleBook: RuleBook;
 let shield: Shield;
 let automations: AutomationService;
@@ -507,16 +514,16 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.SESSION_STEER,
-    async (_ev, instruction: string, interruptCurrent?: boolean) => {
-      const queued = orchestrator.queueSteering(instruction, Boolean(interruptCurrent));
+    async (_ev, instruction: string, interruptCurrent?: boolean, who?: string) => {
+      const queued = orchestrator.queueSteering(instruction, Boolean(interruptCurrent), who);
       return { ok: queued, queued };
     },
   );
 
   ipcMain.handle(
     IPC_CHANNELS.SESSION_ANSWER_QUESTION,
-    async (_ev, questionId: string, answer: string) => {
-      return { ok: orchestrator.answerQuestion(questionId, answer) };
+    async (_ev, questionId: string, answer: string, spoken?: { who?: string }) => {
+      return { ok: orchestrator.answerQuestion(questionId, answer, spoken) };
     },
   );
 
@@ -638,7 +645,10 @@ function registerIpcHandlers(): void {
     return store.getSettings();
   });
 
-  ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (ev, { level, ...patch }: Partial<AppSettings>) => {
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (ev, { level, ...rest }: Partial<AppSettings>) => {
+    const { voiceRecognition, voiceListenTo, ...others } = rest;
+    // Whom Chute listens to is chosen in its own window too.
+    const patch: Partial<AppSettings> = fromHud(ev) ? rest : others;
     // How free Chute is, is chosen in its own window and nowhere else.
     if (level !== undefined && fromHud(ev)) ruleBook.permissions.setLevel(level);
     const updated = store.updateSettings(patch);
@@ -647,6 +657,7 @@ function registerIpcHandlers(): void {
     }
     if (patch.vaultLockMinutes) identities.configure();
     if (patch.size) applySize();
+    if (patch.voiceRecognition !== undefined) void voices.switched();
     registerShortcuts();
     return updated;
   });
@@ -759,19 +770,47 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.MEMORY_LIST, async () => {
-    return store.listMemories(60);
+    return store.listMemories(200, 'all');
   });
 
   ipcMain.handle(
     IPC_CHANNELS.MEMORY_ADD,
-    async (_ev, req: { content: string; category?: MemoryCategory; appScope?: string }) => {
-      return store.addMemory(req.content, req.category ?? 'fact', req.appScope);
+    async (_ev, req: { content: string; category?: MemoryCategory; appScope?: string; of?: string }) => {
+      return store.addMemory(req.content, req.category ?? 'fact', req.appScope, req.of);
     },
   );
 
   ipcMain.handle(IPC_CHANNELS.MEMORY_DELETE, async (_ev, id: string) => {
     store.deleteMemory(id);
     return { ok: true };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MEMORY_SHARE, async (ev, id: string, shared: boolean) => (onlyHud(ev), store.shareMemory(id, Boolean(shared))));
+
+  ipcMain.handle(IPC_CHANNELS.PEOPLE_STATE, async () => people.state());
+  ipcMain.handle(IPC_CHANNELS.PEOPLE_SAVE, (ev, person: MemberInput) => orError(async () => (onlyHud(ev), people.save(person), people.state())));
+  ipcMain.handle(IPC_CHANNELS.PEOPLE_REMOVE, (ev, id: string) =>
+    orError(async () => {
+      onlyHud(ev);
+      people.remove(id);
+      voices.forget(id);
+      dropListener(id);
+      return people.state();
+    }),
+  );
+  ipcMain.handle(IPC_CHANNELS.PEOPLE_CHOOSE, async (ev, id: string | null) => (onlyHud(ev), people.choose(id), people.state()));
+  ipcMain.handle(IPC_CHANNELS.VOICES_ASK, async (ev, request: VoiceRequest) => {
+    onlyHud(ev);
+    const reply = await voices.ask(request);
+    if (request.do === 'forget') dropListener(request.member);
+    if (request.do === 'removeAll') {
+      const settings = store.updateSettings({ voiceRecognition: false, voiceListenTo: 'everyone' });
+      hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, settings);
+    }
+    return reply;
+  });
+  ipcMain.on(IPC_CHANNELS.VOICES_HEAR, (ev, turn: string, samples: Float32Array) => {
+    if (ev.sender === hudWindow?.webContents) voices.hear(turn, samples);
   });
 
   ipcMain.handle(IPC_CHANNELS.SKILLS_LIST, async () => {
@@ -1001,6 +1040,14 @@ function registerIpcHandlers(): void {
   });
 }
 
+/** Whoever has no voice profile any more cannot be listened for. Without anybody left, the owner decides again. */
+function dropListener(id: string): void {
+  const { voiceListenTo } = store.getSettings();
+  if (voiceListenTo === 'everyone' || !voiceListenTo.includes(id)) return;
+  const left = voiceListenTo.filter((x) => x !== id);
+  hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, store.updateSettings({ voiceListenTo: left.length > 0 ? left : 'everyone' }));
+}
+
 async function bootstrap(): Promise<void> {
   if (session?.defaultSession?.setPermissionRequestHandler) {
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
@@ -1023,6 +1070,25 @@ async function bootstrap(): Promise<void> {
   vault = new SecretVault(path.join(userData, 'vault.json'), safeStorage);
   await vault.load();
   identities = createVaultClient(path.join(userData, 'identities'));
+  people = new People(store);
+  people.onChange = (state) => hudWindow?.webContents.send(IPC_CHANNELS.PEOPLE_CHANGED, state);
+  voices = new VoiceService({
+    fork: () => utilityProcess.fork(path.join(__dirname, 'voice', 'process.js'), [], { serviceName: 'Chute voices', stdio: 'ignore' }) as unknown as Voices,
+    dir: path.join(userData, 'voice-model'),
+    profiles: new Profiles(path.join(userData, 'voices'), {
+      isAsyncEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+      encryptStringAsync: (text) => safeStorage.encryptStringAsync(text),
+      decryptStringAsync: (data) => safeStorage.decryptStringAsync(data),
+      // Linux without a keyring: what it calls encryption then can be read by anyone.
+      plain: () => process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text',
+    }),
+    on: () => store.getSettings().voiceRecognition,
+    isMember: (id) => people.list().some((m) => m.id === id),
+    changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.VOICES_CHANGED, state),
+    heard: (heard) => hudWindow?.webContents.send(IPC_CHANNELS.VOICES_HEARD, heard),
+    fetch: (url, init) => net.fetch(url as string, init),
+  });
+  void voices.begin().catch((err: unknown) => console.error('[chute] Voices:', err));
   ruleBook = new RuleBook(store);
   const before = store.getSettingValue<{ level?: unknown; confirmRisky?: boolean }>('app_settings', {});
   if (before.level === undefined && before.confirmRisky !== undefined) {
@@ -1088,12 +1154,13 @@ async function bootstrap(): Promise<void> {
     osDriver,
     providers,
     {
+      people,
       captureScreenshotBase64: capturePrimaryScreenBase64,
       captureScreenshotWithMeta: captureScreen,
       getGeometry: (bounds) => geometryOf(displayFor(bounds)),
       aroundInput,
       learner: {
-        recall: (prompt) => learner.recall(prompt),
+        recall: (prompt, by) => learner.recall(prompt, by),
         // The user does not wait for this.
         finished: (run) => void learner.finished(run).then((learned) => {
           if (learned) hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, { sessionId: run.sessionId, mode: store.getSettings().activeMode, status: 'idle', learned, timestamp: Date.now() });
@@ -1250,6 +1317,7 @@ function createAutomations(): AutomationService {
   powerMonitor.on('lock-screen', () => {
     screenLocked = true;
     ruleBook.permissions.locked();
+    if (people.state().byHand) people.choose(null);
   });
   powerMonitor.on('unlock-screen', () => (screenLocked = false));
   // Everything that listens for these also works on Linux this way.
@@ -1385,6 +1453,7 @@ app.on('before-quit', () => {
 
 app.on('will-quit', (event) => {
   network?.end();
+  voices?.stop();
   if (identities?.state.status === 'open') {
     // A copied password still has to be cleared; then this comes round again.
     event.preventDefault();

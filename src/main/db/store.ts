@@ -67,6 +67,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
   voiceChimesEnabled: true,
   voiceLiveTranscript: true,
+  voiceRecognition: false,
+  voiceListenTo: 'everyone',
   ...MIC_DEFAULTS,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',

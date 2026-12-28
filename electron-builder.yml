@@ -9,6 +9,11 @@ files:
   - build/icon.ico
   - build/icon.png
   - package.json
+  # Only what runs the voice model: the rest is for web pages and other processors, 130 MB of it.
+  - '!node_modules/onnxruntime-web/{lib,docs,dist}/**'
+  - node_modules/onnxruntime-web/dist/ort.node.min.js
+  - node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}
+  - '!node_modules/{protobufjs,@protobufjs,flatbuffers,long,guid-typescript,platform}/**'
 asar: true
 afterPack: scripts/after-pack.cjs
 extraResources:

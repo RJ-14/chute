@@ -7,7 +7,9 @@ import type {
 import type { AutomationState, Draft } from '../shared/automation';
 import type { VaultRequest, VaultState } from '../shared/identity';
 import type { NetworkState } from '../shared/network';
+import type { MemberInput, PeopleState } from '../shared/people';
 import type { GodMode } from '../shared/permissions';
+import type { VoiceHeard, VoiceRequest, VoiceState } from '../shared/voice';
 import type {
   AppSettings,
   ChuteSkill,
@@ -35,6 +37,15 @@ const CHANNELS = {
   SESSION_INTERRUPT: 'chute:session:interrupt',
   SESSION_EVENT: 'chute:session:event',
   SESSION_UNDO: 'chute:session:undo',
+  PEOPLE_STATE: 'chute:people:state',
+  PEOPLE_SAVE: 'chute:people:save',
+  PEOPLE_REMOVE: 'chute:people:remove',
+  PEOPLE_CHOOSE: 'chute:people:choose',
+  PEOPLE_CHANGED: 'chute:people:changed',
+  VOICES_ASK: 'chute:voices:ask',
+  VOICES_HEAR: 'chute:voices:hear',
+  VOICES_HEARD: 'chute:voices:heard',
+  VOICES_CHANGED: 'chute:voices:changed',
   NETWORK_ASK: 'chute:network:ask',
   NETWORK_OPEN: 'chute:network:open',
   NETWORK_CHANGED: 'chute:network:changed',
@@ -80,6 +91,7 @@ const CHANNELS = {
   MEMORY_LIST: 'chute:memory:list',
   MEMORY_ADD: 'chute:memory:add',
   MEMORY_DELETE: 'chute:memory:delete',
+  MEMORY_SHARE: 'chute:memory:share',
   SKILLS_LIST: 'chute:skills:list',
   SKILLS_SAVE: 'chute:skills:save',
   SKILLS_DELETE: 'chute:skills:delete',
@@ -143,10 +155,10 @@ const CHANNELS = {
 
 const api: ChuteBridgeAPI = {
   sendCommand: (req: SendCommandRequest) => ipcRenderer.invoke(CHANNELS.SESSION_SEND, req),
-  steerSession: (instruction: string, interruptCurrent?: boolean) =>
-    ipcRenderer.invoke(CHANNELS.SESSION_STEER, instruction, interruptCurrent),
-  answerQuestion: (questionId: string, answer: string) =>
-    ipcRenderer.invoke(CHANNELS.SESSION_ANSWER_QUESTION, questionId, answer),
+  steerSession: (instruction: string, interruptCurrent?: boolean, who?: string) =>
+    ipcRenderer.invoke(CHANNELS.SESSION_STEER, instruction, interruptCurrent, who),
+  answerQuestion: (questionId: string, answer: string, spoken?: { who?: string }) =>
+    ipcRenderer.invoke(CHANNELS.SESSION_ANSWER_QUESTION, questionId, answer, spoken),
   interrupt: () => ipcRenderer.invoke(CHANNELS.SESSION_INTERRUPT),
   undoLastRun: (changeId?: string) => ipcRenderer.invoke(CHANNELS.SESSION_UNDO, changeId),
   getAutomations: () => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_STATE),
@@ -159,6 +171,27 @@ const api: ChuteBridgeAPI = {
   listAnswers: () => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_JOURNAL),
   removeAnswers: (ids: string[]) => ipcRenderer.invoke(CHANNELS.AUTOMATIONS_FORGET, ids),
   reportBattery: (percent: number) => ipcRenderer.send(CHANNELS.AUTOMATIONS_BATTERY, percent),
+  people: () => ipcRenderer.invoke(CHANNELS.PEOPLE_STATE),
+  savePerson: (person: MemberInput) => ipcRenderer.invoke(CHANNELS.PEOPLE_SAVE, person),
+  removePerson: (id: string) => ipcRenderer.invoke(CHANNELS.PEOPLE_REMOVE, id),
+  choosePerson: (id: string | null) => ipcRenderer.invoke(CHANNELS.PEOPLE_CHOOSE, id),
+  onPeopleChanged: (cb) => {
+    const listener = (_: unknown, state: PeopleState) => cb(state);
+    ipcRenderer.on(CHANNELS.PEOPLE_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.PEOPLE_CHANGED, listener);
+  },
+  voices: (request: VoiceRequest) => ipcRenderer.invoke(CHANNELS.VOICES_ASK, request),
+  hearVoice: (turn: string, samples: Float32Array) => ipcRenderer.send(CHANNELS.VOICES_HEAR, turn, samples),
+  onVoiceHeard: (cb) => {
+    const listener = (_: unknown, heard: VoiceHeard) => cb(heard);
+    ipcRenderer.on(CHANNELS.VOICES_HEARD, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.VOICES_HEARD, listener);
+  },
+  onVoicesChanged: (cb) => {
+    const listener = (_: unknown, state: VoiceState) => cb(state);
+    ipcRenderer.on(CHANNELS.VOICES_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.VOICES_CHANGED, listener);
+  },
   network: (request) => ipcRenderer.invoke(CHANNELS.NETWORK_ASK, request),
   openService: (deviceId, index) => ipcRenderer.invoke(CHANNELS.NETWORK_OPEN, deviceId, index),
   onNetworkChanged: (cb) => {
@@ -202,7 +235,8 @@ const api: ChuteBridgeAPI = {
     ipcRenderer.invoke(CHANNELS.FAILOVER_SET, chain),
   resetFailoverChain: () => ipcRenderer.invoke(CHANNELS.FAILOVER_RESET),
   listMemories: () => ipcRenderer.invoke(CHANNELS.MEMORY_LIST),
-  addMemory: (req: { content: string; category?: MemoryCategory; appScope?: string }) =>
+  shareMemory: (id: string, shared: boolean) => ipcRenderer.invoke(CHANNELS.MEMORY_SHARE, id, shared),
+  addMemory: (req: { content: string; category?: MemoryCategory; appScope?: string; of?: string }) =>
     ipcRenderer.invoke(CHANNELS.MEMORY_ADD, req),
   deleteMemory: (id: string) => ipcRenderer.invoke(CHANNELS.MEMORY_DELETE, id),
   listSkills: () => ipcRenderer.invoke(CHANNELS.SKILLS_LIST),

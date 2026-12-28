@@ -688,6 +688,10 @@ export interface AppSettings extends MicSettings {
   voiceChimesEnabled: boolean;
   /** Show the words Chute hears while you are still talking. */
   voiceLiveTranscript: boolean;
+  /** Chute recognizes voices. Off: nothing of it runs. */
+  voiceRecognition: boolean;
+  /** Members whose voice Chute follows, while it recognizes voices. */
+  voiceListenTo: 'everyone' | string[];
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;
