@@ -24,9 +24,9 @@ describe('the outdated version', () => {
     render(<HudApp />);
     updateState('ended');
     expect(card()).toHaveTextContent('You are running an outdated version of Chute');
-    fireEvent.click(screen.getByRole('button', { name: 'Donate and get it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get it for $1.99' }));
     fireEvent.click(screen.getByRole('button', { name: 'Build it yourself' }));
-    expect(open.mock.calls.map(([url]) => url)).toEqual(['https://chute.omnisyncfi.nl/download', 'https://github.com/RJ-14/chute/blob/main/docs/building.md']);
+    expect(open.mock.calls.map(([url]) => url)).toEqual(['https://chute.omnisyncfi.nl/get', 'https://github.com/RJ-14/chute/blob/main/docs/building.md']);
     fireEvent.click(screen.getByRole('button', { name: 'Close until the next start' }));
     expect(card()).toBeNull();
   });

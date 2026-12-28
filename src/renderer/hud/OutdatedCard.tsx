@@ -14,9 +14,9 @@ export const OutdatedCard: React.FC = () => {
           <p className="text-[17px] font-semibold text-amber-300">You are running an outdated version of Chute</p>
           <p className="mt-1 text-[15px] leading-snug">
             It keeps working, but gets no more updates. The new one is much better: it knows who is talking, and hears you in a noisy room.
-            Build it yourself for free, or donate less than the price of a cup of tea and get it ready-made.
+            Build it yourself for free, or get it ready to install for less than the price of a cup of tea.
           </p>
-          <p className="mt-1 text-[13px] leading-snug text-slate-400">Donations help pay for the hours, hardware and subscriptions that keep Chute and my other projects going.</p>
+          <p className="mt-1 text-[13px] leading-snug text-slate-400">That covers a little of the work, hardware and subscriptions that keep Chute and my other projects going.</p>
         </div>
         <button type="button" className="btn-icon" aria-label="Close until the next start" onClick={() => setClosed(true)}>
           <X className="h-5 w-5" />
@@ -24,7 +24,7 @@ export const OutdatedCard: React.FC = () => {
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="btn-primary" onClick={() => openPage(NEW_VERSION)}>
-          Donate and get it
+          Get it for $1.99
         </button>
         <button type="button" className="btn" onClick={() => openPage(BUILD_GUIDE)}>
           Build it yourself
