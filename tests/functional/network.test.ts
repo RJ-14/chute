@@ -31,7 +31,7 @@ import { bonjour, Finding, upnp } from '../../src/main/network/listen';
 import { look } from '../../src/main/network/look';
 import { FromScanner, ToScanner } from '../../src/main/network/process';
 import { addFindings, NetworkService } from '../../src/main/network/service';
-import { macRoutes, networkId, Surroundings } from '../../src/main/network/system';
+import { macRouters, macRoutes, networkId, Surroundings } from '../../src/main/network/system';
 import { hostsOf } from '../../src/main/permissions/needs';
 import { Permissions } from '../../src/main/permissions/permissions';
 import { resetWireMemory } from '../../src/main/ai/wire';
@@ -210,6 +210,15 @@ describe('which network and which device', () => {
     expect(networkId({ lan, neighbours: { '192.168.1.1': camMac } })).not.toBe(networkId({ lan, neighbours: { '192.168.1.1': nasMac } }));
     expect(macRoutes('Destination  Gateway  Flags  Netif Expire\ndefault            10.8.0.1           UGScg                utun4\ndefault            192.168.1.1        UGScIg                 en0\ndefault            link#14            UCSI            bridge100      !\n127                127.0.0.1          UCS                   lo0\n'))
       .toEqual([{ gateway: '10.8.0.1', name: 'utun4' }, { gateway: '192.168.1.1', name: 'en0' }]);
+  });
+
+  it('finds the router in the settings of a Mac that hides the devices nearby, also behind a VPN', () => {
+    const one = (extra: string) => `<dictionary> {\n  ARPResolvedHardwareAddress : ${extra}\n  InterfaceName : en0\n}\n`;
+    const settings = `<dictionary> {\n  Addresses : <array> {\n    0 : 10.8.0.2\n  }\n  InterfaceName : utun4\n}\n${one('0:11:22:33:44:55\n  ARPResolvedIPAddress : 192.168.1.1')}${one('00:00:00:00:00:00\n  ARPResolvedIPAddress : 192.168.7.1')}`;
+    expect(macRouters(settings)).toEqual({ '192.168.1.1': camMac });
+    expect(macRouters('  No such key\n')).toEqual({});
+    const lan = { address: '192.168.1.20', bits: 24, gateway: '192.168.1.1' };
+    expect(networkId({ lan, neighbours: macRouters(settings) })).toBe(networkId({ lan, neighbours: { '192.168.1.1': camMac } }));
   });
 
   it('a device keeps its id, so a rule about it stays, and is one device with and without its hardware address', () => {

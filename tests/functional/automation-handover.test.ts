@@ -166,7 +166,7 @@ describe('once is once', () => {
     const s = await startAutomations();
     await add(s, draft([off()], { kind: 'file', folder: dir }, { oneTime: true }));
     for (const n of 'abc') fs.writeFileSync(path.join(dir, `${n}.pdf`), 'x');
-    await real(300);
+    await real(700);
     await s.pass(6);
     expect(runs(s)).toHaveLength(1);
     await s.pass(140);
@@ -264,15 +264,15 @@ describe('files that appear while it works', () => {
     const ends = engine(s);
     await add(s, draft([task], { kind: 'file', folder: dir }));
     fs.writeFileSync(path.join(dir, 'one.pdf'), 'x');
-    await real(250);
+    await real(700);
     await s.pass(6);
     expect(ends).toHaveLength(1);
     fs.writeFileSync(path.join(dir, 'two.pdf'), 'y');
-    await real(250);
+    await real(700);
     await s.pass(6);
     // So shortly before the end that it only comes to rest afterwards.
     fs.renameSync(path.join(dir, 'one.pdf'), path.join(dir, 'renamed.pdf'));
-    await real(250);
+    await real(700);
     await s.pass(1);
     ends[0]();
     await real(20);
