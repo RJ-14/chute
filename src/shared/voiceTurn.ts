@@ -55,6 +55,11 @@ export class Turn {
     return { at: this.at, pieces: this.all.filter((p) => p.to > ms), parts: this.parts.filter((p) => p.from >= ms) };
   }
 
+  /** How much what was said last sounds like this person. */
+  latest(id: string): number | undefined {
+    return this.all.filter((p) => p.scores).at(-1)?.scores?.[id];
+  }
+
   /** When the first word of somebody Chute listens to began. */
   get first(): number | undefined {
     return this.all.find((p) => this.label(p) !== 'other')?.from;

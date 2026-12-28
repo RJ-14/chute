@@ -551,8 +551,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     });
     void get().loadLearned().catch(() => undefined);
     void get().loadPermissions().catch(() => undefined);
-    void api.people?.().then(get().applyPeople, () => undefined);
-    void api.voices?.({ do: 'state' }).then((r) => r.ok && r.state && get().applyVoices(r.state), () => undefined);
+    void api.people?.().then((state) => state && get().applyPeople(state), () => undefined);
+    void api.voices?.({ do: 'state' }).then((r) => r?.ok && r.state && get().applyVoices(r.state), () => undefined);
     void get().askNetwork({ do: 'state' }).catch(() => undefined);
     if (settings.tour === 'new') void get().checkModels();
     if ('vault' in api) void ask({ do: 'state' }).then(get().applyVault, () => undefined);
@@ -1147,7 +1147,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     const who = opts?.who ?? get().byHand ?? OWNER;
     if (intent.kind === 'task' || (opts?.spoken && loosens)) {
       if (get().expandedPanel !== 'none') set({ expandedPanel: 'none' });
-      await get().sendCommand(text, { who: opts?.who });
+      await (opts?.who ? get().sendCommand(text, { who: opts.who }) : get().sendCommand(text));
     } else if (who !== OWNER && OWNERS.has(intent.kind)) {
       // How Chute works is up to the owner, who is asked on the screen.
       const name = who === UNKNOWN ? 'Somebody' : nameOf(get().members, who);
@@ -1186,6 +1186,9 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
           },
         },
       });
+    }
+    if (intent.kind === 'setting' && intent.patch.voiceListenTo && !(before.voices.on && OWNER in before.voices.profiles)) {
+      return set({ notice: { text: 'For that Chute has to know your voice.', choices: [{ label: 'Show me', go: () => get().openAt('people', ['voices']) }] } });
     }
     if (intent.kind === 'setting') {
       const old = Object.fromEntries(Object.keys(intent.patch).map((k) => [k, before.settings[k as keyof AppSettings]])) as Partial<AppSettings>;

@@ -8,6 +8,7 @@ import { CommandRow } from './CommandRow';
 import { RunCard } from './RunCard';
 import { AskLater, useAskLater } from './AskLater';
 import { AutomationCard } from './AutomationCard';
+import { DoubtCard } from './DoubtCard';
 import { EventCard, firstCard } from './EventCard';
 import { NoticeCard } from './NoticeCard';
 import { SignInCard } from './SignInCard';
@@ -25,7 +26,7 @@ export const HudApp: React.FC = () => {
   const {
     settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice, cards: said, proposals,
     hydrate, setHudLevel, setExpandedPanel, answerQuestion, interrupt,
-    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god,
+    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god, applyPeople, applyVoices, doubt,
   } = useChuteStore();
   const [input, setInput] = useState('');
   const [showSteps, setShowSteps] = useState(false);
@@ -41,7 +42,7 @@ export const HudApp: React.FC = () => {
   const edge = settings.barPosition?.edge ?? 'top';
   const event = firstCard(said);
   const proposal = proposals[0];
-  const needsRoom = Boolean(pendingQuestion || event || proposal);
+  const needsRoom = Boolean(pendingQuestion || event || proposal || doubt);
   const later = useAskLater(Boolean(input.trim()) || isListeningVoice);
 
   useEffect(() => {
@@ -54,6 +55,8 @@ export const HudApp: React.FC = () => {
       window.chute?.onVaultChanged?.(applyVault),
       window.chute?.onGodMode?.(applyGod),
       window.chute?.onNetworkChanged?.(applyNetwork),
+      window.chute?.onPeopleChanged?.(applyPeople),
+      window.chute?.onVoicesChanged?.(applyVoices),
       window.chute?.onSettingsUpdated?.((s) => {
         applySettings(s);
         // Opened with the shortcut or from the menu: ready to type.
@@ -64,7 +67,7 @@ export const HudApp: React.FC = () => {
       }),
     ];
     return () => off.forEach((fn) => fn?.());
-  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork]);
+  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, applyPeople, applyVoices]);
 
   // The window follows the height of the bar: at once when it grows, a moment later when it shrinks.
   useEffect(() => {
@@ -161,6 +164,7 @@ export const HudApp: React.FC = () => {
   );
   const cards = (
     <div key="cards" className="chute-cards">
+      <DoubtCard />
       {event && <EventCard key={event.id} card={event} more={said.length - 1} />}
       {proposal && !event && <AutomationCard key={proposal.id} proposal={proposal} />}
       {notice && !busy && !proposal && <NoticeCard {...notice} />}

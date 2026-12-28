@@ -6,6 +6,10 @@ import { PanelId, useChuteStore } from '../store/useChuteStore';
 import { accountNote } from './accounts';
 import { automationNote } from './automations';
 import { networkNote } from './network';
+import { useListenPhrase } from './listening';
+import { peopleNote } from './members';
+import { ownOf } from './facts';
+import { OWNER, SHARED } from '../../shared/people';
 import { useLevelPhrase } from './Permissions';
 import { useMicFilter } from './MicFilterPanel';
 import { RuleSentences } from './RuleSentences';
@@ -29,6 +33,9 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Talking speed', 'faster slower rate', 'Speed'],
   ['Voice, volume and pitch', 'engine text to speech tts', ['thinking', 'voice']],
   ['Speech recognition and language', 'microphone sensitivity barge-in interrupt hands-free chimes sounds transcript', ['thinking', 'voice']],
+  ['People', 'family person user profile somebody else add', ['people']],
+  ['Recognizing voices', 'voice recognition only me everyone television speaker profile', ['people', 'voices']],
+  ['Whom Chute listens to', 'only me everyone voice', 'Whom Chute listens to'],
   ['Passwords and logins', 'accounts vault sign in', ['accounts']],
   ['Master password and locking', 'vault recovery code', ['accounts', 'vault']],
   ['Identities for making accounts', 'sign up profile personal work', ['accounts', 'people']],
@@ -136,6 +143,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
   const save = s.updateSettings;
   const level = useLevelPhrase();
   const { phrase: hearing } = useMicFilter();
+  const listening = useListenPhrase();
   // Only while the panel is open: what was unfolded for you, not a setting.
   const [wanted] = useState(openPhrase);
 
@@ -155,10 +163,12 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
 
   const providers = s.providers.filter((p) => p.id !== 'demo-instant').map((p) => ({ value: p.id, label: p.name.replace(/\s*\(.*?\)/g, '') }));
   const count = (n: number, one: string, many: string) => (n === 0 ? undefined : `${n} ${n === 1 ? one : many}`);
-  const facts = count(s.memories.length + s.learnedTasks.length, 'thing', 'things');
+  const mine = [...ownOf(s.memories, OWNER), ...s.memories.filter((m) => m.of === SHARED), ...s.learnedTasks.filter((t) => !t.by)];
+  const facts = count(mine.length, 'thing', 'things');
   const down: Array<[PanelId, string, string | undefined]> = [
     ['did', 'What Chute did', count(s.sessions.length, 'task', 'tasks') ?? 'Nothing yet'],
     ['automations', 'Automations', automationNote(s)],
+    ['people', 'People', peopleNote(s)],
     ['accounts', 'Accounts', accountNote(s)],
     ['skills', 'Skills', count(s.skills.filter((k) => k.enabled).length, 'skill in use', 'skills in use')],
     ['known', 'What Chute knows', facts ?? 'Nothing yet'],
@@ -260,6 +270,8 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
             settings.voiceFeedback && { name: 'Voice', label: 'this voice', onOpen: () => s.openAt('thinking', ['voice']) },
             '. It hears you through ',
             hearing,
+            ', and listens to ',
+            listening,
             '.',
           ]}
         />
