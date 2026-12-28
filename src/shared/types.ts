@@ -2,6 +2,8 @@ import type { PowerAction } from './automation';
 import type { PersonKey } from './person';
 import type { SavedLevel } from './permissions';
 import type { RuleSuggestion } from './rules';
+import type { MicSettings } from './micFilters';
+
 export type ExecutionModeId = 'hybrid' | 'live-stream' | 'fast-path';
 
 export type ProviderId =
@@ -628,7 +630,7 @@ export interface LocalModelDownloadProgress {
   percent: number;
 }
 
-export interface AppSettings {
+export interface AppSettings extends MicSettings {
   activeMode: ExecutionModeId;
   activeProvider: ProviderId;
   autoFailover: boolean;

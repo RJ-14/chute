@@ -16,6 +16,7 @@ import type { Stop } from './Descent';
 import { accountStops } from './accounts';
 import { answerStops, automationStops } from './automations';
 import { KeysPanel } from './KeysPanel';
+import { MicFilterPanel } from './MicFilterPanel';
 import { networkStops } from './network';
 import { ScreenPanel } from './ScreenPanel';
 
@@ -449,9 +450,16 @@ function thinking(s: Store, keyFor: ProviderId | undefined, setKeyFor: (id: Prov
         ),
       },
       {
+        id: 'microphone',
+        title: 'How Chute hears you',
+        note: 'Filters for the microphone',
+        words: 'mic filter noise echo gate room television headset sound microfoon ruis geluid',
+        body: <MicFilterPanel />,
+      },
+      {
         id: 'voice',
         title: 'Voice and listening',
-        note: 'Voices, microphone, language',
+        note: 'Voices, interrupting, language',
         words: 'speech speed volume pitch chimes hands-free transcript',
         body: (
           <VoiceTtsPanel

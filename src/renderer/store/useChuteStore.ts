@@ -39,6 +39,7 @@ import {
   UpdateState,
 } from '../../shared/types';
 import { nextExecutionMode } from '../../shared/modes';
+import { MIC_DEFAULTS } from '../../shared/micFilters';
 import {
   onSpeakingStateChange,
   playSpeech,
@@ -290,6 +291,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   voiceLocalSttBaseUrl: 'http://localhost:8000/v1',
   voiceChimesEnabled: true,
   voiceLiveTranscript: true,
+  ...MIC_DEFAULTS,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
   modeCycleHotkey: 'CommandOrControl+Shift+M',

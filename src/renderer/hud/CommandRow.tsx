@@ -21,7 +21,7 @@ interface CommandRowProps {
 export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps, panelKeys, enterLabel }) => {
   const {
     settings, status, statusMessage, run, shortcuts, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel, automations,
-    god, setGodMode, updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, updateSettings, installUpdateNow, vault, vaultStep,
+    god, setGodMode, updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, openAt, updateSettings, installUpdateNow, vault, vaultStep,
   } = useChuteStore();
   const [noting, setNoting] = useState(false);
   const busy = status === 'thinking' || status === 'acting';
@@ -168,7 +168,11 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
             type="button"
             onClick={toggleVoice}
             aria-label={isListeningVoice ? 'Stop voice input' : 'Start voice input'}
-            title={isListeningVoice ? 'Done talking' : 'Talk'}
+            title={isListeningVoice ? 'Done talking' : 'Talk. Right-click for how Chute hears you'}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (!isListeningVoice) openAt('thinking', ['microphone']);
+            }}
             className={isListeningVoice ? 'btn-primary' : 'btn-icon'}
           >
             {isListeningVoice ? 'Send now' : <Mic className="h-5 w-5" />}

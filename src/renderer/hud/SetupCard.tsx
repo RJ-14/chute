@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ProviderTestResult } from '../../shared/types';
+import { openMicrophone } from '../audio/microphone';
 import { usePermissions } from '../components/usePermissions';
 import { usableModels, useChuteStore } from '../store/useChuteStore';
 
@@ -15,11 +16,11 @@ const Item: React.FC<{ title: string; note: string; ok?: boolean; children?: Rea
 
 /** Listens for a moment and reports how loud it got, so a muted or wrong microphone shows up now. */
 async function listenBriefly(onLevel: (level: number) => void, signal: AbortSignal): Promise<number> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const mic = await openMicrophone(useChuteStore.getState().settings);
   const ctx = new AudioContext();
   try {
     const analyser = ctx.createAnalyser();
-    ctx.createMediaStreamSource(stream).connect(analyser);
+    ctx.createMediaStreamSource(mic.stream).connect(analyser);
     const data = new Float32Array(analyser.fftSize);
     let peak = 0;
     const end = Date.now() + 4000;
@@ -32,7 +33,7 @@ async function listenBriefly(onLevel: (level: number) => void, signal: AbortSign
     }
     return peak;
   } finally {
-    stream.getTracks().forEach((t) => t.stop());
+    mic.close();
     void ctx.close();
   }
 }

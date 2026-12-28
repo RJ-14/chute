@@ -76,6 +76,7 @@ const PLACES: Array<[names: string, panel: PanelId, say: string, path?: string[]
   ['models?|model order|modellen', 'thinking', 'the order of models', ['order']],
   ['api keys?|api[- ]sleutels', 'thinking', 'the keys', ['keys']],
   ['voices?|stemmen', 'thinking', 'the voices', ['voice']],
+  ['microphone|mic(?:rophone)? filters?|microfoon|microfoonfilters?', 'thinking', 'how Chute hears you', ['microphone']],
   ['app rules|safety|appregels|veiligheid', 'home', 'the app rules'],
   ['chute settings|instellingen van chute', 'home', 'the settings'],
 ];
