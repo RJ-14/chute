@@ -16,7 +16,7 @@
 </p>
 
 > [!WARNING]
-> **This is an early alpha (`v0.7.x-alpha`) that can move your mouse and type for you.** It starts in preview, so nothing happens until you allow it. Stay with it, leave it at **Sensible** or **Safe**, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) to stop everything. You use it at your own risk: the authors are not liable for unintended actions or lost data.
+> **This is an early alpha (`v0.8.x-alpha`) that can move your mouse and type for you.** It starts in preview, so nothing happens until you allow it. Stay with it, leave it at **Sensible** or **Safe**, and press **`Esc`** (or **`Ctrl/Cmd+Shift+Esc`**) to stop everything. You use it at your own risk: the authors are not liable for unintended actions or lost data.
 
 ## What it does
 
@@ -113,13 +113,21 @@ The settings are sentences. Click the underlined words to change them, or type w
 
 ## Download
 
-| | How to get it | Good to know |
-|---|---|---|
-| **Linux** | Free on the [releases page](https://github.com/RJ-14/chute/releases): `.AppImage` or `.deb` | X11 with `xdotool`, or Wayland with `ydotool`. `python3-gi` and `gir1.2-atspi-2.0` let it read the controls. Restart a browser that was already open once |
-| **Windows** 10 or 11 | [Build it yourself](docs/building.md) for free, or wait for the ready-made app | 64-bit Intel and AMD |
-| **macOS** 13 or later | [Build it yourself](docs/building.md) for free, or wait for the ready-made app | Allow **Accessibility** and **Screen Recording** in System Settings |
+There are three ways to get Chute. The code is the same for everyone, and stays open.
 
-**Rather not build anything?** Ready-made apps for Windows and macOS are planned for **$1.99**, less than a cup of coffee. No tools and no terminal, and you help Chute along.
+| | What you get | What it takes |
+|---|---|---|
+| **Build it yourself** | The newest Chute, for Windows, macOS and Linux | Free. A few tools and a terminal: [how to build it](docs/building.md) |
+| **Donate $1.99** (soon) | The newest Chute, ready to install | Less than a cup of tea. No tools, no terminal |
+| **Take 0.7.0** | An older Chute for Windows and Linux, ready to install | Free, on the [releases page](https://github.com/RJ-14/chute/releases). It keeps working, but gets no more updates and does not have the new voice features |
+
+**Why ask for anything?** I am not trying to get rich from this. Chute took a lot of work, and it needs hardware, subscriptions and more to keep going, like my other projects. A small donation covers a little of that. If you would rather not, or cannot, build it yourself with my blessing: it is the same Chute.
+
+**Good to know**
+
+- **Windows** 10 or 11, on 64-bit Intel and AMD. Windows may warn about an unknown publisher, because Chute has no paid certificate.
+- **macOS** 13 or later. Allow **Accessibility** and **Screen Recording** in System Settings.
+- **Linux** needs X11 with `xdotool`, or Wayland with `ydotool`. `python3-gi` and `gir1.2-atspi-2.0` let it read the controls. Restart a browser that was already open once.
 
 ## Before you jump
 

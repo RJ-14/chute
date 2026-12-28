@@ -1,18 +1,16 @@
 # Building Chute
 
-Chute is open source, so you can make the Windows and macOS apps yourself, for free. It takes some developer tools and some time in a terminal, mostly waiting for downloads.
+Chute is open source, so you can make the newest version yourself, for free, on Windows, macOS and Linux. It takes some developer tools and some time in a terminal, mostly waiting for downloads.
 
-**Rather skip this?** Ready-made apps for Windows and macOS are planned for **$1.99**, less than a cup of coffee: no tools, no terminal. For Linux they are free on the [releases page](https://github.com/RJ-14/chute/releases).
+**Rather skip this?** Soon you can donate **$1.99**, less than a cup of tea, and get the newest version ready to install. It helps pay for the hours, hardware and subscriptions behind Chute.
 
 ## What you need
 
-| | Windows 10 or 11 | macOS 13 or later |
-|---|---|---|
-| [Node.js](https://nodejs.org) 24 or 26 | yes | yes |
-| [pnpm](https://pnpm.io/installation) 10 or later | yes | yes |
-| [Git](https://git-scm.com) | yes | yes |
-| Xcode Command Line Tools | | `xcode-select --install` |
-| A few GB of free space | yes | yes |
+- [Node.js](https://nodejs.org) 24 or 26
+- [pnpm](https://pnpm.io/installation) 10 or later
+- [Git](https://git-scm.com)
+- A few GB of free space
+- On macOS 13 or later, the Xcode Command Line Tools: `xcode-select --install`
 
 Build each app on its own system: the Mac app contains a part written in Swift that only a Mac can make.
 
@@ -24,7 +22,7 @@ cd chute
 pnpm install
 ```
 
-`main` is what is being worked on. For a released version, such as 0.7.0, run `git checkout v0.7.0` first and then `pnpm install`.
+This is the newest version, and also what is being worked on. If something is broken, try again a day later or [tell us](https://github.com/RJ-14/chute/issues).
 
 ## Windows
 
@@ -33,6 +31,14 @@ pnpm package:win
 ```
 
 You find an installer (`-setup.exe`) and a version that needs no installation (`-portable.exe`) in `release/`. They are not signed, so Windows may warn about an unknown publisher on another computer.
+
+## Linux
+
+```bash
+pnpm package:linux
+```
+
+You find an `.AppImage` and a `.deb` in `release/`. To click, type and read the screen, Chute uses a few tools of your system; the [readme](../README.md#build-it-yourself) lists them.
 
 ## macOS
 
