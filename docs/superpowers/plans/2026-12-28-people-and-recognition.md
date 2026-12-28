@@ -145,6 +145,6 @@ Measured on the Mac (M3) with public recordings: 28 readers, half Dutch and half
 
 - **In the packaged app,** with a made microphone: 50 ms extra from the last word to the command. A sentence between a television went to the speech engine as 3.5 to 4.1 of 20 seconds. A television alone sent nothing. Off: no process. Talking over Chute worked; a television paused it twice for less than a second, and then no more.
 - **The process** takes 200 to 400 MB while it runs. The app grows by 15 MB, the download is 30 MB.
-- **The first 0.7 seconds of speech can score low** through the browser's own processing (0.2, and 0.8 half a second later). So nobody is called somebody else before 1.2 seconds. The process also looks at each last second by itself, which halved the words lost where one voice goes over in another.
+- **The first 0.7 seconds of speech can score low** (0.2, and 0.8 half a second later). Later measured with a microphone opened anew for 20 sentences: the browser's own processing is not the cause, whole pieces score the same with and without it. So nobody is called somebody else before 1.2 seconds. The process also looks at each last second by itself, which halved the words lost where one voice goes over in another.
 - **What is left of a television** in the text is the part right next to the user's words, and what sounds through them. That is for step 4.
 - The scores and rules were tuned on these same recordings, so real use will be somewhat worse. **Not measured:** real microphones and rooms, Windows, Linux, children, a cold.

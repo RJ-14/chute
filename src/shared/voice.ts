@@ -58,14 +58,33 @@ export const TROUBLE: Record<Trouble, string> = {
   other: 'This sounded like another voice. Make sure only you are talking.',
 };
 
-/** Whether this can be in a profile, next to what is in it already. */
-export function troubleWith(e: Examined, likeTheRest = 1): Trouble | undefined {
+/** Whether this can be in a profile, next to what is in it already. `easy`: it is meant to be softer or further away than usual. */
+export function troubleWith(e: Examined, likeTheRest = 1, easy = false): Trouble | undefined {
   if (e.spoken < LEAST_SAMPLE_MS) return 'short';
   if (e.clipped > 0.002) return 'loud';
-  if (e.level < -58) return 'soft';
-  if (e.level - e.between < 12) return 'noisy';
+  if (e.level < (easy ? -68 : -58)) return 'soft';
+  if (e.level - e.between < (easy ? 6 : 12)) return 'noisy';
   return e.halves < 0.3 || likeTheRest < 0.4 ? 'other' : undefined;
 }
+
+/** How well a voice is known. */
+export interface KnownVoice {
+  seconds: number;
+  madeAt: number;
+  /** How many moments were learned during use. */
+  learned?: number;
+  /** In which situations samples were added. */
+  samples?: string[];
+}
+
+/** Situations in which a voice sounds different. */
+export const SITUATIONS: Array<{ id: string; title: string; hint: string }> = [
+  { id: 'microphone', title: 'With another microphone', hint: 'Plug it in or choose it in your system first, then read at your normal speed.' },
+  { id: 'soft', title: 'Softly', hint: 'As you talk when somebody is asleep.' },
+  { id: 'far', title: 'From across the room', hint: 'Start it, walk to the place you often talk from, and read from there.' },
+  { id: 'cold', title: 'With a cold', hint: 'Or on another day when your voice sounds different.' },
+];
+export const SITUATION_SENTENCES = 2;
 
 export interface VoiceState {
   /** The user turned recognition on. */
@@ -76,7 +95,7 @@ export interface VoiceState {
   percent?: number;
   problem?: string;
   /** Of whom there is a profile. Never what is in it. */
-  profiles: Record<string, { seconds: number; madeAt: number }>;
+  profiles: Record<string, KnownVoice>;
 }
 /** Recognition works: it is on and there is a voice to recognize. */
 export const recognizes = (v: VoiceState): boolean => v.on && Object.keys(v.profiles).length > 0;
@@ -89,10 +108,15 @@ export interface Sample {
 export type VoiceRequest =
   | { do: 'state' }
   | { do: 'getModel' }
-  /** One sentence. Next to it what was good before. */
-  | { do: 'examine'; sample: Sample; earlier: Sample[] }
+  /** One sentence. Next to it what was good before, or `adding` to the profile of this member. */
+  | { do: 'examine'; sample: Sample; earlier: Sample[]; adding?: string }
   | { do: 'save'; member: string; samples: Sample[] }
+  | { do: 'addSample'; member: string; about: string; samples: Sample[] }
   | { do: 'forget'; member: string }
+  /** This turn was all by this member. `later`: only when they say so, with `agreed`. */
+  | { do: 'learn'; turn: string; member: string; later?: boolean }
+  | { do: 'agreed'; turn: string }
+  | { do: 'forgetLearned'; member: string }
   | { do: 'removeAll' }
   /** `trying`: also while recognition is off, for the page that makes a profile. */
   | { do: 'open'; turn: string; trying?: boolean }

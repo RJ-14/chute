@@ -60,6 +60,16 @@ export class Turn {
     return this.all.filter((p) => p.scores && p.spoken >= TELLING_MS).at(-1)?.scores?.[id];
   }
 
+  /** Nothing in it but this one voice, beyond doubt. */
+  get clean(): boolean {
+    const who = this.sure()?.who;
+    return who !== undefined && this.all.every((p) => {
+      // A short bit without a score of its own, after a pause, can be anybody.
+      if (!p.scores) return this.label(p) === 'mine';
+      return this.best(p).who === who && this.label(p) === 'mine';
+    });
+  }
+
   /** When the first word of somebody Chute listens to began. */
   get first(): number | undefined {
     return this.all.find((p) => this.label(p) !== 'other')?.from;

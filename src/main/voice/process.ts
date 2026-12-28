@@ -10,6 +10,8 @@ export type ToVoices =
   | { do: 'open' | 'close'; turn: string }
   | { do: 'hear'; turn: string; samples: Float32Array }
   | { do: 'finish'; turn: string; id: number }
+  /** All of the turn so far as one sample. */
+  | { do: 'whole'; turn: string; id: number }
   | { do: 'examine'; samples: Float32Array; id: number };
 export type FromVoices =
   | { is: 'heard'; turn: string; update: Update }
@@ -51,6 +53,13 @@ parentPort.on('message', (e) => {
     const turn = turns.get(m.turn);
     (turn ? turn.then((p) => p.finish()) : Promise.reject(new Error('That turn is over.'))).then(
       (update) => send({ is: 'done', id: m.id, update }),
+      (err: unknown) => send({ is: 'done', id: m.id, error: why(err) }),
+    );
+  }
+  if (m.do === 'whole') {
+    const turn = turns.get(m.turn);
+    (turn ? turn.then((p) => p.examined()) : Promise.reject(new Error('That turn is over.'))).then(
+      (examined) => send({ is: 'done', id: m.id, examined }),
       (err: unknown) => send({ is: 'done', id: m.id, error: why(err) }),
     );
   }

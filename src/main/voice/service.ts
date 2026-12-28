@@ -1,7 +1,8 @@
 import fs from 'node:fs';
-import { chuteVoice, Examined, Sample, troubleWith, Update, VoiceHeard, VoiceReply, VoiceRequest, VoiceState } from '../../shared/voice';
+import { chuteVoice, Examined, KnownVoice, Sample, SITUATIONS, troubleWith, Update, VoiceHeard, VoiceReply, VoiceRequest, VoiceState } from '../../shared/voice';
 import { getModels, hasModels, modelId, MODELS } from './model';
-import { alike, meanPrint } from './pieces';
+import { keep, mayLearn, Moment, voiceOf, yardstick } from './learning';
+import { alike, meanPrint } from './prints';
 import type { FromVoices, ToVoices } from './process';
 import type { Profile, Profiles } from './profiles';
 
@@ -17,6 +18,8 @@ const UNUSED_MS = 10 * 60_000;
 const SAMPLES = 12;
 /** At 16 kHz: 20 seconds. */
 const LONGEST = 320_000;
+/** Asked "was that you?", people have eight seconds; a moment more for the way here. */
+const HELD_MS = 10_000;
 const isSound = (s: unknown): s is Float32Array => s instanceof Float32Array && s.length > 0 && s.length <= LONGEST;
 
 /** Recognizing voices, from one switch: while that is off there is no process, no model in memory and no download. */
@@ -30,6 +33,9 @@ export class VoiceService {
   private getting?: { abort: AbortController; done: Promise<void>; percent: number };
   private problem?: string;
   private profiles = new Map<string, Profile>();
+  private learned = new Map<string, Moment[]>();
+  /** What may be learned from once somebody says that it was them. */
+  private held = new Map<string, { member: string; examined: Promise<Examined | undefined>; profile: Profile }>();
   private own = new Map<string, Float32Array>();
   private keeps = false;
 
@@ -39,6 +45,7 @@ export class VoiceService {
       dir: string;
       profiles: Profiles;
       on: () => boolean;
+      learns: () => boolean;
       isMember: (id: string) => boolean;
       changed: (state: VoiceState) => void;
       heard: (h: VoiceHeard) => void;
@@ -55,7 +62,11 @@ export class VoiceService {
   }
 
   state(): VoiceState {
-    const profiles = Object.fromEntries(this.host.profiles.who().filter((id) => this.host.isMember(id)).map((id) => [id, { seconds: this.profiles.get(id)?.seconds ?? 0, madeAt: this.profiles.get(id)?.madeAt ?? 0 }]));
+    const known = (id: string): KnownVoice => {
+      const p = this.profiles.get(id);
+      return p ? { seconds: p.seconds, madeAt: p.madeAt, learned: this.learned.get(id)?.length ?? 0, samples: p.extra.map((e) => e.about) } : { seconds: 0, madeAt: 0 };
+    };
+    const profiles = Object.fromEntries(this.host.profiles.who().filter((id) => this.host.isMember(id)).map((id) => [id, known(id)]));
     return {
       on: this.host.on(), canKeep: this.keeps, model: this.getting ? 'getting' : hasModels(this.host.dir, this.host.models) ? 'ready' : 'none',
       ...(this.getting && { percent: this.getting.percent }), ...(this.problem && { problem: this.problem }), profiles,
@@ -66,7 +77,7 @@ export class VoiceService {
   async switched(): Promise<void> {
     if (!this.host.on()) {
       this.getting?.abort.abort();
-      this.profiles.clear();
+      this.clear();
       this.own.clear();
       this.end();
     }
@@ -95,6 +106,7 @@ export class VoiceService {
   forget(member: string): void {
     this.host.profiles.remove(member);
     this.profiles.delete(member);
+    this.learned.delete(member);
     this.tell();
     this.changed();
   }
@@ -114,10 +126,12 @@ export class VoiceService {
         await this.get();
         return { state: this.state() };
       case 'examine': {
+        const read = r.adding === undefined ? undefined : this.yardstick(await this.known(r.adding));
         const bare = await this.examine(r.sample.bare);
-        const early = troubleWith(bare);
+        const early = troubleWith(bare, 1, read !== undefined);
         if (early) return { trouble: early };
         const standard = await this.examine(r.sample.standard);
+        if (read) return { trouble: troubleWith(bare, alike(standard.print, read), true) };
         if (r.earlier.length === 0) return { trouble: undefined };
         // The last few are enough to hear that it is the same person.
         const rest = await Promise.all(r.earlier.slice(-2).map((s) => this.examine(s.standard)));
@@ -126,12 +140,32 @@ export class VoiceService {
       case 'save':
         await this.save(r.member, r.samples);
         return { state: this.state() };
+      case 'addSample':
+        await this.addSample(r.member, r.about, r.samples);
+        return { state: this.state() };
       case 'forget':
         this.forget(r.member);
         return { state: this.state() };
+      case 'forgetLearned':
+        this.host.profiles.forgetLearned(r.member);
+        this.learned.delete(r.member);
+        this.held.clear();
+        this.tell();
+        this.changed();
+        return { state: this.state() };
+      case 'learn':
+        await this.learn(r.turn, r.member, r.later);
+        return {};
+      case 'agreed': {
+        const held = this.held.get(r.turn);
+        this.held.delete(r.turn);
+        const examined = await held?.examined;
+        if (held && examined) await this.teach(held.member, held.profile, examined, true);
+        return {};
+      }
       case 'removeAll':
         for (const id of this.host.profiles.who()) this.host.profiles.remove(id);
-        this.profiles.clear();
+        this.clear();
         this.getting?.abort.abort();
         this.end();
         fs.rmSync(this.host.dir, { recursive: true, force: true });
@@ -176,9 +210,56 @@ export class VoiceService {
     return examined!;
   }
 
-  private async save(member: string, samples: Sample[]): Promise<void> {
-    if (!this.host.isMember(member)) throw new Error('This person is no longer there.');
-    if (samples.length === 0 || samples.length > SAMPLES) throw new Error('Read the sentences first.');
+  private clear(): void {
+    this.profiles.clear();
+    this.learned.clear();
+    this.held.clear();
+  }
+
+  private async known(member: string): Promise<Profile> {
+    await this.read(true);
+    const profile = this.host.isMember(member) ? this.profiles.get(member) : undefined;
+    if (!profile) throw new Error(this.problem ?? 'Chute does not know this voice.');
+    return profile;
+  }
+  private yardstick(p: Profile): Float32Array {
+    return yardstick(p.prints, p.extra.map((e) => e.prints));
+  }
+  private voice(id: string): Float32Array {
+    const p = this.profiles.get(id)!;
+    return voiceOf(p.prints, p.extra.map((e) => e.prints), this.learned.get(id));
+  }
+
+  /** The sound of a turn is only in the other process; what comes back are numbers. */
+  private async learn(turn: string, member: string, later = false): Promise<void> {
+    const profile = this.profiles.get(member);
+    if (!this.host.on() || !this.host.learns() || !profile || !this.turns.has(turn)) return;
+    const examined = this.request({ do: 'whole', turn, id: 0 }).then((done) => done.examined, () => undefined);
+    if (later) {
+      this.held.set(turn, { member, examined, profile });
+      setTimeout(() => this.held.delete(turn), HELD_MS).unref?.();
+      return;
+    }
+    const e = await examined;
+    if (e) await this.teach(member, profile, e, false);
+  }
+
+  private async teach(member: string, profile: Profile, examined: Examined, byHand: boolean): Promise<void> {
+    // Switched off, removed or read again in the meantime.
+    if (!this.host.on() || !this.host.learns() || !this.host.isMember(member) || this.profiles.get(member)?.madeAt !== profile.madeAt) return;
+    const others = [...[...this.profiles.keys()].filter((id) => id !== member).map((id) => this.voice(id)), ...[...this.own.values()].filter((p) => p.length > 0)];
+    if (!mayLearn(examined, { yardstick: this.yardstick(profile), others, byHand })) return;
+    const next = keep(this.learned.get(member) ?? [], { print: examined.print, at: Date.now() });
+    this.learned.set(member, next);
+    await this.host.profiles.saveLearned(member, profile.madeAt, next);
+    const now = this.profiles.get(member);
+    // Only then: when it was merely switched off, what was learned stays.
+    if (!this.host.isMember(member) || (now && now.madeAt !== profile.madeAt)) return this.host.profiles.forgetLearned(member);
+    this.tell();
+    this.changed();
+  }
+
+  private async prints(samples: Sample[]): Promise<{ prints: Float32Array[]; ms: number }> {
     const prints: Float32Array[] = [];
     let ms = 0;
     for (const s of samples) {
@@ -187,11 +268,30 @@ export class VoiceService {
       prints.push(...[bare, standard].flatMap((e) => (e.print.length > 0 ? [e.print] : [])));
     }
     if (prints.length === 0) throw new Error('Chute heard nobody in this.');
-    const profile: Profile = { model: modelId(this.host.models), madeAt: Date.now(), seconds: Math.round(ms / 1000), prints };
+    return { prints, ms };
+  }
+
+  private async addSample(member: string, about: string, samples: Sample[]): Promise<void> {
+    if (!SITUATIONS.some((s) => s.id === about) || samples.length === 0 || samples.length > SAMPLES) throw new Error('Read the sentences first.');
+    const profile = await this.known(member);
+    const { prints } = await this.prints(samples);
+    if (this.profiles.get(member) !== profile) throw new Error('This voice was changed in the meantime.');
+    this.profiles.set(member, await this.host.profiles.add(member, about, prints, samples));
+    if (!this.host.isMember(member)) return this.forget(member);
+    this.tell();
+    this.changed();
+  }
+
+  private async save(member: string, samples: Sample[]): Promise<void> {
+    if (!this.host.isMember(member)) throw new Error('This person is no longer there.');
+    if (samples.length === 0 || samples.length > SAMPLES) throw new Error('Read the sentences first.');
+    const { prints, ms } = await this.prints(samples);
+    const profile: Profile = { model: modelId(this.host.models), madeAt: Date.now(), seconds: Math.round(ms / 1000), prints, extra: [] };
     await this.host.profiles.save(member, profile, samples);
     // Removed in the meantime.
     if (!this.host.isMember(member)) return this.forget(member);
     this.profiles.set(member, profile);
+    this.learned.delete(member);
     this.problem = undefined;
     this.tell();
     this.changed();
@@ -204,7 +304,10 @@ export class VoiceService {
       if (this.profiles.has(id) || !this.host.isMember(id)) continue;
       try {
         const p = await this.host.profiles.load(id);
-        if (p.model === modelId(this.host.models)) this.profiles.set(id, p);
+        if (p.model !== modelId(this.host.models)) continue;
+        const learned = await this.host.profiles.learned(id, p.madeAt);
+        this.profiles.set(id, p);
+        this.learned.set(id, learned);
       } catch {
         this.problem = 'Chute cannot open the voice profiles now. Your system keeps the key of them.';
       }
@@ -252,7 +355,7 @@ export class VoiceService {
 
   /** Whom it can recognize. */
   private tell(): void {
-    this.process?.postMessage({ do: 'voices', voices: { ...Object.fromEntries([...this.profiles].map(([id, p]) => [id, meanPrint(p.prints)])), ...Object.fromEntries([...this.own].filter(([, p]) => p.length > 0)) } });
+    this.process?.postMessage({ do: 'voices', voices: { ...Object.fromEntries([...this.profiles.keys()].map((id) => [id, this.voice(id)])), ...Object.fromEntries([...this.own].filter(([, p]) => p.length > 0)) } });
   }
 
   private take(m: FromVoices): void {

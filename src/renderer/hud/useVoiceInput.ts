@@ -138,7 +138,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     if (result.outcome === 'doubt' && !wasMe) {
       setVoice({
         voiceTranscript: null,
-        doubt: { text: result.text, who: result.who ?? (cfg.voiceListenTo === 'everyone' ? OWNER : (cfg.voiceListenTo[0] ?? OWNER)), until: Date.now() + DOUBT_MS },
+        doubt: { text: result.text, who: result.who ?? (cfg.voiceListenTo === 'everyone' ? OWNER : (cfg.voiceListenTo[0] ?? OWNER)), until: Date.now() + DOUBT_MS, teach: result.teach },
         ...(result.broken && { voiceNotice: 'Chute cannot tell voices apart right now, so it asks.' }),
       });
       caption(null);
@@ -175,6 +175,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     gone();
     if (!doubt.answer) return undefined;
     lastRef.current = { who: doubt.who, at: Date.now() };
+    if (doubt.teach) void window.chute?.voices({ do: 'agreed', turn: doubt.teach }).catch(() => undefined);
     void deliver(doubt.text, doubt.who);
     return undefined;
   }, [doubt, deliver]);

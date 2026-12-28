@@ -1,6 +1,8 @@
-import { LEAST_MS, Part, PAUSE_MS, Piece, PIECE_MS, Update } from '../../shared/voice';
-import { FRAME, Models, unit } from './engine';
+import { Examined, LEAST_MS, Part, PAUSE_MS, Piece, PIECE_MS, Update } from '../../shared/voice';
+import { FRAME, Models } from './engine';
+import { Whole } from './examine';
 import { RATE } from './fbank';
+import { alike, joined } from './prints';
 
 const FRAME_MS = (FRAME / RATE) * 1000;
 const STARTS = 0.5;
@@ -9,20 +11,8 @@ const GOES_ON = 0.35;
 const LOOKS = [700, 1200, 1700];
 const PART = Math.round(1000 / FRAME_MS);
 const STEP = Math.round(500 / FRAME_MS);
-
-export const alike = (a: Float32Array, b: Float32Array): number => a.reduce((sum, x, i) => sum + x * b[i], 0);
-export function meanPrint(prints: Float32Array[]): Float32Array {
-  const sum = new Float32Array(prints[0].length);
-  for (const p of prints) p.forEach((x, i) => (sum[i] += x));
-  return unit(sum);
-}
-
-/** The speech in it, joined together. */
-export function joined(frames: Float32Array[]): Float32Array {
-  const all = new Float32Array(frames.length * FRAME);
-  frames.forEach((f, i) => all.set(f, i * FRAME));
-  return all;
-}
+/** Of ten seconds of speech more is not needed to learn a voice. */
+const WHOLE = Math.round(10_000 / FRAME_MS);
 
 /** Turns the sound of one microphone into pieces of speech, and says of each how much it sounds like the voices it knows. */
 export class Pieces {
@@ -37,6 +27,7 @@ export class Pieces {
   private run: Array<{ sound: Float32Array; at: number }> = [];
   private fresh = 0;
   private parts: Part[] = [];
+  private readonly whole = new Whole(WHOLE);
   private busy: Promise<unknown> = Promise.resolve();
 
   private speech: (frame: Float32Array) => Promise<number>;
@@ -66,7 +57,12 @@ export class Pieces {
     });
   }
 
-  private after(work: () => Promise<Update>): Promise<Update> {
+  /** The turn as one sample. */
+  examined(): Promise<Examined> {
+    return this.after(() => this.whole.examined(this.models));
+  }
+
+  private after<T>(work: () => Promise<T>): Promise<T> {
     const done = this.busy.then(work);
     this.busy = done.catch(() => undefined);
     return done;
@@ -81,6 +77,7 @@ export class Pieces {
 
   private async frame(frame: Float32Array): Promise<void> {
     const sure = await this.speech(frame);
+    this.whole.add(frame, sure);
     const from = this.frames++ * FRAME_MS;
     const now = from + FRAME_MS;
     if (sure < (this.piece ? GOES_ON : STARTS)) {

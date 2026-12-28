@@ -692,6 +692,8 @@ export interface AppSettings extends MicSettings {
   voiceRecognition: boolean;
   /** Members whose voice Chute follows, while it recognizes voices. */
   voiceListenTo: 'everyone' | string[];
+  /** Chute gets better at a voice while it is used. */
+  voiceLearning: boolean;
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;

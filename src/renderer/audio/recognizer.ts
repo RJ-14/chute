@@ -13,6 +13,8 @@ const LEAD_MS = 250;
 /** Longer without a word from the model means that it is stuck. */
 const STUCK_MS = 6_000;
 const FRESH_MS = 120;
+/** Less speech says too little about a voice. */
+const LEARN_MS = 3000;
 
 /** Listens to an open microphone together with the model that tells voices apart. */
 export class Recognition {
@@ -107,6 +109,16 @@ export class Recognition {
     if (!reply?.ok || this.broken) return undefined;
     if (reply.update) this.take(reply.update);
     return this.turn.end();
+  }
+
+  /**
+   * Chute may get to know this voice better from this turn. `later`: when they say that it was them; gives what to say
+   * it about. Undefined when there is nothing to learn from.
+   */
+  learn(who: string, later = false): string | undefined {
+    if (this.broken || this.turn.spoken < LEARN_MS || (later ? this.turn.others : !this.turn.clean)) return undefined;
+    void window.chute?.voices({ do: 'learn', turn: this.id, member: who, ...(later && { later }) }).catch(() => undefined);
+    return this.id;
   }
 
   /** The turn as a sound file, without these parts. */

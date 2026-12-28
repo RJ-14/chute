@@ -216,6 +216,62 @@ describe('making a voice profile', () => {
   });
 });
 
+describe('making a voice better known', () => {
+  const known = { on: true, model: 'ready' as const, profiles: { [OWNER]: { seconds: 30, madeAt: 1, learned: 12, samples: ['soft'] } } };
+
+  it('says what it is made of, in the list too', async () => {
+    await open([OWNER], { voices: known });
+    expect(screen.getByText('Chute knows it, 1 sample, 12 moments learned')).toBeInTheDocument();
+    await act(async () => s().openAt('people', [OWNER, 'voice']));
+    expect(screen.getByText(/30 seconds read aloud.*Also softly\. Since then it learned from 12 moments of talking\./)).toBeInTheDocument();
+  });
+
+  it('forgets what it learned with one click, and removes a voice after one question', async () => {
+    await open([OWNER, 'voice'], { voices: known });
+    await click('Forget what it learned from talking');
+    expect(asked).toEqual([{ do: 'forgetLearned', member: OWNER }]);
+    await click('Remove this voice');
+    expect(asked).toHaveLength(1);
+    await click('Remove this voice');
+    expect(asked.at(-1)).toEqual({ do: 'forget', member: OWNER });
+  });
+
+  it('a sample is two sentences in a situation, compared with the profile', async () => {
+    await open([OWNER, 'voice'], { voices: known });
+    await click('Add a sample');
+    expect(screen.getByRole('button', { name: 'Start reading' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /Softly.*this replaces it/ })).toBeInTheDocument();
+    await click('From across the room', 'radio');
+    expect(screen.getByText(/walk to the place/)).toBeInTheDocument();
+    await click('Start reading');
+    await waitFor(() => expect(taps).toHaveLength(1));
+    expect(screen.getByText(/Read this aloud from across the room\. Sentence 1 of 2/)).toBeInTheDocument();
+    await read();
+    await read();
+    await waitFor(() => expect(asked.at(-1)!.do).toBe('addSample'));
+    expect(asked.filter((r) => r.do === 'examine').map((r) => (r as { adding?: string }).adding)).toEqual([OWNER, OWNER]);
+    const added = asked.at(-1) as Extract<VoiceRequest, { do: 'addSample' }>;
+    expect([added.member, added.about, added.samples.length]).toEqual([OWNER, 'far', 2]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add a sample' })).toBeInTheDocument());
+    expect(mics.every((m) => !m.open)).toBe(true);
+  });
+
+  it('reading again says what goes, and asks for the same yes', async () => {
+    await open([OWNER, 'voice'], { voices: known });
+    await click('Read the sentences again');
+    expect(screen.getByText(/This starts over/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start reading' })).toBeDisabled();
+  });
+
+  it('has a switch, only where voices are recognized', async () => {
+    await open(['voices'], { voices: known });
+    await click(/gets to know these voices better/, 'switch');
+    expect(update).toHaveBeenLastCalledWith({ voiceLearning: false });
+    await act(async () => useChuteStore.setState((x) => ({ voices: { ...x.voices, on: false } })));
+    expect(screen.queryByRole('switch', { name: /gets to know/ })).toBeNull();
+  });
+});
+
 describe('the switch', () => {
   const two = { on: true, canKeep: true, model: 'ready' as const, profiles: { [OWNER]: { seconds: 30, madeAt: 1 }, anna: { seconds: 30, madeAt: 1 } } };
 

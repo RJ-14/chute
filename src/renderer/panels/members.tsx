@@ -8,25 +8,13 @@ import { factStop, ownOf } from './facts';
 import { listenLabel, listeningNote, useListenPhrase } from './listening';
 import { usePeople } from './people';
 import { Phrase, Sentence } from './Sentence';
-import { VoiceProfile } from './VoiceProfile';
+import { Sure } from './Sure';
+import { VoiceProfile, voiceNote } from './VoiceProfile';
 
 type Store = ReturnType<typeof useChuteStore.getState>;
 const SPEEDS: Array<[number, string]> = [[0.8, 'slowly'], [1, 'calmly'], [1.05, 'at a normal pace'], [1.25, 'fast'], [1.5, 'very fast']];
 const nearest = (rate: number) => SPEEDS.reduce((a, b) => (Math.abs(b[0] - rate) < Math.abs(a[0] - rate) ? b : a));
 const called = (m: Member) => m.name || 'You';
-
-/** Something that cannot be taken back takes one question. */
-export const Sure: React.FC<{ button: string; question: string; onYes: () => void }> = ({ button, question, onYes }) => {
-  const [asked, setAsked] = useState(false);
-  if (!asked) return <button type="button" className="btn-quiet" onClick={() => setAsked(true)}>{button}</button>;
-  return (
-    <span className="flex flex-wrap items-center gap-1">
-      <span role="status" className="text-[13px] text-slate-300">{question}</span>
-      <button type="button" className="btn" autoFocus onClick={onYes}>{button}</button>
-      <button type="button" className="btn-quiet" onClick={() => setAsked(false)}>Keep it</button>
-    </span>
-  );
-};
 
 const Identities: React.FC<{ onPick: (identity?: { id: string; label: string }) => void }> = ({ onPick }) => {
   const [list] = usePeople();
@@ -145,7 +133,16 @@ const Recognizing: React.FC = () => {
         Chute recognizes voices
       </label>
       {recognizes(voices) ? (
-        <Sentence parts={['Chute listens to ', listening, '.']} />
+        <>
+          <Sentence parts={['Chute listens to ', listening, '.']} />
+          <label className="flex cursor-pointer items-start gap-3 text-[15px]">
+            <input type="checkbox" role="switch" className="switch mt-0.5" checked={settings.voiceLearning} onChange={(e) => void updateSettings({ voiceLearning: e.target.checked })} />
+            <span>
+              It gets to know these voices better while they talk
+              <span className="block text-[13px] leading-relaxed text-slate-400">From longer sentences it is sure about. It always compares with what was read aloud, to keep it from drifting to another voice, and it keeps no sound.</span>
+            </span>
+          </label>
+        </>
       ) : (
         <p className="text-[15px] leading-relaxed text-slate-300">
           {some
@@ -176,11 +173,11 @@ export function memberStops(s: Store): Stop[] {
       return {
         id: m.id,
         title: called(m),
-        note: m.id === OWNER ? 'The owner: logins, permissions and settings are yours' : m.id in s.voices.profiles ? 'Chute knows this voice' : 'No voice learned',
+        note: m.id === OWNER ? 'The owner: logins, permissions and settings are yours' : m.id in s.voices.profiles ? 'Chute knows this voice' : 'No voice yet',
         words: 'person language name persoon taal',
         body: <Page key={`${m.id} ${m.name}`} member={m} />,
         items: [
-          { id: 'voice', title: 'Voice', note: m.id in s.voices.profiles ? 'Chute knows it' : 'Chute does not know it yet', words: 'profile learn train stem', body: <VoiceProfile key={m.id} member={m} /> },
+          { id: 'voice', title: 'Voice', note: voiceNote(s.voices.profiles[m.id]), words: 'profile learn train improve sample stem', body: <VoiceProfile key={m.id} member={m} /> },
           m.id === OWNER
             ? { id: 'facts', title: 'Remembers', note: 'In “What Chute knows”', onOpen: () => s.openAt('known', []) }
             : { id: 'facts', title: 'Remembers', note: facts.length === 1 ? '1 thing' : `${facts.length} things`, body: facts.length === 0 ? <p className="text-[15px]">{`Nothing yet. ${m.name} can say “remember that…”.`}</p> : undefined, items: facts.map(factStop) },

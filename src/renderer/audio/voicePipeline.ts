@@ -190,6 +190,8 @@ export interface VoiceCaptureResult {
   sure?: boolean;
   /** Voices could not be told apart this time. */
   broken?: boolean;
+  /** In doubt: the turn to learn from when it was them. */
+  teach?: string;
 }
 
 const FRAME_MS = 60;
@@ -428,7 +430,7 @@ export class AudioClipRecorder {
       interim?: { at: number; result: Promise<SttTranscribeResult>; cut: string };
       sofar: () => { sound: Blob; key: string };
       send: (sound: Blob, language?: string) => Promise<SttTranscribeResult>;
-      opts: { language?: string; languageOf?: (who: string) => string | undefined; canStop?: () => boolean };
+      opts: { heard?: Heard; language?: string; languageOf?: (who: string) => string | undefined; canStop?: () => boolean };
     },
   ): Promise<VoiceCaptureResult> {
     const silent: VoiceCaptureResult = { outcome: 'silent', text: '' };
@@ -450,9 +452,15 @@ export class AudioClipRecorder {
     if (!final.ok) return { outcome: 'failed', text: '', error: final.error || 'Speech could not be transcribed.' };
     const text = cleanTranscript(final.text);
     if (!text) return silent;
-    if (end?.verdict === 'mine') return { outcome: 'spoken', text, who: end.who, ...(recognition.turn.who && { sure: true }) };
+    // While Chute was speaking its own voice may be in it.
+    const learn = (later: boolean) => (end && !opts.heard ? recognition.learn(end.who, later) : undefined);
+    if (end?.verdict === 'mine') {
+      if (recognition.turn.who) learn(false);
+      return { outcome: 'spoken', text, who: end.who, ...(recognition.turn.who && { sure: true }) };
+    }
     if (isStopPhrase(text)) return { outcome: 'spoken', text, who: UNKNOWN };
-    return { outcome: 'doubt', text, ...(end && { who: end.who }), ...(!end && { broken: true }) };
+    const teach = learn(true);
+    return { outcome: 'doubt', text, ...(end && { who: end.who }), ...(teach && { teach }), ...(!end && { broken: true }) };
   }
 
   /** Ends the turn now and uses what was said. */
