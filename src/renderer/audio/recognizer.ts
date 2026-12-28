@@ -19,6 +19,8 @@ const FRESH_MS = 120;
 const LEARN_MS = 3000;
 /** The separator gets this long after the last word. What it has not done by then is not used. */
 const WAIT_MS = 300;
+/** Longer when nothing of the user was recognized without it: then it is their only chance, and saying it again takes longer still. */
+const CHANCE_MS = 2000;
 /** Further behind than this it cannot say whether the user still talks. */
 const BEHIND_MS = 1500;
 /** The separator hears a bit of what came before, or it can take the first word for part of the room. */
@@ -39,6 +41,7 @@ export class Recognition {
   /** How it ended there, when it was ready in time. */
   private loneEnd?: TurnEnd;
   private asked = false;
+  private opened = false;
   /** What the speech engine would get, from `keptFrom` ms on. */
   private kept: Float32Array[] = [];
   private keptFrom = 0;
@@ -68,6 +71,8 @@ export class Recognition {
       this.stopTap = stop;
       if (this.closed) return this.close();
       if (!opened.ok) this.broken = true;
+      this.opened = opened.ok;
+      this.separate();
     } catch {
       this.broken = true;
     }
@@ -84,7 +89,8 @@ export class Recognition {
 
   private heard({ turn, update, separated }: VoiceHeard): void {
     if (turn !== this.id || this.closed) return;
-    if (separated) this.lone?.take(separated);
+    if (separated === null) this.lone = undefined;
+    else if (separated) this.lone?.take(separated);
     else if (!update) this.broken = true;
     else this.take(update);
   }
@@ -92,12 +98,14 @@ export class Recognition {
   /** From the beginning of the turn, however late it turned out to be needed. */
   private separate(): void {
     const { listenTo, separates } = this.who;
-    if (this.asked || !separates || !this.started || listenTo === 'everyone') return;
+    if (this.asked || !separates || !this.started || !this.opened || listenTo === 'everyone') return;
     if (!this.who.othersLately && !this.turn.unclear) return;
     const member = this.turn.who ?? this.turn.likely ?? this.who.last?.()?.who;
     this.asked = true;
     this.lone = this.fresh(true);
-    void window.chute?.voices({ do: 'separate', turn: this.id, member: member && listenTo.includes(member) ? member : listenTo[0], from: Math.max(0, this.from - BEFORE_WORD_MS) }).catch(() => undefined);
+    void window.chute?.voices({ do: 'separate', turn: this.id, member: member && listenTo.includes(member) ? member : listenTo[0], from: Math.max(0, this.from - BEFORE_WORD_MS) }).catch(() => undefined).then((r) => {
+      if (!r?.ok) this.lone = undefined;
+    });
   }
 
   private take(update: NonNullable<VoiceHeard['update']>): void {
@@ -127,6 +135,8 @@ export class Recognition {
   /** How long nobody Chute listens to has said anything. Undefined while they have not said a word. */
   get quiet(): number | undefined {
     const alone = this.heardAlone;
+    // It is still catching up, and the room says nothing about the user: they may be talking all the time.
+    if (this.lone && !alone && !this.turn.who) return undefined;
     // Once the voice is recognized by itself, only that counts: the room can go on for hours.
     const words = [alone?.lastMine, alone?.who ? undefined : this.turn.lastMine].filter((t) => t !== undefined);
     if (words.length === 0) return undefined;
@@ -148,8 +158,9 @@ export class Recognition {
   /** Not before it is known what is left when the others are taken away. */
   get clearlyOther(): boolean {
     if (!this.turn.clearlyOther) return false;
+    if (!this.lone) return true;
     const alone = this.heardAlone;
-    return !alone || (this.turn.at - alone.at < 600 && !['mine', 'doubt'].includes(alone.end().verdict));
+    return Boolean(alone) && (this.turn.at - alone!.at < 600 && !['mine', 'doubt'].includes(alone!.end().verdict));
   }
   /** The voice was recognized in this turn, not only taken to be the same as before. */
   get sure(): boolean {
@@ -160,8 +171,9 @@ export class Recognition {
     this.stopTap?.();
     this.stopTap = undefined;
     if (this.broken) return undefined;
-    const [room, lone] = await Promise.all([this.finishRoom(), this.finishLone()]);
+    const room = await this.finishRoom();
     if (!room) return undefined;
+    const lone = await this.finishLone(room.verdict === 'mine' ? WAIT_MS : CHANCE_MS);
     const end = both(room, lone);
     this.loneEnd = end.lone ? lone : undefined;
     return end;
@@ -178,13 +190,13 @@ export class Recognition {
   }
 
   /** Undefined when there is none, or when it takes too long: then the others are only cut out. */
-  private async finishLone(): Promise<TurnEnd | undefined> {
+  private async finishLone(wait: number): Promise<TurnEnd | undefined> {
     const { lone } = this;
-    if (!lone || lone.at === 0) return undefined;
+    if (!lone) return undefined;
     if (lone.settled && this.turn.at - lone.at < 600) return lone.end();
     const reply = await Promise.race([
       window.chute?.voices({ do: 'finishSeparated', turn: this.id }).catch(() => undefined),
-      new Promise<undefined>((r) => setTimeout(r, WAIT_MS, undefined)),
+      new Promise<undefined>((r) => setTimeout(r, wait, undefined)),
     ]);
     if (!reply?.ok) return undefined;
     if (reply.update) lone.take(reply.update);

@@ -211,7 +211,8 @@ export class VoiceService {
         return { update };
       }
       case 'separate':
-        if (this.turns.has(r.turn) && this.withSeparator && this.samples.has(r.member)) this.process?.postMessage({ do: 'separate', turn: r.turn, member: r.member, from: r.from });
+        if (!this.turns.has(r.turn) || !this.withSeparator || !this.samples.has(r.member)) throw new Error('This voice cannot be taken out.');
+        this.process?.postMessage({ do: 'separate', turn: r.turn, member: r.member, from: r.from });
         return {};
       case 'finishSeparated':
       case 'separated': {
@@ -407,6 +408,7 @@ export class VoiceService {
   private take(m: FromVoices): void {
     if (m.is === 'heard' && this.turns.has(m.turn)) this.host.heard({ turn: m.turn, update: m.update });
     if (m.is === 'separated' && this.turns.has(m.turn)) this.host.heard({ turn: m.turn, separated: m.update });
+    if (m.is === 'notSeparated' && this.turns.has(m.turn)) this.host.heard({ turn: m.turn, separated: null });
     if (m.is === 'cannotSeparate') {
       this.cannot = true;
       this.withSeparator = false;

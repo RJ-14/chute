@@ -138,6 +138,6 @@ export type VoiceReply = { ok: true; state?: VoiceState; update?: Update; troubl
 export interface VoiceHeard {
   turn: string;
   update?: Update;
-  /** The same for the voice that is taken out of the others. */
-  separated?: Update;
+  /** The same for the voice that is taken out of the others. null: that does not work, this time. */
+  separated?: Update | null;
 }

@@ -21,6 +21,8 @@ export interface Separator {
   keep(voice: Float32Array): Promise<Step>;
 }
 
+const pick = ({ enroll_n, k, v }: Record<string, Ort.Tensor>) => ({ enroll_n, k, v });
+
 /** Runs on the processor itself, not as WebAssembly: that would take longer than the sound lasts. */
 export async function loadSeparator(dir: string): Promise<Separator> {
   // Not on every computer. Whoever calls this goes on without.
@@ -28,13 +30,16 @@ export async function loadSeparator(dir: string): Promise<Separator> {
   // Two are quick enough, also on a slower computer, and leave it to the rest.
   const options: Ort.InferenceSession.SessionOptions = { intraOpNumThreads: 2, interOpNumThreads: 1, logSeverityLevel: 3, extra: { session: { intra_op: { allow_spinning: '0' } } } };
   const [voice, sound] = [await ort.InferenceSession.create(path.join(dir, SEPARATOR_FILES.voice), options), await ort.InferenceSession.create(path.join(dir, SEPARATOR_FILES.sound), options)];
+  // The first run prepares things, which takes a while. Better now than while somebody talks.
+  const warm = await voice.run({ enroll: new ort.Tensor('float32', new Float32Array(VOICE_SAMPLE).fill(0.01), [1, VOICE_SAMPLE]) });
   const nothing = () => new ort.Tensor('float32', new Float32Array(6 * 32 * 256), [6, 32, 256]);
+  await sound.run({ wav: new ort.Tensor('float32', new Float32Array(8000), [1, 8000]), ...pick(warm), h: nothing(), c: nothing() });
   return {
     keep: async (sample) => {
-      const { enroll_n, k, v } = await voice.run({ enroll: new ort.Tensor('float32', sample, [1, VOICE_SAMPLE]) });
+      const kept = pick(await voice.run({ enroll: new ort.Tensor('float32', sample, [1, VOICE_SAMPLE]) }));
       let [h, c]: Ort.Tensor[] = [nothing(), nothing()];
       return async (wav) => {
-        const out = await sound.run({ wav: new ort.Tensor('float32', wav, [1, wav.length]), enroll_n, k, v, h, c });
+        const out = await sound.run({ wav: new ort.Tensor('float32', wav, [1, wav.length]), ...kept, h, c });
         [h, c] = [out.h_out, out.c_out];
         return out.frames.data as Float32Array;
       };

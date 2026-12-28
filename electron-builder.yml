@@ -13,8 +13,16 @@ files:
   - '!node_modules/onnxruntime-web/{lib,docs,dist}/**'
   - node_modules/onnxruntime-web/dist/ort.node.min.js
   - node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}
+  # The part that separates voices runs on the processor itself, so each system gets only its own.
+  - '!node_modules/onnxruntime-node/{script,lib,bin}/**'
+  - node_modules/onnxruntime-node/bin/napi-v6/${platform}/${arch}/**
+  # The Mac one is in it twice; this name is not used.
+  - '!node_modules/onnxruntime-node/bin/napi-v6/darwin/*/libonnxruntime.1.*.*.dylib'
+  - '!node_modules/{adm-zip,global-agent}/**'
   - '!node_modules/{protobufjs,@protobufjs,flatbuffers,long,guid-typescript,platform}/**'
 asar: true
+asarUnpack:
+  - node_modules/onnxruntime-node/bin/**
 afterPack: scripts/after-pack.cjs
 extraResources:
   - from: build/icon.ico

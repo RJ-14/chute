@@ -28,10 +28,15 @@ const memory = (id: string, content: string, of?: string) => ({ id, content, of,
 let state: VoiceState;
 let asked: VoiceRequest[];
 let troubles: Array<Trouble | undefined>;
+let refuses = false;
 const bridge = {
   voices: vi.fn(async (r: VoiceRequest) => {
     asked.push(r);
     if (r.do === 'getModel') state = { ...state, model: 'ready' };
+    if (r.do === 'getSeparator') {
+      if (refuses) return { ok: false, error: 'No internet.' };
+      state = { ...state, separator: 'ready' };
+    }
     if (r.do === 'save') state = { ...state, profiles: { ...state.profiles, [r.member]: { seconds: 31, madeAt: 5 } } };
     if (r.do === 'removeAll') state = { ...state, model: 'none', profiles: {} };
     return { ok: true, state, ...(r.do === 'examine' && { trouble: troubles.shift() }) };
@@ -72,6 +77,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   asked = [];
   troubles = [];
+  refuses = false;
   mics.length = taps.length = 0;
   useChuteStore.setState(initial, true);
 });
@@ -295,6 +301,31 @@ describe('the switch', () => {
     await act(async () => useChuteStore.setState({ voices: { ...two, on: false } }));
     await click(/^Whom Chute listens to: whoever talks/);
     expect([s().expandedPanel, s().heights.people]).toEqual(['people', ['voices']]);
+  });
+
+  it('separating has its own switch and download; when that fails it stays off, with the reason', async () => {
+    await open(['voices'], { voices: two });
+    const it = /takes your voice out of others/;
+    expect(screen.getByRole('switch', { name: it })).not.toBeChecked();
+    expect(screen.getByText(/78 MB/)).toBeInTheDocument();
+    refuses = true;
+    await click(it, 'switch');
+    expect(screen.getByRole('alert')).toHaveTextContent('No internet.');
+    expect(update).not.toHaveBeenCalled();
+    refuses = false;
+    await click(it, 'switch');
+    expect(update).toHaveBeenLastCalledWith({ voiceSeparation: true });
+    await click(it, 'switch');
+    expect(update).toHaveBeenLastCalledWith({ voiceSeparation: false });
+    expect(asked.filter((r) => r.do === 'getSeparator')).toHaveLength(2);
+  });
+
+  it('and is not there for everyone, nor to be used where it does not run', async () => {
+    await open(['voices'], { voices: { ...two, separator: 'cannot' } });
+    expect(screen.getByRole('switch', { name: /takes your voice out/ })).toBeDisabled();
+    expect(screen.getByText('This does not run on this computer.')).toBeInTheDocument();
+    await act(async () => update({ voiceListenTo: 'everyone' }));
+    expect(screen.queryByRole('switch', { name: /takes your voice out/ })).toBeNull();
   });
 
   it('names people the way one says it', () => {

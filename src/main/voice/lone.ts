@@ -20,14 +20,17 @@ export class Lone {
   private ending = false;
   private failed?: unknown;
 
-  constructor(private o: { step: Step; pieces: Pick<Pieces, 'hear' | 'finish'>; from: number; tell: (u: Update) => void }) {
+  constructor(private o: { step: Step; pieces: Pick<Pieces, 'hear' | 'finish'>; from: number; tell: (u: Update) => void; failed?: () => void }) {
     this.stream = new Separated(o.step);
   }
 
   hear(sound: Float32Array): void {
     if (this.ending || this.failed) return;
     this.waiting.push(sound);
-    this.busy ??= this.work().catch((err: unknown) => void (this.failed = err)).finally(() => (this.busy = undefined));
+    this.busy ??= this.work().catch((err: unknown) => {
+      this.failed = err;
+      this.o.failed?.();
+    }).finally(() => (this.busy = undefined));
   }
 
   /** Nothing follows. Takes as long as it is behind. */

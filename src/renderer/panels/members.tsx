@@ -122,6 +122,47 @@ const Add: React.FC = () => {
   );
 };
 
+/** Off, it only cuts others out where they talk by themselves. */
+const Separating: React.FC = () => {
+  const { settings, voices, updateSettings, applyVoices } = useChuteStore();
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const { separator, percent } = voices;
+  const turn = async (on: boolean) => {
+    setProblem(undefined);
+    setBusy(true);
+    try {
+      if (on && separator !== 'ready') {
+        const reply = await window.chute!.voices({ do: 'getSeparator' });
+        if (!reply.ok) return setProblem(reply.error);
+        if (reply.state) applyVoices(reply.state);
+      }
+      await updateSettings({ voiceSeparation: on });
+    } finally {
+      setBusy(false);
+    }
+    return undefined;
+  };
+  return (
+    <div className="space-y-1">
+      <label className="flex cursor-pointer items-start gap-3 text-[15px]">
+        <input type="checkbox" role="switch" className="switch mt-0.5" disabled={separator === 'cannot' || busy} checked={settings.voiceSeparation && separator === 'ready'} onChange={(e) => void turn(e.target.checked)} />
+        <span>
+          It takes your voice out of others that talk through it
+          <span className="block text-[13px] leading-relaxed text-slate-400">
+            {separator === 'cannot'
+              ? 'This does not run on this computer.'
+              : separator === 'getting' || busy
+                ? `Downloading ${percent ?? 0}%`
+                : `For a television or people talking at the same time as you. ${separator === 'ready' ? 'It only works, and only takes some of the processor, when others are heard.' : 'Chute downloads 78 MB for it once. After that it works without internet.'}`}
+          </span>
+        </span>
+      </label>
+      {problem && <p role="alert" className="text-[13px] text-amber-300">{problem}</p>}
+    </div>
+  );
+};
+
 const Recognizing: React.FC = () => {
   const { settings, voices, members, updateSettings, applyVoices, setHeight } = useChuteStore();
   const listening = useListenPhrase();
@@ -142,6 +183,7 @@ const Recognizing: React.FC = () => {
               <span className="block text-[13px] leading-relaxed text-slate-400">From longer sentences it is sure about. It always compares with what was read aloud, to keep it from drifting to another voice, and it keeps no sound.</span>
             </span>
           </label>
+          {settings.voiceListenTo !== 'everyone' && <Separating />}
         </>
       ) : (
         <p className="text-[15px] leading-relaxed text-slate-300">

@@ -24,6 +24,8 @@ export type ToVoices =
 export type FromVoices =
   | { is: 'heard'; turn: string; update: Update }
   | { is: 'separated'; turn: string; update: Update }
+  /** And it will not come. */
+  | { is: 'notSeparated'; turn: string }
   /** Nothing more is said about this turn. */
   | { is: 'broken'; turn: string }
   | { is: 'done'; id: number; update?: Update; examined?: Examined; sound?: Float32Array; error?: string }
@@ -61,7 +63,7 @@ async function separate(id: string, turn: Turn, member: string, from: number): P
   // In one go from here, or a lump would be missed.
   const all = joinedSound(turn.sound);
   const start = Math.max(0, Math.round((from * RATE) / 1000) - turn.gone);
-  const lone = new Lone({ step, pieces: new Pieces(ready, voices), from: Math.round(((turn.gone + start) * 1000) / RATE), tell: (update) => turns.get(id) === turn && send({ is: 'separated', turn: id, update }) });
+  const lone = new Lone({ step, pieces: new Pieces(ready, voices), from: Math.round(((turn.gone + start) * 1000) / RATE), tell: (update) => turns.get(id) === turn && send({ is: 'separated', turn: id, update }), failed: () => turns.get(id) === turn && send({ is: 'notSeparated', turn: id }) });
   if (start < all.length) lone.hear(all.slice(start));
   turn.live = lone;
   return lone;
@@ -111,8 +113,7 @@ parentPort.on('message', (e) => {
     case 'separate':
       if (!turn || turn.lone) break;
       turn.lone = separate(m.turn, turn, m.member, m.from);
-      // Then there simply is no voice taken out; finishing says so.
-      turn.lone.catch(() => undefined);
+      turn.lone.catch(() => turns.get(m.turn) === turn && send({ is: 'notSeparated', turn: m.turn }));
       break;
     case 'finish':
       answer(m.id, turn ? turn.pieces.then(async (p) => ({ update: await p.finish() })) : over());

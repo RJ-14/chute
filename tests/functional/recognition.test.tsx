@@ -22,7 +22,7 @@ const VOICE: Record<string, [number, number[]]> = {
 /** What is left when everybody but me is taken away. `over` is me with a loud television through it. */
 const alone = (sound: Float32Array) => sound.map((x) => (Math.abs(x - 0.75) < 0.01 || Math.abs(x - 0.9) < 0.01 ? 0.9 : 0));
 /** What the separator does: works, is too slow, fails, or lets the television through. */
-let separator: 'works' | 'slow' | 'fails' | 'leaks' = 'works';
+let separator: 'works' | 'slow' | 'fails' | 'leaks' | 'behind' | 'cannot' = 'works';
 /** Who makes a sound now. */
 let talks: keyof typeof VOICE | null = null;
 const loud = () => (talks ? 0.2 : 0);
@@ -124,7 +124,12 @@ beforeEach(() => {
     transcribeAudio: async (r: { audioBase64: string; mimeType: string; language?: string }) => (sent.push({ ...read(r.audioBase64, r.mimeType), language: r.language }), { ok: true, text: words, providerUsed: 'x', latencyMs: 1 }),
     voices: async (r: VoiceRequest) => {
       asked.push(r);
-      if (r.do === 'open') turns.set(r.turn, new Pieces(models, known));
+      if (r.do === 'open') {
+        // It takes a moment, as in the real one.
+        await new Promise((ok) => setTimeout(ok, 60));
+        turns.set(r.turn, new Pieces(models, known));
+      }
+      if (r.do === 'separate' && (!turns.has(r.turn) || separator === 'cannot')) return { ok: false, error: 'x' };
       if (r.do === 'close') turns.delete(r.turn);
       if (r.do === 'separate') {
         const pieces = new Pieces(models, known);
@@ -141,6 +146,7 @@ beforeEach(() => {
         if (separator === 'works' || separator === 'leaks') for (const s of sounds.get(r.turn)!.slice(start)) { const separated = await more(s); listeners.forEach((l) => l({ turn: r.turn, separated })); }
       }
       if (r.do === 'finishSeparated') {
+        if (separator === 'behind') for (const s of sounds.get(r.turn)!.slice(lones.get(r.turn)!.start)) { const separated = await lones.get(r.turn)!.more(s); listeners.forEach((l) => l({ turn: r.turn, separated })); }
         if (separator === 'slow') await new Promise((ok) => setTimeout(ok, 2000));
         if (separator === 'fails') return { ok: false, error: 'x' };
         return { ok: true, update: await lones.get(r.turn)!.end() };
@@ -478,7 +484,21 @@ describe('others talking through me', () => {
     }
   });
 
-  it.each(['slow', 'fails'] as const)('when the separator %s, the others are only cut out', async (how) => {
+  it('that is behind: the turn waits for it instead of ending in the middle of my words', async () => {
+    separator = 'behind';
+    await setup({ settings: separating });
+    await listen();
+    await say('vague', 1300);
+    await say('over', 4000);
+    // Nothing was heard from the separator yet, and the room has sounded like a television for long.
+    expect(store().isListeningVoice).toBe(true);
+    talks = 'tv';
+    await pass(6000);
+    expect(submit).toHaveBeenCalledWith('Open my calendar', { spoken: true, who: OWNER });
+    expect(sent.at(-1)!.seconds).toBeGreaterThan(3.8);
+  });
+
+  it.each(['slow', 'fails', 'cannot'] as const)('when the separator %s, the others are only cut out', async (how) => {
     separator = how;
     await setup({ settings: separating });
     await listen();
