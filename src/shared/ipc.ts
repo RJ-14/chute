@@ -189,6 +189,8 @@ export interface SendCommandRequest {
 
 export type CommandOrigin =
   | { kind: 'program' }
+  /** The owner, on a device that the extension connected. */
+  | { kind: 'extension'; id: string; device: string }
   /** `trigger`: what set it off. `sendTo`: who it may write to without asking, as it is now. */
   | { kind: 'automation'; automationId: string; name: string; trigger: string; sendTo: () => string[] };
 

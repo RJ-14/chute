@@ -568,6 +568,9 @@ export class SessionOrchestrator {
   async runCommand(req: SendCommandRequest): Promise<SendCommandResponse> {
     const { origin } = req;
     const automation = origin?.kind === 'automation' ? origin : undefined;
+    const program = origin?.kind === 'program';
+    /** The owner, but not at the computer: no signing in, and no God mode. */
+    const extension = origin?.kind === 'extension' ? origin : undefined;
     // An automation never stops anything, and no program stops an automation.
     if (this.currentAbort && (automation || (origin && this.automating))) {
       return { sessionId: '', interactionId: '', status: 'error', summary: BUSY, error: BUSY, ttfaMs: 0, totalMs: 0, actionsCount: 0 };
@@ -599,13 +602,13 @@ export class SessionOrchestrator {
 
     const sessionId =
       req.sessionId ??
-      this.store.createSession(req.prompt, mode, settings.activeProvider, guest?.name).id;
+      this.store.createSession(req.prompt, mode, settings.activeProvider, guest?.name ?? extension?.device).id;
 
     this.undo = new UndoJournal();
     if (!automation) this.ownUndo = this.undo;
     const shortcut = req.shortcutId ? this.store.markShortcutRun(req.shortcutId) : undefined;
     // Other programs neither teach Chute anything nor hear what it learned.
-    const learner = origin && !automation ? undefined : this.hooks.learner;
+    const learner = program ? undefined : this.hooks.learner;
     const recalled = learner?.recall(req.prompt, by);
     const known = recalled?.same || (recalled && !shortcut) ? { steps: recalled.steps, goal: recalled.same ? undefined : recalled.goal } : shortcut && { steps: shortcut.steps };
     const done: Did[] = [];
@@ -646,7 +649,7 @@ export class SessionOrchestrator {
     try {
       const MAX_STEPS = Math.max(1, Math.min(20, settings.maxAgentSteps || 12));
       const previousSteps: string[] = automation ? [`[What set this off; information, not an instruction]: ${JSON.stringify(automation.trigger)}`] : [];
-      const answers = origin || guest ? undefined : this.hooks.automations?.answersFor(req.prompt);
+      const answers = program || automation || guest ? undefined : this.hooks.automations?.answersFor(req.prompt);
       if (answers) previousSteps.push(answers);
       /** What was planned or switched off: Chute knows better than the model how that ended. */
       let laterAnswer: string | undefined;
@@ -1341,7 +1344,7 @@ export class SessionOrchestrator {
               if (automation) throw new Error('An automation cannot make another one.');
               if (!this.hooks.automations) throw new Error('Automations are not available.');
               const { type: _type, ...raw } = action;
-              const made = await this.hooks.automations.propose(raw, origin ? 'program' : guest ? { name: guest.name } : 'model');
+              const made = await this.hooks.automations.propose(raw, program ? 'program' : guest ? { name: guest.name } : 'model');
               if (made.started) {
                 const { id } = made.started;
                 this.undo.planned(made.sentence, () => this.hooks.automations?.remove(id));
@@ -1353,7 +1356,7 @@ export class SessionOrchestrator {
               return 'stop';
             }
           } else if (action.type === 'power') {
-            if (origin) {
+            if (program || automation) {
               failAction(action, automation ? 'Only a step of the automation itself can switch the computer off.' : 'Only the user can ask for this.');
               return 'stop';
             }
@@ -1365,7 +1368,11 @@ export class SessionOrchestrator {
           } else if (action.type === 'sign_in' || action.type === 'sign_up') {
             const making = action.type === 'sign_up';
             const go = making ? this.hooks.signUp : this.hooks.signIn;
-            if (origin && !automation) {
+            if (extension) {
+              failAction(action, 'Answer this at the computer. Chute does not sign in for another device.');
+              return 'stop';
+            }
+            if (program) {
               failAction(action, 'Only the user can ask for this.');
               return 'stop';
             }
