@@ -30,7 +30,9 @@ export function mayReach(manifest: ExtensionManifest, url: string): boolean {
   return url.startsWith(`${ORIGIN}/`) || manifest.connect.includes(`${protocol}//${host}`);
 }
 
-/** Exactly the screen it may see. With only one source there is no guessing either. */
-export function pickSource<T extends { display_id: string }>(sources: T[], maySee: string | undefined): T | undefined {
-  return maySee ? sources.find((s) => s.display_id === maySee) : undefined;
+/** Exactly the screen it may see. Some Linux desktops do not name theirs; then only a computer with one screen leaves no doubt. */
+export function pickSource<T extends { display_id: string }>(sources: T[], maySee: string | undefined, screens: number): T | undefined {
+  if (!maySee) return undefined;
+  const only = sources.length === 1 && screens === 1 && sources[0].display_id === '' ? sources[0] : undefined;
+  return sources.find((s) => s.display_id === maySee) ?? only;
 }

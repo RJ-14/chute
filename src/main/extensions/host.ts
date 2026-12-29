@@ -1,4 +1,4 @@
-import { BrowserWindow, desktopCapturer, ipcMain, protocol, session } from 'electron';
+import { BrowserWindow, desktopCapturer, ipcMain, protocol, screen, session } from 'electron';
 import { ExtensionEvent, ExtensionReply } from '../../shared/extensions';
 import { ExtensionGate } from './gate';
 import { LoadedExtension } from './loader';
@@ -99,7 +99,7 @@ export class ExtensionHost implements ExtensionHostLike {
       if (!isWorker(request.frame) || !this.gate.maySee) return none();
       desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }).then((sources) => {
         // Asked again now: finding the screens takes a moment.
-        const source = pickSource(sources, this.gate.maySee);
+        const source = pickSource(sources, this.gate.maySee, screen.getAllDisplays().length);
         if (source) done({ video: source });
         else none();
       }, none);

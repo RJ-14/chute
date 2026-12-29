@@ -25,9 +25,10 @@ describe('the page of an extension', () => {
   });
   it('sees the screen it may see, and no other in its place', () => {
     const sources = [{ display_id: '7' }];
-    expect(pickSource(sources, '7')).toBe(sources[0]);
-    for (const id of [undefined, '', '8']) expect(pickSource(sources, id)).toBeUndefined();
-    expect(pickSource([{ display_id: '' }], '7')).toBeUndefined();
+    expect(pickSource(sources, '7', 2)).toBe(sources[0]);
+    for (const id of [undefined, '', '8']) expect(pickSource(sources, id, 1)).toBeUndefined();
+    const nameless = [{ display_id: '' }];
+    expect([pickSource(nameless, '7', 1), pickSource(nameless, '7', 2), pickSource(nameless, undefined, 1)]).toEqual([nameless[0], undefined, undefined]);
   });
   it('has a preload without imports of its own', () => {
     const text = fs.readFileSync('src/preload/extension.ts', 'utf8');
