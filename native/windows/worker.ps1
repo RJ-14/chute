@@ -401,6 +401,18 @@ public static class ChuteWorker {
       Thread.Sleep(40);
     } finally { Send(Mouse(0x4, 0)); }
   }
+  static bool held;
+  // One part of a drag that somebody makes live.
+  static void Pointer(Obj c) {
+    string phase = Str(c, "phase");
+    if (phase == "up") { try { MoveTo(Req(c, "x"), Req(c, "y")); Send(Mouse(0x1, 0)); } finally { LetGo(); } return; }
+    if (phase == "down") LetGo();
+    MoveTo(Req(c, "x"), Req(c, "y"));
+    Send(Mouse(0x1, 0));
+    if (phase == "down") { Thread.Sleep(8); Send(Mouse(0x2, 0)); held = true; }
+  }
+  // A button that stays down makes the computer unusable, so this is also done when Chute is gone.
+  static void LetGo() { if (!held) return; held = false; Send(Mouse(0x4, 0)); }
 
   static readonly Dictionary<string, ushort> Vk = new Dictionary<string, ushort> {
     { "return", 0x0D }, { "escape", 0x1B }, { "tab", 0x09 }, { "space", 0x20 }, { "backspace", 0x08 }, { "delete", 0x2E }, { "insert", 0x2D },
@@ -796,6 +808,7 @@ public static class ChuteWorker {
       case "hotkey": Press(Mods(c), Str(c, "key"), 12); return null;
       case "key_hold": Press(Mods(c), Str(c, "key"), Int(c, "durationMs", 100)); return null;
       case "drag": Drag(c); return null;
+      case "pointer": Pointer(c); return null;
       case "clipboard_write": System.Windows.Forms.Clipboard.SetDataObject(Str(c, "text"), true, 10, 30); return null;
       case "clipboard_secret": return CopySecret(Str(c, "text"));
       case "clipboard_clear": ClearSecret(c); return null;
@@ -831,7 +844,7 @@ public static class ChuteWorker {
         System.Windows.Forms.Application.DoEvents();
         continue;
       }
-      if (line == null) break;
+      if (line == null) { LetGo(); break; }
       if (line.Trim().Length == 0) continue;
       var reply = new Obj();
       try {
