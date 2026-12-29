@@ -12,6 +12,7 @@ module.exports = async function afterPack(context) {
   // The parts inside first. They get no requirement of their own: --deep would give them all the app's.
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
   sign(path.join(app, 'Contents/Resources/native/bin/chute-mac-helper'), `${APP_ID}.helper`, release);
+  sign(path.join(app, 'Contents/Resources/native/bin/chute-mac-sound'), `${APP_ID}.sound`, release);
   sign(app, APP_ID, release);
   execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' });
   if (release) verifyRelease(app);

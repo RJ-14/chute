@@ -167,6 +167,10 @@ The settings read like text. Underlined words can be changed. Type in the bar to
 | Microphone filters | Seven of them, for a noisy room, a soft voice, or only what is close by. Each microphone remembers its own | 0.8.0 | `src/shared/micFilters.ts` |
 | Your own microphone filter | Sliders in plain words, and *Hear the difference* before you choose | 0.8.0 | `src/renderer/panels/MicFilterPanel.tsx` |
 | Wakes up by its name | Say "Hey Chute" from across the room, and what you want right after it. | 0.8.0 | `src/renderer/audio/wakeWord.ts` |
+| Commands by voice | "Chute, stop", "Chute, stop listening", "Chute, execute …". Recognized on your computer from the words, also in Dutch | 0.8.0 | `src/shared/commands.ts` |
+| Writes down what is said | "Chute, transcribe" gives a document with times, and names when it knows the voices | 0.8.0 | `src/renderer/audio/follower.ts` |
+| Translates what is said | "Chute, translate to Spanish", from any language it hears, as captions and out loud when you want | 0.8.0 | `src/main/ai/translate.ts` |
+| The sound of your Mac | Writes down or translates videos and calls, with a volume for the original and one for the translation. Needs macOS 14.2 | 0.8.0 | `src/main/voice/computerSound.ts` |
 | Recognizes your voice | Read six sentences, and it follows only you, also with a television on | 0.8.0 | `src/main/voice/engine.ts` |
 | Learns your voice while you talk | Gets better at it from longer sentences it is sure about. It keeps no sound of them | 0.8.0 | `src/main/voice/learning.ts` |
 | Takes your voice out of others | For people or a television talking through you | 0.8.0 | `src/main/voice/separate.ts` |
@@ -298,6 +302,8 @@ The first column is the name in the code (`AppSettings` in `src/shared/types.ts`
 | `wakeWord` | Wake up when you say "Hey Chute" | off | On: the microphone is open all the time, and your system shows that. The sound stays on this computer until Chute hears the words. After a false alarm, what is said next goes to your speech engine too. |
 | `wakeWordPaused` | Pause this for now | off | On: the microphone is closed until you resume. Also in the menu of the tray |
 | `wakeMicrophone` | Microphone while it waits | Automatic | Automatic takes another microphone than a wireless headset, for that sounds worse while its microphone is open |
+| `translateTo`, `translateAloud` | Translate to, Speak it | English, off | The language when you only say "Chute, translate", and whether you hear it |
+| `mixOriginal`, `mixTranslation` | Volume of the original and of the translation | 25%, 100% | How loud a video plays on under the voice of Chute. Without that voice it plays on as it was |
 | `voiceLiveTranscript` | Show what I say | on | Only what you see |
 | `voiceChimesEnabled` | Sounds | on | Off: no sound when it starts and stops listening |
 | `micFilter`, `micFilters`, `ownFilters` | It hears you through | Standard | See [Listening in a noisy place](#listening-in-a-noisy-place). One choice for each microphone |
@@ -441,6 +447,8 @@ Tools: `chute_run_command`, `chute_steer`, `chute_interrupt`, `chute_inspect_ui`
 - Signing in needs X11 on Linux, and has not been tried on many real websites.
 - The vault has not been checked by an outside expert. Keep your logins in another place too.
 - A sent message or a payment cannot be undone.
+- Writing down and translating send everything that is said nearby, or what your computer plays, to your speech engine; translating also sends the text to a model. Tell the people you listen to. It stops by itself after two minutes of silence, translating from the microphone after half a minute.
+- The sound of the computer itself works on a Mac only.
 - "Hey Chute" does not wake a computer that is locked or asleep. Another phrase needs another model.
 - Everybody shares one history: whoever sits at the computer can read what Chute did.
 

@@ -53,6 +53,15 @@ const CHANNELS = {
   WAKE_WOKE: 'chute:wake:woke',
   WAKE_CHANGED: 'chute:wake:changed',
   WAKE_SHOW: 'chute:wake:show',
+  FOLLOW_TRANSLATE: 'chute:follow:translate',
+  FOLLOW_SAVE: 'chute:follow:save',
+  FOLLOW_OPEN: 'chute:follow:open',
+  SOUND_CAN: 'chute:sound:can',
+  SOUND_START: 'chute:sound:start',
+  SOUND_STOP: 'chute:sound:stop',
+  SOUND_VOLUME: 'chute:sound:volume',
+  SOUND_HEARD: 'chute:sound:heard',
+  SOUND_ENDED: 'chute:sound:ended',
   NETWORK_ASK: 'chute:network:ask',
   NETWORK_OPEN: 'chute:network:open',
   NETWORK_CHANGED: 'chute:network:changed',
@@ -213,6 +222,23 @@ const api: ChuteBridgeAPI = {
     return () => ipcRenderer.removeListener(CHANNELS.WAKE_CHANGED, listener);
   },
   wakeShow: (on: boolean) => ipcRenderer.invoke(CHANNELS.WAKE_SHOW, on),
+  translate: (said) => ipcRenderer.invoke(CHANNELS.FOLLOW_TRANSLATE, said),
+  saveFollow: (what, content) => ipcRenderer.invoke(CHANNELS.FOLLOW_SAVE, what, content),
+  openFollow: () => ipcRenderer.invoke(CHANNELS.FOLLOW_OPEN),
+  computerSound: () => ipcRenderer.invoke(CHANNELS.SOUND_CAN),
+  startComputerSound: (volume: number) => ipcRenderer.invoke(CHANNELS.SOUND_START, volume),
+  stopComputerSound: () => ipcRenderer.invoke(CHANNELS.SOUND_STOP),
+  setOriginalVolume: (volume: number) => ipcRenderer.send(CHANNELS.SOUND_VOLUME, volume),
+  onComputerSound: (cb) => {
+    const listener = (_: unknown, sound: Float32Array) => cb(sound);
+    ipcRenderer.on(CHANNELS.SOUND_HEARD, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.SOUND_HEARD, listener);
+  },
+  onComputerSoundEnded: (cb) => {
+    const listener = (_: unknown, problem: string) => cb(problem);
+    ipcRenderer.on(CHANNELS.SOUND_ENDED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.SOUND_ENDED, listener);
+  },
   network: (request) => ipcRenderer.invoke(CHANNELS.NETWORK_ASK, request),
   openService: (deviceId, index) => ipcRenderer.invoke(CHANNELS.NETWORK_OPEN, deviceId, index),
   onNetworkChanged: (cb) => {

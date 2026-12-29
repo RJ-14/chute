@@ -1,6 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { execFile } from 'node:child_process';
+import os from 'node:os';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   app,
@@ -52,6 +53,10 @@ import { MemberInput } from '../shared/people';
 import { Profiles } from './voice/profiles';
 import { VoiceService, Voices } from './voice/service';
 import { WakeProcess, WakeService } from './voice/wake';
+import { canHearComputer, ComputerSound } from './voice/computerSound';
+import { translate } from './ai/translate';
+import { resolveNativeAsset } from './os/nativeAssets';
+import { documentTitle, Follow } from '../shared/follow';
 import { VoiceRequest } from '../shared/voice';
 import { Person, PERSON_KEYS } from '../shared/person';
 import type { Confirmation } from './identity/serve';
@@ -98,6 +103,9 @@ let osDriver: OSDriver;
 let people: People;
 let voices: VoiceService;
 let wake: WakeService;
+let computerSound: ComputerSound | undefined;
+/** The transcript that was saved last: the only file the page can have opened by itself. */
+let lastFollow: string | undefined;
 let ruleBook: RuleBook;
 let shield: Shield;
 let automations: AutomationService;
@@ -342,6 +350,9 @@ function createHudWindow(): void {
   });
 
   hudWindow.setAlwaysOnTop(true, HUD_LEVEL);
+  // A page that is gone cannot stop it, and the computer would stay softer.
+  hudWindow.webContents.on('did-start-loading', () => computerSound?.stop());
+  hudWindow.webContents.on('render-process-gone', () => computerSound?.stop());
 
   if (appIcon) {
     hudWindow.setIcon(appIcon);
@@ -834,6 +845,38 @@ function registerIpcHandlers(): void {
   ipcMain.on(IPC_CHANNELS.WAKE_HEAR, (ev, samples: unknown) => {
     if (ev.sender === hudWindow?.webContents) wake.hear(samples);
   });
+  ipcMain.handle(IPC_CHANNELS.FOLLOW_TRANSLATE, (ev, said: { text: string; to: string; before?: string }) => {
+    onlyHud(ev);
+    const { autoFailover, activeProvider } = store.getSettings();
+    return translate((system, prompt) => providers.askJson(system, prompt, autoFailover, activeProvider), { text: String(said?.text ?? ''), to: String(said?.to ?? 'en'), before: said?.before && String(said.before) });
+  });
+  ipcMain.handle(IPC_CHANNELS.FOLLOW_SAVE, async (ev, what: Pick<Follow, 'mode' | 'startedAt'>, content: string) => {
+    onlyHud(ev);
+    if (typeof content !== 'string' || content.length > 5_000_000 || !Number.isFinite(what?.startedAt)) return { error: 'This cannot be saved.' };
+    const file = path.join(app.getPath('documents'), 'Chute', documentTitle(what.mode, what.startedAt));
+    try {
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(file, content, { encoding: 'utf8', mode: 0o600 });
+      lastFollow = file;
+      return { path: file };
+    } catch (err) {
+      return { error: `The text could not be saved. ${err instanceof Error ? err.message : ''}`.trim() };
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.FOLLOW_OPEN, async (ev) => {
+    onlyHud(ev);
+    if (lastFollow) await shell.openPath(lastFollow);
+  });
+  ipcMain.handle(IPC_CHANNELS.SOUND_CAN, () => computerSound !== undefined);
+  ipcMain.handle(IPC_CHANNELS.SOUND_START, (ev, volume: number) => {
+    onlyHud(ev);
+    computerSound?.start(volume);
+    return computerSound !== undefined;
+  });
+  ipcMain.handle(IPC_CHANNELS.SOUND_STOP, (ev) => (onlyHud(ev), computerSound?.stop()));
+  ipcMain.on(IPC_CHANNELS.SOUND_VOLUME, (ev, volume: number) => {
+    if (ev.sender === hudWindow?.webContents) computerSound?.volume(Number(volume));
+  });
   ipcMain.handle(IPC_CHANNELS.WAKE_SHOW, (ev, on: boolean) => {
     onlyHud(ev);
     if (!hudWindow) return false;
@@ -1141,6 +1184,15 @@ async function bootstrap(): Promise<void> {
     woke: () => hudWindow?.webContents.send(IPC_CHANNELS.WAKE_WOKE),
     changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.WAKE_CHANGED, state),
   });
+  const soundPart = resolveNativeAsset('bin/chute-mac-sound');
+  if (canHearComputer(process.platform, os.release()) && fs.existsSync(soundPart)) {
+    computerSound = new ComputerSound({
+      spawn: (own) => spawn(soundPart, [own], { stdio: ['pipe', 'pipe', 'pipe'] }),
+      own: () => app.getAppMetrics().map((m) => m.pid),
+      heard: (sound) => hudWindow?.webContents.send(IPC_CHANNELS.SOUND_HEARD, sound),
+      ended: (problem) => hudWindow?.webContents.send(IPC_CHANNELS.SOUND_ENDED, problem),
+    });
+  }
   powerMonitor.on('lock-screen', () => wake.away({ locked: true }));
   powerMonitor.on('unlock-screen', () => wake.away({ locked: false }));
   powerMonitor.on('suspend', () => wake.away({ asleep: true }));
@@ -1525,6 +1577,7 @@ app.on('will-quit', (event) => {
   network?.end();
   voices?.stop();
   wake?.stop();
+  computerSound?.stop();
   if (identities?.state.status === 'open') {
     // A copied password still has to be cleared; then this comes round again.
     event.preventDefault();

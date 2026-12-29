@@ -219,7 +219,7 @@ const MAX_TURN_MS = 60_000;
 /** After somebody else was taken for the user twice, Chute talks on until the right voice has said this much. */
 const SURE_MS = 1000;
 
-async function toBase64(blob: Blob): Promise<string> {
+export async function toBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

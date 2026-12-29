@@ -702,6 +702,13 @@ export interface AppSettings extends MicSettings {
   wakeWordPaused: boolean;
   /** The microphone while it waits: "auto", or the name of one. */
   wakeMicrophone: string;
+  /** The language Chute translates into, when it is not named. */
+  translateTo: string;
+  /** Chute speaks its translations. */
+  translateAloud: boolean;
+  /** The mixer: how loud the computer plays on while Chute speaks a translation, and how loud that translation is. From 0 to 1. */
+  mixOriginal: number;
+  mixTranslation: number;
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;

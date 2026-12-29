@@ -51,6 +51,7 @@ import { NetworkRequest, NetworkState } from '../../shared/network';
 import { Member, MemberInput, nameOf, OWNER, PeopleState, speechOf, UNKNOWN } from '../../shared/people';
 import { VoiceState } from '../../shared/voice';
 import type { WakeState } from '../../shared/wake';
+import type { Follow } from '../../shared/follow';
 import { GodMode, LEVELS, PermissionInput, PermissionRule } from '../../shared/permissions';
 import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
 import { acts, AutomationState, AutomationView, Card, CHECK_FIRST, Draft, inSentence, JournalEntry, Proposal, triggerText } from '../../shared/automation';
@@ -196,6 +197,8 @@ interface ChuteUIState {
   wakeStatus: 'off' | 'waiting' | 'no-microphone';
   /** Words that were heard after waking up, without the name in them. They wait in the bar. */
   offered: string | null;
+  /** Writing along or translating, now or just ended. */
+  follow: Follow | null;
   applyWake: (state: WakeState) => void;
   settleDoubt: (mine: boolean) => void;
   deleteMemory: (id: string) => Promise<void>;
@@ -327,6 +330,10 @@ const FALLBACK_SETTINGS: AppSettings = {
   wakeWord: false,
   wakeWordPaused: false,
   wakeMicrophone: 'auto',
+  translateTo: 'en',
+  translateAloud: false,
+  mixOriginal: 0.25,
+  mixTranslation: 1,
   ...MIC_DEFAULTS,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
@@ -484,6 +491,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   wake: { away: false },
   wakeStatus: 'off',
   offered: null,
+  follow: null,
   voices: { on: false, canKeep: true, model: 'none', separator: 'none', profiles: {} },
   updateState: null,
   systemStatus: null,
@@ -1175,6 +1183,10 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   applyIntent: async (intent, who) => {
     const before = get();
     if (intent.kind === 'open') before.openAt(intent.panel, intent.path);
+    if (intent.kind === 'follow') {
+      if (before.expandedPanel !== 'none') set({ expandedPanel: 'none' });
+      await (await import('../hud/following')).obey(intent.command);
+    }
     if (intent.kind === 'tour') {
       set({ run: null, notice: null, expandedPanel: 'none' });
       await before.updateSettings({ tour: 'new' });

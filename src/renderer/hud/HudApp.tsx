@@ -10,6 +10,8 @@ import { AskLater, useAskLater } from './AskLater';
 import { AutomationCard } from './AutomationCard';
 import { DoubtCard } from './DoubtCard';
 import { EventCard, firstCard } from './EventCard';
+import { FollowCard } from './FollowCard';
+import { stopFollowing } from './following';
 import { NoticeCard } from './NoticeCard';
 import { SignInCard } from './SignInCard';
 import { Tour } from './Tour';
@@ -26,7 +28,7 @@ export const HudApp: React.FC = () => {
   const {
     settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice, cards: said, proposals,
     hydrate, setHudLevel, setExpandedPanel, answerQuestion, interrupt,
-    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god, applyPeople, applyVoices, applyWake, doubt, offered, wake, wakeStatus,
+    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god, applyPeople, applyVoices, applyWake, doubt, offered, wake, wakeStatus, follow,
   } = useChuteStore();
   const [input, setInput] = useState('');
   const [showSteps, setShowSteps] = useState(false);
@@ -37,6 +39,7 @@ export const HudApp: React.FC = () => {
   const panelKeys = useRef<PanelKeys>({});
   const [enterLabel, setEnterLabel] = useState<string | null>(null);
 
+  const following = Boolean(follow && !follow.endedAt);
   const isOrb = morph === 'orb' || morph === 'opening';
   const busy = status === 'thinking' || status === 'acting';
   const edge = settings.barPosition?.edge ?? 'top';
@@ -141,6 +144,7 @@ export const HudApp: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (isListeningVoice) cancelVoice();
+      else if (following && !busy) stopFollowing();
       else if (busy) void interrupt();
       else if (pendingQuestion || expandedPanel === 'none') return;
       else if (input) setInput('');
@@ -148,7 +152,7 @@ export const HudApp: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, input, isListeningVoice, pendingQuestion, expandedPanel, interrupt, cancelVoice, setExpandedPanel]);
+  }, [busy, following, input, isListeningVoice, pendingQuestion, expandedPanel, interrupt, cancelVoice, setExpandedPanel]);
 
   const edit = useCallback(
     (prompt: string) => {
@@ -176,6 +180,7 @@ export const HudApp: React.FC = () => {
   const cards = (
     <div key="cards" className="chute-cards">
       <DoubtCard />
+      <FollowCard />
       {event && <EventCard key={event.id} card={event} more={said.length - 1} />}
       {proposal && !event && <AutomationCard key={proposal.id} proposal={proposal} />}
       {notice && !busy && !proposal && <NoticeCard {...notice} />}
@@ -200,7 +205,7 @@ export const HudApp: React.FC = () => {
         <ChuteOrb
           status={status}
           style={settings.orbStyle || 'chute-pilot'}
-          isListeningVoice={isListeningVoice}
+          isListeningVoice={isListeningVoice || following}
           hasQuestion={Boolean(pendingQuestion)}
           dryRun={settings.dryRun}
           god={Boolean(god)}

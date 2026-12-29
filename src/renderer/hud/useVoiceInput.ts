@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isOwnVoice, isStopPhrase } from '../../shared/speech';
+import { cleanTranscript, isOwnVoice, isStopPhrase } from '../../shared/speech';
 import { afterWake } from '../../shared/wake';
 import { useChuteStore } from '../store/useChuteStore';
 import { mayAnswer, nameOf, OWNER, speechOf, UNKNOWN } from '../../shared/people';
@@ -8,6 +8,8 @@ import { Recognition } from '../audio/recognizer';
 import { AudioClipRecorder, Heard, playVoiceChime, VoiceCaptureResult, voiceFloor, VoiceBargeInMonitor } from '../audio/voicePipeline';
 import { OwnVoice } from '../audio/ownVoice';
 import { useWakeWord } from './useWakeWord';
+import { commandFor } from '../../shared/commands';
+import { obey, phraseNames, stopFollowing } from './following';
 import { holdSpeech, onOwnVoice, playingLevel, releaseSpeech, speechText, stopSpeechPlayback } from '../audio/ttsPlayer';
 
 const isBusy = (status: string) => status === 'thinking' || status === 'acting' || status === 'question';
@@ -37,6 +39,8 @@ function bringUp(): (keep: boolean) => void {
 
 export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => void } {
   const { settings, status, isSpeaking, isListeningVoice, pendingQuestion } = useChuteStore();
+  /** Chute writes along or translates. From a microphone, that has it. */
+  const following = useChuteStore((s) => (s.follow && !s.follow.endedAt ? s.follow.source : undefined));
   // A ref, not state: two events in the same frame must not open two microphones.
   const recorderRef = useRef<AudioClipRecorder | null>(null);
   const monitorRef = useRef<VoiceBargeInMonitor | null>(null);
@@ -64,9 +68,14 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     });
   }, []);
 
-  const deliver = useCallback(async (text: string, who?: string) => {
+  /** `named`: it began with Chute's name, which is no longer in the text. */
+  const deliver = useCallback(async (text: string, who?: string, named = false) => {
     const s = useChuteStore.getState();
-    if (isStopPhrase(text)) {
+    const command = commandFor(text, phraseNames(), named);
+    // While a question waits, only stopping goes before the answer.
+    if (command && (!s.pendingQuestion || command.do === 'stop' || command.do === 'stopListening')) {
+      await obey(command, who);
+    } else if (isStopPhrase(text)) {
       if (isBusy(s.status)) await s.interrupt();
     } else if (s.pendingQuestion?.signIn) {
       // Saying yes to a sign-in, or a password, is not for a microphone.
@@ -166,8 +175,9 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       caption(null);
       return;
     }
+    const named = Boolean(result.text) && command(result.text) !== undefined;
     if (result.text) {
-      result.text = bare(result.text);
+      result.text = cleanTranscript(bare(result.text));
       // Only the waking words.
       if (!result.text) result.outcome = 'silent';
     }
@@ -206,12 +216,12 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     setTimeout(() => {
       if (useChuteStore.getState().voiceTranscript === words) setVoice({ voiceTranscript: null });
     }, 6000);
-    await deliver(result.text, result.who);
+    await deliver(result.text, result.who, named);
   }, [deliver, recognition]);
 
   const woke = useCallback((heard: Heard) => void listen({ ...heard, recognition: recognition() }), [listen, recognition]);
   // Talked over, the other monitor has the microphone.
-  useWakeWord({ free: !isListeningVoice && !inTurn && !(isSpeaking && settings.voiceBargeIn), woke });
+  useWakeWord({ free: !isListeningVoice && !inTurn && following !== 'microphone' && !(isSpeaking && settings.voiceBargeIn && !following), woke });
 
   /** The button "That was me", or its opposite. */
   const doubt = useChuteStore((s) => s.doubt);
@@ -243,17 +253,18 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
   }, [isSpeaking]);
 
   const toggleVoice = useCallback(() => {
+    if (following === 'microphone') return stopFollowing();
     // A second press means "I am done talking", not "forget it"; Esc does that.
     if (recorderRef.current) recorderRef.current.stop();
     else void listen();
-  }, [listen]);
+  }, [listen, following]);
 
   const cancelVoice = useCallback(() => recorderRef.current?.cancel(), []);
 
   // Talking over Chute's voice interrupts the voice. During silent work the microphone stays closed: any
   // noise in the room used to abort the run there.
   useEffect(() => {
-    if (!settings.voiceBargeIn || !isSpeaking || isListeningVoice || inTurn) return undefined;
+    if (!settings.voiceBargeIn || !isSpeaking || isListeningVoice || inTurn || following) return undefined;
     const monitor = new VoiceBargeInMonitor();
     monitorRef.current = monitor;
     void monitor.start({
@@ -265,13 +276,13 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       onBargeIn: (heard) => void listen(heard),
     });
     return () => monitor.stop();
-  }, [settings.voiceBargeIn, settings.voiceVadSensitivity, isSpeaking, isListeningVoice, inTurn, listen, recognition]);
+  }, [settings.voiceBargeIn, settings.voiceVadSensitivity, isSpeaking, isListeningVoice, inTurn, following, listen, recognition]);
 
   // Hands-free conversation: listen again once Chute has finished its answer.
   useEffect(() => {
     const finished = wasSpeakingRef.current && !isSpeaking;
     wasSpeakingRef.current = isSpeaking;
-    if (!finished || !settings.voiceConversationMode || isBusy(status) || pendingQuestion) return undefined;
+    if (!finished || !settings.voiceConversationMode || isBusy(status) || pendingQuestion || following) return undefined;
     const timer = setTimeout(() => void listen(), 280);
     return () => clearTimeout(timer);
     // Only the end of speech starts a new turn.

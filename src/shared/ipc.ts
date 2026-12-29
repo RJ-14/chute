@@ -51,6 +51,7 @@ import { MemberInput, PeopleState } from './people';
 import { AppRule, RuleInput, RuleSuggestion } from './rules';
 import { VoiceHeard, VoiceReply, VoiceRequest, VoiceState } from './voice';
 import type { WakeState } from './wake';
+import type { Follow } from './follow';
 
 export const IPC_CHANNELS = {
   SESSION_SEND: 'chute:session:send',
@@ -74,6 +75,15 @@ export const IPC_CHANNELS = {
   WAKE_WOKE: 'chute:wake:woke',
   WAKE_CHANGED: 'chute:wake:changed',
   WAKE_SHOW: 'chute:wake:show',
+  FOLLOW_TRANSLATE: 'chute:follow:translate',
+  FOLLOW_SAVE: 'chute:follow:save',
+  FOLLOW_OPEN: 'chute:follow:open',
+  SOUND_CAN: 'chute:sound:can',
+  SOUND_START: 'chute:sound:start',
+  SOUND_STOP: 'chute:sound:stop',
+  SOUND_VOLUME: 'chute:sound:volume',
+  SOUND_HEARD: 'chute:sound:heard',
+  SOUND_ENDED: 'chute:sound:ended',
   NETWORK_ASK: 'chute:network:ask',
   NETWORK_OPEN: 'chute:network:open',
   NETWORK_CHANGED: 'chute:network:changed',
@@ -273,6 +283,20 @@ export interface ChuteBridgeAPI {
   onWakeChanged: (callback: (state: WakeState) => void) => () => void;
   /** Bring the bar in view without taking the keyboard, or put it away again. Tells whether it was hidden. */
   wakeShow: (on: boolean) => Promise<boolean>;
+  /** One stretch of speech in another language. */
+  translate: (said: { text: string; to: string; before?: string }) => Promise<{ ok: boolean; text: string; same?: boolean; error?: string }>;
+  /** Writes the text of a transcript or translation to its document, over what it had before. Gives back where that is. */
+  saveFollow: (what: Pick<Follow, 'mode' | 'startedAt'>, content: string) => Promise<{ path?: string; error?: string }>;
+  /** Opens the document that was saved last. */
+  openFollow: () => Promise<void>;
+  /** Whether Chute can hear the sound of this computer here. */
+  computerSound: () => Promise<boolean>;
+  /** `volume`: of the original, from 0 to 1. */
+  startComputerSound: (volume: number) => Promise<boolean>;
+  stopComputerSound: () => Promise<void>;
+  setOriginalVolume: (volume: number) => void;
+  onComputerSound: (callback: (sound: Float32Array) => void) => () => void;
+  onComputerSoundEnded: (callback: (problem: string) => void) => () => void;
   network: (request: NetworkRequest) => Promise<NetworkState>;
   /** Opens the page or shared folder of a service. */
   openService: (deviceId: string, index: number) => Promise<void>;
