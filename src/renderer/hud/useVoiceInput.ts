@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isOwnVoice, isStopPhrase } from '../../shared/speech';
+import { afterWake } from '../../shared/wake';
 import { useChuteStore } from '../store/useChuteStore';
 import { mayAnswer, nameOf, OWNER, speechOf, UNKNOWN } from '../../shared/people';
 import { recognizes } from '../../shared/voice';
 import { Recognition } from '../audio/recognizer';
 import { AudioClipRecorder, Heard, playVoiceChime, VoiceCaptureResult, voiceFloor, VoiceBargeInMonitor } from '../audio/voicePipeline';
 import { OwnVoice } from '../audio/ownVoice';
+import { useWakeWord } from './useWakeWord';
 import { holdSpeech, onOwnVoice, playingLevel, releaseSpeech, speechText, stopSpeechPlayback } from '../audio/ttsPlayer';
 
 const isBusy = (status: string) => status === 'thinking' || status === 'acting' || status === 'question';
@@ -18,6 +20,20 @@ const OTHER_SHOWN_MS = 2500;
 const OTHERS_MS = 60_000;
 /** After this many times Chute's voice is no longer paused before it is sure who talks. */
 const FALSE_PAUSES = 2;
+
+/** Brings the bar in view for somebody who called Chute. Gives back how to put it away, when nothing came of it. */
+function bringUp(): (keep: boolean) => void {
+  const { settings, setHudLevel } = useChuteStore.getState();
+  const before = settings.hudLevel;
+  const orb = before === 'edge-pill';
+  const hidden = Promise.resolve(window.chute?.wakeShow?.(true)).catch(() => false);
+  if (orb) void setHudLevel('full');
+  return (keep) => {
+    if (keep) return;
+    if (orb) void setHudLevel(before);
+    void hidden.then((was) => was && window.chute?.wakeShow(false));
+  };
+}
 
 export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => void } {
   const { settings, status, isSpeaking, isListeningVoice, pendingQuestion } = useChuteStore();
@@ -71,10 +87,17 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     }
     const recorder = new AudioClipRecorder();
     recorderRef.current = recorder;
+    /** Somebody talked over Chute. Woken by its name is as good as the button. */
+    const over = heard && !heard.woken ? heard : undefined;
+    const { wake } = useChuteStore.getState();
+    // Whoever is used to saying it also says it where it is not needed.
+    const command = (text: string) => (useChuteStore.getState().settings.wakeWord && wake.phrase ? afterWake(text, wake.phrase) : undefined);
+    const bare = (text: string) => command(text) ?? text;
+    const putAway = heard?.woken ? bringUp() : undefined;
     setInTurn(true);
     const { settings: cfg, setVoice, setListeningVoice, members, byHand } = useChuteStore.getState();
     // Taken for the user twice already: Chute talks on, and nothing shows, until it is sure.
-    let waiting = Boolean(heard?.recognition) && pausesRef.current >= FALSE_PAUSES;
+    let waiting = Boolean(over?.recognition) && pausesRef.current >= FALSE_PAUSES;
     const languageOf = (who?: string) => speechOf(cfg, members, who).voiceLanguage;
     // Most often the same person goes on.
     const expected = lastRef.current?.who ?? byHand ?? OWNER;
@@ -84,8 +107,8 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     };
 
     // Talked over, Chute only pauses until it is sure that it was not its own voice.
-    if (!heard) stopSpeechPlayback();
-    const mine = (text: string) => Boolean(heard) && isOwnVoice(text, speechText());
+    if (!over) stopSpeechPlayback();
+    const mine = (text: string) => Boolean(over) && isOwnVoice(text, speechText());
     const show = () => {
       waiting = false;
       holdSpeech();
@@ -94,7 +117,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     };
     if (!waiting) show();
     // Nobody needs to hear that Chute listens while they are talking to it.
-    if (cfg.voiceChimesEnabled && !heard) playVoiceChime('listen');
+    if (cfg.voiceChimesEnabled && !over) playVoiceChime('listen');
 
     const result = await recorder.recordAndTranscribe({
       mic: cfg,
@@ -102,7 +125,8 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       recognition: heard ? undefined : recognition(),
       language: languageOf(expected) ?? 'en-US',
       languageOf,
-      canStop: () => Boolean(heard) || isBusy(useChuteStore.getState().status),
+      bare,
+      canStop: () => Boolean(over) || isBusy(useChuteStore.getState().status),
       onSure: () => waiting && show(),
       silenceMs: cfg.voiceSilenceMs ?? 1300,
       vadThreshold: voiceFloor(cfg.voiceVadSensitivity),
@@ -111,20 +135,20 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       onLevel: (rms) => !waiting && setVoice({ voiceLevel: Math.min(1, rms * 8) }),
       onPartial: (text) => {
         if (mine(text) || waiting) return;
-        setVoice({ voiceTranscript: { text, final: false } });
-        caption(text, 'Listening');
+        setVoice({ voiceTranscript: { text: bare(text), final: false } });
+        caption(bare(text), 'Listening');
       },
       onStopped: () => setListeningVoice(false),
     }).catch((err: unknown): VoiceCaptureResult => ({ outcome: 'failed', text: '', error: err instanceof Error ? err.message : String(err) }));
     recorderRef.current = null;
-    const wasMe = heard && (result.outcome === 'silent' || (result.outcome === 'spoken' && !result.wentOn && mine(result.text)) || (result.outcome === 'doubt' && mine(result.text)));
+    const wasMe = over && (result.outcome === 'silent' || (result.outcome === 'spoken' && !result.wentOn && mine(result.text)) || (result.outcome === 'doubt' && mine(result.text)));
     const other = result.outcome === 'other';
     if (other || result.others) othersRef.current = Date.now();
-    if (other && heard) pausesRef.current++;
+    if (other && over) pausesRef.current++;
     if (result.sure && result.who) lastRef.current = { who: result.who, at: Date.now() };
-    if (wasMe) ownVoiceRef.current.wasMe(heard.echo);
+    if (wasMe) ownVoiceRef.current.wasMe(over.echo);
     // Somebody Chute does not listen to: it goes on where it was.
-    else if (heard && !other && result.outcome !== 'failed') {
+    else if (over && !other && result.outcome !== 'failed') {
       // Stopped by the user, so it is no end after which Chute listens again.
       wasSpeakingRef.current = false;
       stopSpeechPlayback();
@@ -133,6 +157,21 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     setInTurn(false);
     releaseSpeech();
     setVoice({ voiceLevel: 0 });
+
+    if (heard?.woken && result.text && command(result.text) === undefined) {
+      // It sounded like the waking words and was not. In doubt about the voice as well, it was hardly the user.
+      const offered = result.outcome === 'spoken' ? result.text : null;
+      setVoice({ voiceTranscript: null, offered });
+      putAway?.(offered !== null);
+      caption(null);
+      return;
+    }
+    if (result.text) {
+      result.text = bare(result.text);
+      // Only the waking words.
+      if (!result.text) result.outcome = 'silent';
+    }
+    putAway?.(['spoken', 'doubt', 'failed'].includes(result.outcome));
 
     if (other) {
       setVoice({ voiceTranscript: null, otherVoice: true });
@@ -169,6 +208,10 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     }, 6000);
     await deliver(result.text, result.who);
   }, [deliver, recognition]);
+
+  const woke = useCallback((heard: Heard) => void listen({ ...heard, recognition: recognition() }), [listen, recognition]);
+  // Talked over, the other monitor has the microphone.
+  useWakeWord({ free: !isListeningVoice && !inTurn && !(isSpeaking && settings.voiceBargeIn), woke });
 
   /** The button "That was me", or its opposite. */
   const doubt = useChuteStore((s) => s.doubt);

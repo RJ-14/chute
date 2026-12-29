@@ -166,6 +166,7 @@ The settings read like text. Underlined words can be changed. Type in the bar to
 | Knows its own voice | Does not take its own voice from the loudspeaker for yours | 0.7.0 | `src/renderer/audio/ownVoice.ts` |
 | Microphone filters | Seven of them, for a noisy room, a soft voice, or only what is close by. Each microphone remembers its own | 0.8.0 | `src/shared/micFilters.ts` |
 | Your own microphone filter | Sliders in plain words, and *Hear the difference* before you choose | 0.8.0 | `src/renderer/panels/MicFilterPanel.tsx` |
+| Wakes up by its name | Say "Hey Chute" from across the room, and what you want right after it. Only in a copy of Chute that has the model for it | 0.8.0 | `src/renderer/audio/wakeWord.ts` |
 | Recognizes your voice | Read six sentences, and it follows only you, also with a television on | 0.8.0 | `src/main/voice/engine.ts` |
 | Learns your voice while you talk | Gets better at it from longer sentences it is sure about. It keeps no sound of them | 0.8.0 | `src/main/voice/learning.ts` |
 | Takes your voice out of others | For people or a television talking through you | 0.8.0 | `src/main/voice/separate.ts` |
@@ -294,6 +295,9 @@ The first column is the name in the code (`AppSettings` in `src/shared/types.ts`
 | `voiceVadSensitivity` | Microphone sensitivity | in between | To *Also a soft voice*: hears more, also what is not for it. To *Only a loud voice*: you have to speak up |
 | `voiceSilenceMs` | Pause before sending | 1.3 seconds | Shorter: quicker answers, but it cuts you off when you think. Longer: room to think |
 | `voiceConversationMode` | Keep the conversation going | off | On: the microphone opens after each answer. In a room with others, turn on voice recognition too |
+| `wakeWord` | Wake up when you say "Hey Chute" | off | On: the microphone is open all the time, and your system shows that. The sound stays on this computer until Chute hears the words. After a false alarm, what is said next goes to your speech engine too. Not there in a copy of Chute without the model |
+| `wakeWordPaused` | Pause this for now | off | On: the microphone is closed until you resume. Also in the menu of the tray |
+| `wakeMicrophone` | Microphone while it waits | Automatic | Automatic takes another microphone than a wireless headset, for that sounds worse while its microphone is open |
 | `voiceLiveTranscript` | Show what I say | on | Only what you see |
 | `voiceChimesEnabled` | Sounds | on | Off: no sound when it starts and stops listening |
 | `micFilter`, `micFilters`, `ownFilters` | It hears you through | Standard | See [Listening in a noisy place](#listening-in-a-noisy-place). One choice for each microphone |
@@ -437,7 +441,7 @@ Tools: `chute_run_command`, `chute_steer`, `chute_interrupt`, `chute_inspect_ui`
 - Signing in needs X11 on Linux, and has not been tried on many real websites.
 - The vault has not been checked by an outside expert. Keep your logins in another place too.
 - A sent message or a payment cannot be undone.
-- There is no wake word. You open the microphone, or keep the conversation going.
+- "Hey Chute" does not wake a computer that is locked or asleep. Another phrase needs another model.
 - Everybody shares one history: whoever sits at the computer can read what Chute did.
 
 How it is protected, and against what not, is in [SECURITY.md](../SECURITY.md). How it is put together is in [architecture.md](architecture.md).

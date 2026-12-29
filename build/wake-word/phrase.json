@@ -1,0 +1,5 @@
+{
+  "say": "Hey Chute",
+  "names": ["chute", "shoot", "shute", "shoots", "shoes", "chutes", "choot", "chut", "shut", "schoot", "schute", "sjoet", "sjoot", "sjut"],
+  "threshold": 0.5
+}

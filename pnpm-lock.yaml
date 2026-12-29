@@ -11,6 +11,9 @@ importers:
       '@fontsource-variable/geist':
         specifier: ^5.3.1
         version: 5.3.1
+      '@livekit/wakeword':
+        specifier: 2.2.0
+        version: 2.2.0(onnxruntime-node@1.31.1)(onnxruntime-web@1.31.1)
       electron-updater:
         specifier: ^6.8.11
         version: 6.8.11
@@ -215,6 +218,18 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@livekit/wakeword@2.2.0':
+    resolution: {integrity: sha512-/vJ4YT62vpqdiYeWzp7D7f7gvgzZm0Qb07r7Pcmd5RBb+nvwHDMoeB2OE1RdZsc4g1BMzQOfEKK7qDyDw2NMiA==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      onnxruntime-node: ^1.31.1
+      onnxruntime-web: ^1.31.1
+    peerDependenciesMeta:
+      onnxruntime-node:
+        optional: true
+      onnxruntime-web:
+        optional: true
 
   '@malept/cross-spawn-promise@2.0.0':
     resolution: {integrity: sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg==}
@@ -2504,6 +2519,13 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@livekit/wakeword@2.2.0(onnxruntime-node@1.31.1)(onnxruntime-web@1.31.1)':
+    dependencies:
+      onnxruntime-common: 1.31.1
+    optionalDependencies:
+      onnxruntime-node: 1.31.1
+      onnxruntime-web: 1.31.1
 
   '@malept/cross-spawn-promise@2.0.0':
     dependencies:

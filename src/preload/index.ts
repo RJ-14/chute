@@ -10,6 +10,7 @@ import type { NetworkState } from '../shared/network';
 import type { MemberInput, PeopleState } from '../shared/people';
 import type { GodMode } from '../shared/permissions';
 import type { VoiceHeard, VoiceRequest, VoiceState } from '../shared/voice';
+import type { WakeState } from '../shared/wake';
 import type {
   AppSettings,
   ChuteSkill,
@@ -46,6 +47,12 @@ const CHANNELS = {
   VOICES_HEAR: 'chute:voices:hear',
   VOICES_HEARD: 'chute:voices:heard',
   VOICES_CHANGED: 'chute:voices:changed',
+  WAKE_STATE: 'chute:wake:state',
+  WAKE_LISTEN: 'chute:wake:listen',
+  WAKE_HEAR: 'chute:wake:hear',
+  WAKE_WOKE: 'chute:wake:woke',
+  WAKE_CHANGED: 'chute:wake:changed',
+  WAKE_SHOW: 'chute:wake:show',
   NETWORK_ASK: 'chute:network:ask',
   NETWORK_OPEN: 'chute:network:open',
   NETWORK_CHANGED: 'chute:network:changed',
@@ -192,6 +199,20 @@ const api: ChuteBridgeAPI = {
     ipcRenderer.on(CHANNELS.VOICES_CHANGED, listener);
     return () => ipcRenderer.removeListener(CHANNELS.VOICES_CHANGED, listener);
   },
+  wakeState: () => ipcRenderer.invoke(CHANNELS.WAKE_STATE),
+  wakeListen: (on: boolean) => ipcRenderer.invoke(CHANNELS.WAKE_LISTEN, on),
+  hearWake: (samples: Float32Array) => ipcRenderer.send(CHANNELS.WAKE_HEAR, samples),
+  onWoke: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on(CHANNELS.WAKE_WOKE, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.WAKE_WOKE, listener);
+  },
+  onWakeChanged: (cb) => {
+    const listener = (_: unknown, state: WakeState) => cb(state);
+    ipcRenderer.on(CHANNELS.WAKE_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.WAKE_CHANGED, listener);
+  },
+  wakeShow: (on: boolean) => ipcRenderer.invoke(CHANNELS.WAKE_SHOW, on),
   network: (request) => ipcRenderer.invoke(CHANNELS.NETWORK_ASK, request),
   openService: (deviceId, index) => ipcRenderer.invoke(CHANNELS.NETWORK_OPEN, deviceId, index),
   onNetworkChanged: (cb) => {

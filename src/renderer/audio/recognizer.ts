@@ -23,8 +23,12 @@ const WAIT_MS = 300;
 const CHANCE_MS = 2000;
 /** Further behind than this it cannot say whether the user still talks. */
 const BEHIND_MS = 1500;
+/** The end of the waking words can still sound after they were heard; anything longer is something said. */
+const WORD_MS = 200;
 /** The separator hears a bit of what came before, or it can take the first word for part of the room. */
 const BEFORE_WORD_MS = 1000;
+/** Where the sound comes from. What there is already comes at once. Gives back what stops it. */
+export type Source = (hear: (raw: Float32Array, filtered: Float32Array) => void) => Promise<() => void>;
 type Parts = Array<[from: number, to: number]>;
 
 /** Listens to an open microphone together with the model that tells voices apart. */
@@ -42,6 +46,10 @@ export class Recognition {
   private loneEnd?: TurnEnd;
   private asked = false;
   private opened = false;
+  /** Heard before the other side was ready for it. */
+  private early: Float32Array[] = [];
+  /** Up to here it were the waking words. */
+  private wokenAt?: number;
   /** What the speech engine would get, from `keptFrom` ms on. */
   private kept: Float32Array[] = [];
   private keptFrom = 0;
@@ -60,18 +68,20 @@ export class Recognition {
   }
 
   /** Begins at once; what is heard before the model is ready waits for it. */
-  async open(mic: Microphone, trying = false): Promise<void> {
+  async open(mic: Microphone, trying = false, source: Source = (hear) => tap(mic.raw, mic.stream, hear)): Promise<void> {
     const api = window.chute;
     this.off = api?.onVoiceHeard?.((h) => this.heard(h));
     try {
       const [opened, stop] = await Promise.all([
         api!.voices({ do: 'open', turn: this.id, trying }),
-        tap(mic.raw, mic.stream, (raw, filtered) => this.sound(raw, filtered)),
+        source((raw, filtered) => this.sound(raw, filtered)),
       ]);
       this.stopTap = stop;
       if (this.closed) return this.close();
       if (!opened.ok) this.broken = true;
       this.opened = opened.ok;
+      if (opened.ok) for (const raw of this.early) window.chute?.hearVoice(this.id, raw);
+      this.early = [];
       this.separate();
     } catch {
       this.broken = true;
@@ -80,7 +90,8 @@ export class Recognition {
 
   private sound(raw: Float32Array, filtered: Float32Array): void {
     if (this.closed) return;
-    window.chute?.hearVoice(this.id, raw);
+    if (this.opened) window.chute?.hearVoice(this.id, raw);
+    else this.early.push(raw);
     this.kept.push(filtered);
     this.sent += raw.length / PER_MS;
     while (!this.started && this.sent - this.keptFrom > BEFORE_MS) this.keptFrom += this.kept.shift()!.length / PER_MS;
@@ -115,9 +126,11 @@ export class Recognition {
   }
 
   /** Somebody starts talking about now: what was said before is not part of it. */
-  begin(): void {
+  begin(woken = false): void {
     this.started = true;
-    this.from = Math.max(0, this.sent - 600);
+    // The waking words are part of it: they help to say whose voice it is. As a command they say nothing.
+    if (woken) this.wokenAt = this.sent;
+    this.from = woken ? 0 : Math.max(0, this.sent - 600);
     const pieces = this.turn.since(this.from);
     this.turn = this.fresh();
     this.turn.take(pieces);
@@ -142,6 +155,11 @@ export class Recognition {
     if (words.length === 0) return undefined;
     // The time since the last word from the model counts too; what it has not heard yet comes within a moment.
     return (alone ?? this.turn).at - Math.max(...words) + Math.min(FRESH_MS, Date.now() - this.tookAt);
+  }
+  /** Something was said after the waking words. */
+  get wentOn(): boolean {
+    const last = Math.max(this.turn.lastMine ?? 0, this.lone?.lastMine ?? 0);
+    return this.wokenAt === undefined || last > this.wokenAt + WORD_MS;
   }
   get sureMs(): number {
     return Math.max(this.turn.sureMs, this.lone?.sureMs ?? 0);

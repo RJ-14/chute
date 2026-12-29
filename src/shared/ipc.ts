@@ -50,6 +50,7 @@ import { GodMode, PermissionInput, PermissionRule, PermissionsView } from './per
 import { MemberInput, PeopleState } from './people';
 import { AppRule, RuleInput, RuleSuggestion } from './rules';
 import { VoiceHeard, VoiceReply, VoiceRequest, VoiceState } from './voice';
+import type { WakeState } from './wake';
 
 export const IPC_CHANNELS = {
   SESSION_SEND: 'chute:session:send',
@@ -67,6 +68,12 @@ export const IPC_CHANNELS = {
   VOICES_HEAR: 'chute:voices:hear',
   VOICES_HEARD: 'chute:voices:heard',
   VOICES_CHANGED: 'chute:voices:changed',
+  WAKE_STATE: 'chute:wake:state',
+  WAKE_LISTEN: 'chute:wake:listen',
+  WAKE_HEAR: 'chute:wake:hear',
+  WAKE_WOKE: 'chute:wake:woke',
+  WAKE_CHANGED: 'chute:wake:changed',
+  WAKE_SHOW: 'chute:wake:show',
   NETWORK_ASK: 'chute:network:ask',
   NETWORK_OPEN: 'chute:network:open',
   NETWORK_CHANGED: 'chute:network:changed',
@@ -257,6 +264,15 @@ export interface ChuteBridgeAPI {
   hearVoice: (turn: string, samples: Float32Array) => void;
   onVoiceHeard: (callback: (heard: VoiceHeard) => void) => () => void;
   onVoicesChanged: (callback: (state: VoiceState) => void) => () => void;
+  wakeState: () => Promise<WakeState>;
+  /** Start or stop waiting for the waking words. False: not possible now. */
+  wakeListen: (on: boolean) => Promise<boolean>;
+  /** The sound of the microphone, at 16 kHz. It stays on this computer. */
+  hearWake: (samples: Float32Array) => void;
+  onWoke: (callback: () => void) => () => void;
+  onWakeChanged: (callback: (state: WakeState) => void) => () => void;
+  /** Bring the bar in view without taking the keyboard, or put it away again. Tells whether it was hidden. */
+  wakeShow: (on: boolean) => Promise<boolean>;
   network: (request: NetworkRequest) => Promise<NetworkState>;
   /** Opens the page or shared folder of a service. */
   openService: (deviceId: string, index: number) => Promise<void>;

@@ -28,6 +28,8 @@ interface ChuteOrbProps {
   dryRun?: boolean;
   /** Chute asks nothing at the moment. */
   god?: boolean;
+  /** The microphone is open and Chute waits for these words. */
+  waitsFor?: string;
   preview?: boolean;
   /** What a click does. */
   hint?: string;
@@ -106,13 +108,15 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
   hasQuestion,
   dryRun,
   god,
+  waitsFor,
   preview = false,
   hint = 'Open Chute',
   onClick,
 }) => {
   const uid = useId().replace(/:/g, '');
   const state = resolveOrbState(status, isListeningVoice, hasQuestion);
-  const meta = STATE_META[state];
+  const asleep = state === 'idle' && Boolean(waitsFor);
+  const meta = asleep ? { ...STATE_META.idle, label: `Asleep. Say “${waitsFor}”.` } : STATE_META[state];
   // Moving without end costs a third of a processor core, all day. At rest it only moves under the pointer.
   const rest = state === 'idle' ? '' : undefined;
   const floatCls = state === 'question' ? 'chute-orb-bounce' : 'chute-orb-float';
@@ -615,6 +619,7 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
       data-rest={rest}
       type="button"
       onClick={onClick}
+      data-asleep={asleep || undefined}
       title={`${meta.label} ${hint}`}
       aria-label={`Chute Orb (${meta.label}): ${hint}`}
       className="no-drag group relative w-[86px] h-[86px] flex items-center justify-center focus-visible:outline-2 focus-visible:outline-sky-300 rounded-full cursor-pointer select-none"
@@ -631,7 +636,13 @@ export const ChuteOrb: React.FC<ChuteOrbProps> = ({
         className={`w-[80px] h-[80px] transition-transform duration-300 group-hover:scale-105 ${floatCls}`}
         style={{ filter: `drop-shadow(0 8px 18px ${meta.glow})` }}
       >
-        {renderSvgBody()}
+        {asleep ? <g opacity="0.55">{renderSvgBody()}</g> : renderSvgBody()}
+        {asleep && (
+          <g fill="none" stroke="#e2e8f0" strokeLinecap="round" strokeLinejoin="round" strokeWidth="4">
+            <path d="M68 24h11l-11 13h11" />
+            <path d="M84 10h7l-7 8h7" strokeWidth="3" />
+          </g>
+        )}
         {state !== 'question' && (
           <circle
             cx="80"

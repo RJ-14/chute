@@ -696,6 +696,12 @@ export interface AppSettings extends MicSettings {
   voiceLearning: boolean;
   /** Take the voice of somebody Chute listens to out of others that talk through it. */
   voiceSeparation: boolean;
+  /** Chute wakes up when it hears its name. Off: the microphone stays closed until it is needed. */
+  wakeWord: boolean;
+  /** Waiting for the name is paused. */
+  wakeWordPaused: boolean;
+  /** The microphone while it waits: "auto", or the name of one. */
+  wakeMicrophone: string;
   targetFps: number;
   globalHotkey: string;
   modeCycleHotkey: string;
