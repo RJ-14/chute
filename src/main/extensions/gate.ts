@@ -46,7 +46,7 @@ const OVER = new Set<SessionStatus>(['interrupted', 'error', 'idle']);
 const LASTING = [ALWAYS, ALWAYS_HERE, NEVER];
 
 /** A sentence the extension may show. Anything else that goes wrong stays inside. */
-class Refused extends Error {}
+export class Refused extends Error {}
 
 type Check = (value: unknown) => boolean;
 const text = (max: number): Check => (v) => typeof v === 'string' && v.trim() !== '' && v.length <= max;

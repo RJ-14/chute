@@ -82,3 +82,18 @@ export interface ExtensionState {
   paused: boolean;
   previewOnly: boolean;
 }
+
+/** What Chute's own settings show about it. */
+export interface ExtensionInfo {
+  name: string;
+  version: string;
+  on: boolean;
+  settingsPage: boolean;
+  devices: Device[];
+  session: string | null;
+  /** Why it is not running, as a sentence. */
+  problem?: string;
+}
+
+/** What the small window of Chute itself shows. `keys`: only when no other program has them. */
+export type BarState = { kind: 'bar'; device: string; keys?: string } | { kind: 'ask'; device: string; pictures: [string, string, string] };
