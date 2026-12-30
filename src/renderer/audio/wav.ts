@@ -17,3 +17,11 @@ export function wav(samples: Float32Array, rate: number): Blob {
   samples.forEach((x, i) => view.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, x)) * 32767), true));
   return new Blob([view.buffer], { type: 'audio/wav' });
 }
+
+/** A recording as a model on this computer can read it. */
+export async function plain(recording: Blob, rate = 16_000): Promise<Blob> {
+  if (recording.type.includes('wav')) return recording;
+  // Decoding also brings it to this rate.
+  const sound = await new OfflineAudioContext(1, 1, rate).decodeAudioData(await recording.arrayBuffer());
+  return wav(sound.getChannelData(0), rate);
+}

@@ -108,6 +108,35 @@ describe('Live transcription', () => {
     expect(await pending).toEqual({ outcome: 'failed', text: '', error: 'Try again in 3 hours' });
   });
 
+  it('goes by whether somebody speaks, not by how loud it is', async () => {
+    let sensed: (turn: string, speaking: boolean | undefined) => void = () => {};
+    let turn = '';
+    vi.stubGlobal('AudioContext', class extends FakeAudioContext { audioWorklet = { addModule: async () => {} }; destination = {}; state = 'running'; });
+    vi.stubGlobal('AudioWorkletNode', class { port = { onmessage: null }; connect() {} });
+    Object.assign(window.chute!, {
+      listening: async (r: { do: string; turn: string }) => (r.do === 'sense' ? ((turn = r.turn), true) : {}),
+      onSensed: (fn: typeof sensed) => ((sensed = fn), () => {}),
+      hearSense: () => {},
+    });
+    transcribe.mockResolvedValue(ok('Open my calendar'));
+    // Ten seconds of a loud fan: nobody spoke.
+    const fan = new AudioClipRecorder().recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'auto' });
+    await vi.advanceTimersByTimeAsync(20);
+    sensed(turn, false);
+    level = 0.3;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await fan).toEqual({ outcome: 'silent', text: '' });
+    expect(transcribe).not.toHaveBeenCalled();
+    // The same fan, with somebody talking in it, who is done after two seconds.
+    const said = new AudioClipRecorder().recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'auto', silenceMs: 1000 });
+    await vi.advanceTimersByTimeAsync(20);
+    sensed(turn, true);
+    await vi.advanceTimersByTimeAsync(2000);
+    sensed(turn, false);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await said).toEqual({ outcome: 'spoken', text: 'Open my calendar' });
+  });
+
   it('sends nothing when nobody spoke, or only a click was heard', async () => {
     const pending = new AudioClipRecorder().recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'auto' });
     await vi.advanceTimersByTimeAsync(100);

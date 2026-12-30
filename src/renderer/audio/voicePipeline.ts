@@ -2,7 +2,10 @@ import { SttProviderId, SttTranscribeResult } from '../../shared/types';
 import type { MicSettings } from '../../shared/micFilters';
 import { Microphone, openMicrophone } from './microphone';
 import { OwnVoice } from './ownVoice';
+import { hasNoLimit, ownModel } from '../../shared/listening';
 import { Recognition, Source } from './recognizer';
+import { SpeechSense } from './sense';
+import { plain } from './wav';
 import { cleanTranscript, isStopPhrase } from '../../shared/speech';
 import { UNKNOWN } from '../../shared/people';
 import type { TurnEnd } from '../../shared/voiceTurn';
@@ -76,6 +79,10 @@ export interface Heard {
 const LOOK_MS = 50;
 /** Until then Chute only listens how loud the room is. */
 const ROOM_MS = 400;
+/** So many loud looks are remembered while it is not known yet whether they are speech. */
+const MOST_LOOKS = 8;
+/** Noise is not kept for longer than this. */
+const NOISE_MS = 4_000;
 
 /** Listens while Chute speaks, and hands over the microphone with the first words once somebody talks. */
 export class VoiceBargeInMonitor {
@@ -85,6 +92,7 @@ export class VoiceBargeInMonitor {
   private heard: Heard | null = null;
   private stopped = false;
   private recognition?: Recognition;
+  private readonly sense = new SpeechSense();
 
   async start(opts: { recognition?: Recognition; mic: MicSettings; floor: number; own: OwnVoice; playing: () => number | undefined; onBargeIn: (heard: Heard) => void }): Promise<boolean> {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return false;
@@ -97,6 +105,7 @@ export class VoiceBargeInMonitor {
         return false;
       }
       void this.recognition?.open(mic);
+      void this.sense.open(mic.stream);
       this.ctx = new AudioContext();
       const analyser = this.ctx.createAnalyser();
       analyser.fftSize = 2048;
@@ -104,6 +113,7 @@ export class VoiceBargeInMonitor {
       this.ctx.createMediaStreamSource(mic.raw).connect(analyser);
       const buf = new Float32Array(analyser.fftSize);
       let voiced = 0;
+      let since = 0;
       let looked = 0;
       let room = 0.003;
       let echo = 0;
@@ -122,15 +132,21 @@ export class VoiceBargeInMonitor {
           if (mine === 0) room = room * 0.95 + rms * 0.05;
           opts.own.learn(rms);
           voiced = Math.max(0, voiced - 1);
-          if (voiced === 0) echo = 0;
-          if (voiced === 0) this.forget();
-          return;
+          if (voiced === 0) {
+            echo = 0;
+            this.forget();
+          }
+        } else {
+          // Recording starts with the first sound, or the first word would be gone. Long noise is thrown away.
+          if (Date.now() - since > NOISE_MS) this.forget();
+          if (!this.heard) since = Date.now();
+          this.heard ??= this.record(mic);
+          echo = Math.max(echo, opts.own.ratio(rms));
+          voiced = Math.min(MOST_LOOKS, voiced + 1);
         }
-        // Recording starts with the first sound, or the first word would be gone.
-        this.heard ??= this.record(mic);
-        echo = Math.max(echo, opts.own.ratio(rms));
-        // About 200 ms: a cough or a key press is shorter.
-        if (++voiced < 4) return;
+        // About 200 ms: a cough or a key press is shorter. Whether it is speech is known a moment after it is loud,
+        // so only the decision waits for that: what is loud until then is not Chute's own voice.
+        if (voiced < 4 || !this.heard || this.sense.speaking === false) return;
         const { heard, recognition } = this;
         this.heard = null;
         this.mic = null;
@@ -151,6 +167,7 @@ export class VoiceBargeInMonitor {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.forget();
+    this.sense.close();
     this.recognition?.close();
     this.recognition = undefined;
     this.mic?.close();
@@ -198,11 +215,15 @@ export interface VoiceCaptureResult {
   others?: boolean;
   /** In doubt: the turn to learn from when it was them. */
   teach?: string;
+  /** Why it was not written down on this computer, though that was chosen. */
+  instead?: string;
 }
 
 const FRAME_MS = 60;
 /** The first live words, and how long a pause has to be before it can be the end. An engine on this computer has no limit. */
-const LIVE = { limited: { firstMs: 1200, grows: 2, pauseMs: 600 }, own: { firstMs: 900, grows: 1.6, pauseMs: 350 } };
+const LIVE = { limited: { firstMs: 1200, grows: 2, pauseMs: 600 }, own: { firstMs: 500, grows: 1.2, pauseMs: 350 } };
+/** Between two words it is quiet for a moment, though somebody is still talking. */
+const FADES = 0.85;
 /** A speech engine that is full for longer than this is not waited for. */
 const WORTH_WAITING_MS = 25_000;
 const MOST_WAITS = 3;
@@ -245,6 +266,7 @@ export class AudioClipRecorder {
   private chunks: Blob[] = [];
   private cancelled = false;
   private recognition?: Recognition;
+  private sense?: SpeechSense;
 
   async recordAndTranscribe(opts: {
     recognition?: Recognition;
@@ -295,6 +317,8 @@ export class AudioClipRecorder {
     }
 
     const { stream, failed } = this.mic;
+    const here = ownModel(opts.engine) !== undefined;
+    if (here) void api.listening?.({ do: 'warm', engine: opts.engine, language: opts.language }).catch(() => undefined);
     const recognition = this.recognition;
     const woken = opts.heard?.woken;
     /** Somebody talked over Chute, so it may have been Chute itself. */
@@ -304,6 +328,11 @@ export class AudioClipRecorder {
       recognition.begin(Boolean(woken));
     }
     const leastMs = woken ? MIN_AFTER_WAKING_MS : MIN_VOICED_MS;
+    if (!recognition) {
+      // With voices to tell apart, that already says who speaks and when.
+      this.sense = new SpeechSense();
+      void this.sense.open(stream);
+    }
     const nothingMs = woken ? NOTHING_AFTER_WAKING_MS : NOTHING_HEARD_MS;
     const unfiltered = failed && { unfiltered: true };
     const mimeType = audioType();
@@ -319,15 +348,17 @@ export class AudioClipRecorder {
     let livePaused = opts.live === false;
     let interim: { at: number; result: Promise<SttTranscribeResult> } | undefined;
     let interimDone = true;
-    const pace = opts.engine === 'local-whisper' ? LIVE.own : LIVE.limited;
+    const pace = hasNoLimit(opts.engine) ? LIVE.own : LIVE.limited;
     let nextInterimMs = pace.firstMs;
     let voicedAtInterim = 0;
     /** Which parts the last request left out. */
     let interimCut = '';
     let told = false;
 
-    const ask = async (sound: Blob, language = opts.language, live = false): Promise<SttTranscribeResult> =>
-      api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine, ...(opts.hint && { hint: opts.hint }), ...(live && { live }) });
+    const ask = async (recording: Blob, language = opts.language, live = false): Promise<SttTranscribeResult> => {
+      const sound = here ? await plain(recording).catch(() => recording) : recording;
+      return api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine, ...(opts.hint && { hint: opts.hint }), ...(live && { live }) });
+    };
     /** For a finished sentence: nobody wants to say it again because the engine was full for a moment. */
     const send = async (sound: Blob, language = opts.language): Promise<SttTranscribeResult> => {
       let res = await ask(sound, language);
@@ -383,6 +414,7 @@ export class AudioClipRecorder {
       const buf = new Float32Array(analyser.fftSize);
       const floor = opts.vadThreshold ?? 0.035;
       const silenceMs = opts.silenceMs ?? 1300;
+      let peak = 0;
 
       this.vadTimer = setInterval(() => {
         analyser.getFloatTimeDomainData(buf);
@@ -390,7 +422,11 @@ export class AudioClipRecorder {
         opts.onLevel?.(rms);
         const now = Date.now();
         // A fan or a busy street raises the bar, otherwise the turn would never end.
-        if (rms >= Math.max(floor, ambient * 2.5) && !(woken && now - started < WAKING_ENDS_MS)) {
+        peak = Math.max(rms, peak * FADES);
+        const speaking = this.sense?.speaking;
+        // Speech from far away, such as a television next door, is not for Chute.
+        const talking = speaking === undefined ? rms >= Math.max(floor, ambient * 2.5) : speaking && peak >= floor;
+        if (talking && !(woken && now - started < WAKING_ENDS_MS)) {
           voicedMs += FRAME_MS;
           if (now - started > DIES_OUT_MS) laterMs += FRAME_MS;
           lastVoicedAt = now;
@@ -455,7 +491,7 @@ export class AudioClipRecorder {
     if (this.cancelled) return { outcome: 'cancelled', text: '' };
     if (!final.ok) return { outcome: 'failed', text: '', error: final.error || 'Speech could not be transcribed.' };
     const text = cleanTranscript(final.text);
-    return text ? { outcome: 'spoken', text, ...unfiltered, ...(over && laterMs >= WENT_ON_MS && { wentOn: true }) } : { outcome: 'silent', text: '' };
+    return text ? { outcome: 'spoken', text, ...unfiltered, ...(final.instead && { instead: final.instead }), ...(over && laterMs >= WENT_ON_MS && { wentOn: true }) } : { outcome: 'silent', text: '' };
   }
 
   /** What becomes of the words, now that it is known whose they are. */
@@ -493,7 +529,7 @@ export class AudioClipRecorder {
     const learn = (later: boolean) => (end && (!opts.heard || opts.heard.woken) ? recognition.learn(end.who, later) : undefined);
     if (end?.verdict === 'mine') {
       if (recognition.sure) learn(false);
-      return { outcome: 'spoken', text, who: end.who, ...(recognition.sure && { sure: true }) };
+      return { outcome: 'spoken', text, who: end.who, ...(recognition.sure && { sure: true }), ...(final.instead && { instead: final.instead }) };
     }
     if (isStopPhrase(opts.bare?.(text) ?? text)) return { outcome: 'spoken', text, who: UNKNOWN };
     const teach = learn(true);
@@ -516,6 +552,8 @@ export class AudioClipRecorder {
     this.vadTimer = null;
     this.recognition?.close();
     this.recognition = undefined;
+    this.sense?.close();
+    this.sense = undefined;
     this.mic?.close();
     this.mic = null;
     void this.ctx?.close().catch(() => {});

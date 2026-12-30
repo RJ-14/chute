@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AudioLines } from 'lucide-react';
+import { ownModel } from '../../shared/listening';
 import { AUTO, microphones } from '../audio/wakeMicrophone';
 import { useChuteStore } from '../store/useChuteStore';
 
@@ -41,7 +42,7 @@ export const WakeWordSetting: React.FC = () => {
         <div className="space-y-1.5 px-1">
           <p className="text-xs text-slate-400">
             The microphone is open while Chute waits, so your system shows that it is in use. The sound stays on this computer until Chute hears the words. What you say after them goes to your speech engine
-            {settings.voiceSttEngine === 'local-whisper' ? ', which runs on your own server.' : ', also when Chute heard them by mistake.'}
+            {ownModel(settings.voiceSttEngine) ? ', which runs on this computer.' : settings.voiceSttEngine === 'local-whisper' ? ', which runs on your own server.' : ', also when Chute heard them by mistake.'}
           </p>
           {problem && <p role="alert" className="text-[13px] text-amber-300">{problem}</p>}
           <label className="flex items-center justify-between cursor-pointer text-slate-300 py-1.5 text-xs">

@@ -473,7 +473,10 @@ export type SttProviderId =
   | 'browser-webspeech'
   | 'groq-whisper'
   | 'openai-whisper'
-  | 'local-whisper';
+  | 'local-whisper'
+  /** Models on this computer; see shared/listening.ts. */
+  | 'local-moonshine'
+  | 'local-parakeet';
 
 export interface TtsProviderMeta {
   id: TtsProviderId;
@@ -502,6 +505,8 @@ export interface SttTranscribeResult {
   error?: string;
   /** It takes no more for now: ask again after so many ms. */
   retryInMs?: number;
+  /** Why it was not written down on this computer, though that was chosen. */
+  instead?: string;
 }
 
 export interface TtsVoiceOption {
