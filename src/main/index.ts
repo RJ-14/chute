@@ -203,12 +203,12 @@ function moveOverlayTo(display: Electron.Display): void {
 type Shot = { base64: string; geometry: ScreenGeometry };
 
 /** The only way to a screenshot: what the user's rules hide is painted black before anything else sees it. */
-async function captureScreen(windowBounds?: BoundingBox): Promise<Shot | undefined> {
+async function captureScreen(windowBounds?: BoundingBox, highRes = false): Promise<Shot | undefined> {
   // Linux cannot leave one window out.
   if (vaultOnScreen && process.platform === 'linux') return undefined;
   const before = await shield.areas();
   if (!before) return undefined;
-  const shot = await takeShot(windowBounds);
+  const shot = await takeShot(windowBounds, highRes);
   // A window can move or open while the picture is taken.
   const after = shot && (await shield.areas());
   if (!after) return undefined;
@@ -218,17 +218,25 @@ async function captureScreen(windowBounds?: BoundingBox): Promise<Shot | undefin
   const bitmap = nativeImage.createFromBuffer(Buffer.from(shot.base64, 'base64')).toBitmap();
   if (bitmap.length !== width * height * 4) return undefined;
   blackOut(bitmap, width, height, areas);
-  return { ...shot, base64: nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(70).toString('base64') };
+  return { ...shot, base64: nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(highRes ? 85 : 70).toString('base64') };
 }
 
-async function takeShot(windowBounds?: BoundingBox): Promise<Shot | undefined> {
+async function takeShot(windowBounds?: BoundingBox, highRes = false): Promise<Shot | undefined> {
   const display = displayFor(windowBounds);
   const geometry = geometryOf(display);
-  const size = { width: geometry.imageWidth, height: geometry.imageHeight };
+  let size = { width: geometry.imageWidth, height: geometry.imageHeight };
+  if (highRes) {
+    const scale = display.scaleFactor || 1;
+    const nativeW = Math.round(display.bounds.width * scale);
+    const nativeH = Math.round(display.bounds.height * scale);
+    const ratio = Math.min(1, 3200 / Math.max(1, nativeW));
+    size = { width: Math.round(nativeW * ratio), height: Math.round(nativeH * ratio) };
+  }
+  const quality = highRes ? 85 : 70;
   moveOverlayTo(display);
   if (osDriver.capture) {
     try {
-      const shot = await osDriver.capture({ displayId: display.id, ...size, quality: 70 });
+      const shot = await osDriver.capture({ displayId: display.id, ...size, quality });
       return { base64: shot.base64, geometry: { ...geometry, imageWidth: shot.width, imageHeight: shot.height } };
     } catch {
       // Older macOS, or no Screen Recording permission yet: Electron's capturer also makes macOS ask for it.
@@ -240,7 +248,7 @@ async function takeShot(windowBounds?: BoundingBox): Promise<Shot | undefined> {
     if (!source || source.thumbnail.isEmpty()) return undefined;
     const actual = source.thumbnail.getSize();
     return {
-      base64: source.thumbnail.toJPEG(70).toString('base64'),
+      base64: source.thumbnail.toJPEG(quality).toString('base64'),
       geometry: { ...geometry, imageWidth: actual.width, imageHeight: actual.height },
     };
   } catch {
@@ -1317,11 +1325,14 @@ async function bootstrap(): Promise<void> {
       people,
       captureScreenshotBase64: capturePrimaryScreenBase64,
       captureScreenshotWithMeta: captureScreen,
+      captureHighRes: (bounds) => captureScreen(bounds, true),
       getGeometry: (bounds) => geometryOf(displayFor(bounds)),
       pixelsOf: (shot) => {
         const image = nativeImage.createFromBuffer(Buffer.from(shot, 'base64'));
         return { pixels: image.toBitmap(), ...image.getSize() };
       },
+      encodePicture: (pic) =>
+        nativeImage.createFromBitmap(Buffer.from(pic.pixels.buffer, pic.pixels.byteOffset, pic.pixels.byteLength), { width: pic.width, height: pic.height }).toJPEG(82).toString('base64'),
       aroundInput,
       learner: {
         recall: (prompt, by) => learner.recall(prompt, by),

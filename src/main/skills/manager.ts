@@ -28,42 +28,48 @@ export class SkillManager {
     this.store.deleteSkill(id);
   }
 
-  findRelevantSkills(prompt: string, activeWindowTitle?: string, processName?: string): ChuteSkill[] {
+  findRelevantSkills(prompt: string, activeWindowTitle?: string, processName?: string, activeUrl?: string): ChuteSkill[] {
     const enabled = this.store.listSkills().filter((s) => s.enabled);
-    const hay = `${prompt} ${activeWindowTitle || ''} ${processName || ''}`.toLowerCase();
+    const hay = `${prompt} ${activeWindowTitle || ''} ${processName || ''} ${activeUrl || ''}`.toLowerCase();
 
-    return enabled
-      .filter((skill) => {
+    const scored = enabled
+      .map((skill) => {
         const appTokens = skill.appName
           .toLowerCase()
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean);
         const nameLow = skill.name.toLowerCase();
-        if (appTokens.some((tok) => hay.includes(tok))) return true;
+        // Direct app/site matches (e.g. geoguessr) rank above generic browser or game matches.
+        if (appTokens.some((tok) => hay.includes(tok))) return { skill, score: skill.category === 'browser' ? 2 : 3 };
         if (
           skill.category === 'browser' &&
           /\b(browser|chrome|edge|firefox|website|dashboard|matomo|analytics|sidebar|menu|tab|url|login|cookie)\b/i.test(
             hay,
           )
         ) {
-          return true;
+          return { skill, score: 1 };
         }
-        if (skill.category === 'game' && /\b(game|play|2048|snake|tetris|wordle|jump|wasd)\b/i.test(hay)) {
-          return true;
+        if (skill.category === 'game' && skill.id !== 'builtin-geoguessr' && /\b(game|play|2048|snake|tetris|wordle|jump|wasd)\b/i.test(hay)) {
+          return { skill, score: 1 };
         }
         if (
           skill.slug === 'web-summarize-save-doc' &&
           /\b(save|document|summarize|summary|export|report|markdown|file)\b/i.test(hay)
         ) {
-          return true;
+          return { skill, score: 2 };
         }
         if (nameLow.split(/\s+/).some((tok) => tok.length > 4 && hay.includes(tok))) {
-          return true;
+          return { skill, score: 2 };
         }
-        return false;
+        return null;
       })
-      .slice(0, 3);
+      .filter((x): x is { skill: ChuteSkill; score: number } => Boolean(x));
+
+    return scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((x) => x.skill);
   }
 
   exportSkillJson(id: string): string {

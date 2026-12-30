@@ -420,7 +420,7 @@ Only if: between two times, on some days, while an app runs or does not, while p
 
 ### What it can do itself
 
-`move`, `click`, `drag`, `key_hold`, `play_2048`, `type`, `hotkey`, `scroll`, `focus_window`, `open_url`, `fetch_url`, `clipboard_write`, `save_document`, `open_file`, `remember`, `annotate`, `highlight_element`, `wait`, `speak`, `ask_user`, `mcp_call`, `automate`, `power`, `sign_in`, `sign_up`.
+`move`, `click`, `drag`, `key_hold`, `play_2048`, `type`, `hotkey`, `scroll`, `focus_window`, `open_url`, `fetch_url`, `clipboard_write`, `save_document`, `open_file`, `remember`, `annotate`, `look_closer`, `highlight_element`, `wait`, `speak`, `ask_user`, `mcp_call`, `automate`, `power`, `sign_in`, `sign_up`.
 
 ### Services
 

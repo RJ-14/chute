@@ -11,6 +11,8 @@ export interface WireRequest {
   userPrompt: string;
   /** JPEG, base64. */
   image?: string;
+  /** Additional JPEG images (e.g. a magnified close-up crop), sent after the main screenshot. */
+  extraImages?: Array<{ base64: string; caption?: string }>;
   maxTokens: number;
   jsonMode: boolean;
   /** Ask the model to keep its hidden reasoning short; dropped automatically where unsupported. */
@@ -74,12 +76,18 @@ function buildRequest(req: WireRequest, off: Set<string>): { url: string; header
     ...req.extraHeaders,
   };
 
+  const extra = req.extraImages?.filter((x) => x.base64) ?? [];
+
   switch (req.protocol) {
     case 'gemini': {
       // The key goes in a header: URLs end up in logs and error messages.
       if (req.apiKey) headers['x-goog-api-key'] = req.apiKey;
       const parts: Json[] = [{ text: req.userPrompt }];
       if (req.image) parts.push({ inline_data: { mime_type: 'image/jpeg', data: req.image } });
+      for (const img of extra) {
+        if (img.caption) parts.push({ text: img.caption });
+        parts.push({ inline_data: { mime_type: 'image/jpeg', data: img.base64 } });
+      }
       const thinking = /gemini-2\.5-flash/.test(req.model)
         ? { thinkingConfig: { thinkingBudget: 0 } }
         : /gemini-(3|[4-9])/.test(req.model)
@@ -107,6 +115,10 @@ function buildRequest(req: WireRequest, off: Set<string>): { url: string; header
       const content: Json[] = [];
       if (req.image) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: req.image } });
       content.push({ type: 'text', text: req.userPrompt });
+      for (const img of extra) {
+        if (img.caption) content.push({ type: 'text', text: img.caption });
+        content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img.base64 } });
+      }
       return {
         url: `${base}/messages`,
         headers,
@@ -124,17 +136,22 @@ function buildRequest(req: WireRequest, off: Set<string>): { url: string; header
     }
     case 'responses': {
       if (req.apiKey) headers.Authorization = `Bearer ${req.apiKey}`;
-      const input = req.image
-        ? [
-            {
-              role: 'user',
-              content: [
-                { type: 'input_text', text: req.userPrompt },
-                { type: 'input_image', image_url: `data:image/jpeg;base64,${req.image}` },
-              ],
-            },
-          ]
-        : req.userPrompt;
+      const input =
+        req.image || extra.length > 0
+          ? [
+              {
+                role: 'user',
+                content: [
+                  { type: 'input_text', text: req.userPrompt },
+                  ...(req.image ? [{ type: 'input_image', image_url: `data:image/jpeg;base64,${req.image}` }] : []),
+                  ...extra.flatMap((img) => [
+                    ...(img.caption ? [{ type: 'input_text', text: img.caption }] : []),
+                    { type: 'input_image', image_url: `data:image/jpeg;base64,${img.base64}` },
+                  ]),
+                ],
+              },
+            ]
+          : req.userPrompt;
       return {
         url: `${base}/responses`,
         headers,
@@ -150,12 +167,17 @@ function buildRequest(req: WireRequest, off: Set<string>): { url: string; header
     }
     default: {
       if (req.apiKey) headers.Authorization = `Bearer ${req.apiKey}`;
-      const userContent = req.image
-        ? [
-            { type: 'text', text: req.userPrompt },
-            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${req.image}` } },
-          ]
-        : req.userPrompt;
+      const userContent =
+        req.image || extra.length > 0
+          ? [
+              { type: 'text', text: req.userPrompt },
+              ...(req.image ? [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${req.image}` } }] : []),
+              ...extra.flatMap((img) => [
+                ...(img.caption ? [{ type: 'text', text: img.caption }] : []),
+                { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${img.base64}` } },
+              ]),
+            ]
+          : req.userPrompt;
       return {
         url: `${base}/chat/completions`,
         headers,

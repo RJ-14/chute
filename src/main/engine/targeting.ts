@@ -24,15 +24,27 @@ const distanceTo = (n: A11yNode, x: number, y: number) => {
   return Math.hypot(dx, dy);
 };
 
+const MAX_SNAP_WIDTH = 320;
+const MAX_SNAP_HEIGHT = 120;
+
 /**
  * Corrects a visually estimated click with the accessibility tree.
  * One control with exactly this name wins wherever it is. A partial name ("Close" in "Close sidebar")
  * only counts right next to the point, otherwise the correction is worse than the estimate.
+ * Large surfaces (maps, canvases, viewports) are never snapped to their center when an explicit point was given.
  */
-export function findNodeByLabel(nodes: A11yNode[], label: string, x: number, y: number, nearby = 48): A11yNode | undefined {
+export function findNodeByLabel(nodes: A11yNode[], label: string, x: number, y: number, nearby = 48, scale = 1): A11yNode | undefined {
   const target = normalizeLabel(label);
   if (target.length < 2) return undefined;
-  const candidates = nodes.filter((n) => INTERACTIVE.has(n.role) && n.enabled !== false);
+  const hasPoint = Number.isFinite(x) && Number.isFinite(y);
+  const maxW = MAX_SNAP_WIDTH * scale;
+  const maxH = MAX_SNAP_HEIGHT * scale;
+  const candidates = nodes.filter(
+    (n) =>
+      INTERACTIVE.has(n.role) &&
+      n.enabled !== false &&
+      (!hasPoint || (n.bounds.width <= maxW && n.bounds.height <= maxH)),
+  );
   const closest = (list: A11yNode[]) => [...list].sort((a, b) => distanceTo(a, x, y) - distanceTo(b, x, y))[0];
 
   const exact = candidates.filter((n) => normalizeLabel(n.name) === target);
@@ -76,8 +88,9 @@ export function resolveTarget(action: ComputerAction, snapshot?: A11ySnapshot, g
       }
       const hasPoint = Number.isFinite(action.x) && Number.isFinite(action.y);
       const p = hasPoint ? toScreenPoint(action.x, action.y, action.coordSpace, geometry) : { x: NaN, y: NaN };
+      const scale = geometry?.scaleFactor ?? 1;
       const byLabel = action.label
-        ? findNodeByLabel(snapshot?.nodes ?? [], action.label, p.x, p.y, 48 * (geometry?.scaleFactor ?? 1))
+        ? findNodeByLabel(snapshot?.nodes ?? [], action.label, p.x, p.y, 48 * scale, scale)
         : undefined;
       if (byLabel) {
         return { ...action, ...center(byLabel), coordSpace: 'screen', elementId: byLabel.id };

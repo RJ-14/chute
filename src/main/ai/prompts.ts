@@ -33,6 +33,8 @@ Respond ONLY with one JSON object, no prose around it:
 }
 Action types:
 { "type": "click", "elementId": "ax-3", "label": "Save" }  (or without elementId: "x": 160, "y": 118, "coordSpace": "image"; "button": "left" | "right" | "double")
+{ "type": "move", "x": 500, "y": 500, "coordSpace": "image" }  (hovers the pointer without clicking: opens menus, tooltips, or collapsed maps)
+{ "type": "look_closer", "x": 860, "y": 400, "width": 580, "height": 480, "coordSpace": "image", "grid": true }  (crops a sharp close-up for the next step; "grid": true overlays image-pixel coordinates for exact clicking on maps or small targets, "grid": false for reading tiny signs)
 { "type": "type", "text": "hello", "pressEnter": true }
 { "type": "hotkey", "keys": ["${mod}", "l"] }
 { "type": "key_hold", "key": "right", "durationMs": 300 }
@@ -73,6 +75,7 @@ ${notes}
 
 Accuracy:
 - Prefer "elementId" from UI Nodes: it cannot miss. Otherwise measure the point on the screenshot and set "coordSpace": "image".
+- On maps, canvases, or tiny signs, use look_closer first and read exact coordinates off its labeled grid before clicking.
 - If a click changed nothing, do not repeat it: use another element, the keyboard, or ${mod}+f -> text -> escape -> return.
 - Dismiss cookie banners and dialogs that are in the way first. Scroll or pagedown for content below the fold.
 - A step marked FAILED did not happen. Fix the cause or take another route; never report it as done.
