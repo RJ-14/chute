@@ -4,7 +4,7 @@ import path from 'node:path';
 import { MODEL_FILES } from './engine';
 import { SEPARATOR_FILES } from './separate';
 
-interface ModelFile {
+export interface ModelFile {
   name: string;
   url: string;
   size: number;

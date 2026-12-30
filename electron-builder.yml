@@ -9,6 +9,7 @@ files:
   - build/icon.ico
   - build/icon.png
   - build/wake-word/**
+  - build/speech/**
   - package.json
   # Only what runs the voice model: the rest is for web pages and other processors, 130 MB of it.
   - '!node_modules/onnxruntime-web/{lib,docs,dist}/**'
@@ -19,11 +20,17 @@ files:
   - node_modules/onnxruntime-node/bin/napi-v6/${platform}/${arch}/**
   # The Mac one is in it twice; this name is not used.
   - '!node_modules/onnxruntime-node/bin/napi-v6/darwin/*/libonnxruntime.1.*.*.dylib'
+  # Writes speech down on this computer. Only for this kind of processor.
+  - '!node_modules/sherpa-onnx-{darwin,win,linux}-*/**'
+  - node_modules/sherpa-onnx-{darwin,win,linux}-${arch}/**
   - '!node_modules/{adm-zip,global-agent}/**'
   - '!node_modules/{protobufjs,@protobufjs,flatbuffers,long,guid-typescript,platform}/**'
 asar: true
 asarUnpack:
   - node_modules/onnxruntime-node/bin/**
+  - node_modules/sherpa-onnx-{darwin,win,linux}-*/**
+  # Read by a library that knows nothing of the archive.
+  - build/speech/*.onnx
 afterPack: scripts/after-pack.cjs
 extraResources:
   - from: build/icon.ico

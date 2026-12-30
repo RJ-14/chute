@@ -1,3 +1,4 @@
+import type { ListeningRequest, ListeningState } from './listening';
 import type { ExtensionInfo, ExtensionSettingsRequest } from './extensions';
 import {
   A11ySnapshot,
@@ -76,6 +77,10 @@ export const IPC_CHANNELS = {
   WAKE_WOKE: 'chute:wake:woke',
   WAKE_CHANGED: 'chute:wake:changed',
   WAKE_SHOW: 'chute:wake:show',
+  LISTENING: 'chute:listening',
+  LISTENING_CHANGED: 'chute:listening:changed',
+  SENSE_HEAR: 'chute:sense:hear',
+  SENSED: 'chute:sense:sensed',
   FOLLOW_TRANSLATE: 'chute:follow:translate',
   FOLLOW_SAVE: 'chute:follow:save',
   FOLLOW_OPEN: 'chute:follow:open',
@@ -276,6 +281,12 @@ export interface ChuteBridgeAPI {
   onPeopleChanged: (callback: (state: PeopleState) => void) => () => void;
   voices: (request: VoiceRequest) => Promise<VoiceReply>;
   /** What the microphone hears, 16 000 numbers a second. */
+  /** Listening on this computer. Gives the state, and for `sense` whether that works. */
+  listening: (req: ListeningRequest) => Promise<ListeningState | boolean>;
+  onListening: (callback: (state: ListeningState) => void) => () => void;
+  hearSense: (turn: string, samples: Float32Array) => void;
+  /** Whether somebody speaks. Undefined: that cannot be heard any more. */
+  onSensed: (callback: (turn: string, speaking: boolean | undefined) => void) => () => void;
   hearVoice: (turn: string, samples: Float32Array) => void;
   onVoiceHeard: (callback: (heard: VoiceHeard) => void) => () => void;
   onVoicesChanged: (callback: (state: VoiceState) => void) => () => void;

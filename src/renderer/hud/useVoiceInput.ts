@@ -45,6 +45,8 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
   const recorderRef = useRef<AudioClipRecorder | null>(null);
   const monitorRef = useRef<VoiceBargeInMonitor | null>(null);
   const wasSpeakingRef = useRef(false);
+  /** Said once, not after every sentence. */
+  const toldRef = useRef(new Set<string>());
   const ownVoiceRef = useRef(new OwnVoice());
   /** Whose voice was recognized last. */
   const lastRef = useRef<{ who: string; at: number } | undefined>(undefined);
@@ -212,7 +214,8 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       return;
     }
     const words = { text: result.text, final: true };
-    setVoice({ voiceTranscript: words, voiceNotice: result.unfiltered ? 'The microphone filter could not start, so Chute hears you without it.' : null });
+    setVoice({ voiceTranscript: words, voiceNotice: result.unfiltered ? 'The microphone filter could not start, so Chute hears you without it.' : (result.instead && !toldRef.current.has(result.instead) ? result.instead : null) });
+    if (result.instead) toldRef.current.add(result.instead);
     // With more people it matters who Chute thinks it was.
     const name = result.who && members.length > 1 ? (result.who === UNKNOWN ? 'Somebody' : nameOf(members, result.who)) : 'You';
     caption(result.text, `${name[0].toUpperCase()}${name.slice(1)} said`);

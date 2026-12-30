@@ -34,6 +34,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Talking speed', 'faster slower rate', 'Speed'],
   ['Voice, volume and pitch', 'engine text to speech tts', ['thinking', 'voice']],
   ['Speech recognition and language', 'microphone sensitivity barge-in interrupt hands-free chimes sounds transcript', ['thinking', 'voice']],
+  ['Listening on this computer', 'local offline private speech recognition moonshine parakeet whisper limit 429 lokaal', ['thinking', 'voice']],
   ['Waking Chute by its name', 'hey chute wake word hotword always listening across the room wekwoord', ['thinking', 'voice']],
   ['Writing down what is said', 'transcribe transcript transcription notes meeting dictate uitschrijven notuleren', ['thinking', 'voice']],
   ['Translating what is said', 'translate translation language interpreter captions video call vertalen tolk', ['thinking', 'voice']],

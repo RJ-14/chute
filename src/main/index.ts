@@ -53,6 +53,8 @@ import { People } from './people/people';
 import { MemberInput, OWNER } from '../shared/people';
 import { Profiles } from './voice/profiles';
 import { VoiceService, Voices } from './voice/service';
+import { ListenProcess, Listening } from './voice/listening';
+import { ListeningRequest, modelsFor, ownModel, SPEECH_MODELS, SpeechModelId } from '../shared/listening';
 import { WakeProcess, WakeService } from './voice/wake';
 import { ComputerSound, soundPart } from './voice/computerSound';
 import { translate } from './ai/translate';
@@ -112,6 +114,7 @@ let osDriver: OSDriver;
 let people: People;
 let voices: VoiceService;
 let wake: WakeService;
+let listening: Listening;
 let computerSound: ComputerSound | undefined;
 /** The transcript that was saved last: the only file the page can have opened by itself. */
 let lastFollow: string | undefined;
@@ -883,6 +886,34 @@ function registerIpcHandlers(): void {
   ipcMain.on(IPC_CHANNELS.VOICES_HEAR, (ev, turn: string, samples: Float32Array) => {
     if (ev.sender === hudWindow?.webContents) voices.hear(turn, samples);
   });
+  ipcMain.handle(IPC_CHANNELS.LISTENING, (ev, req: ListeningRequest) => {
+    onlyHud(ev);
+    const model = 'model' in req && SPEECH_MODELS.includes(req.model) ? (req.model as SpeechModelId) : undefined;
+    switch (req?.do) {
+      case 'get':
+        // It takes minutes; how far it is comes by itself.
+        if (model) void listening.get(model);
+        break;
+      case 'remove':
+        if (model) listening.remove(model);
+        break;
+      case 'warm': {
+        const own = ownModel(req.engine);
+        const first = own && modelsFor(own, req.language).find((id) => listening.has(id));
+        if (first) listening.warm(first);
+        break;
+      }
+      case 'sense':
+        return listening.sense(String(req.turn));
+      case 'close':
+        listening.close(String(req.turn));
+        break;
+    }
+    return listening.state();
+  });
+  ipcMain.on(IPC_CHANNELS.SENSE_HEAR, (ev, turn: unknown, samples: unknown) => {
+    if (ev.sender === hudWindow?.webContents) listening.hear(turn, samples);
+  });
   ipcMain.handle(IPC_CHANNELS.WAKE_STATE, () => wake.state());
   ipcMain.handle(IPC_CHANNELS.WAKE_LISTEN, (ev, on: boolean) => {
     onlyHud(ev);
@@ -1233,6 +1264,15 @@ async function bootstrap(): Promise<void> {
     woke: () => hudWindow?.webContents.send(IPC_CHANNELS.WAKE_WOKE),
     changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.WAKE_CHANGED, state),
   });
+  listening = new Listening({
+    dir: path.join(app.getPath('userData'), 'speech'),
+    // Not from inside the archive: this library opens files by itself.
+    vad: path.join(app.getAppPath().replace(/app\.asar$/, 'app.asar.unpacked'), 'build', 'speech', 'silero.onnx'),
+    fork: () => utilityProcess.fork(path.join(__dirname, 'voice', 'listenProcess.js'), [], { serviceName: 'Chute listens', stdio: 'ignore' }) as unknown as ListenProcess,
+    fetch: (url, init) => net.fetch(url as string, init),
+    changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.LISTENING_CHANGED, state),
+    sensed: (turn, speaking) => hudWindow?.webContents.send(IPC_CHANNELS.SENSED, turn, speaking),
+  });
   const hearing = soundPart(process.platform, os.release(), resolveNativeAsset);
   if (hearing) {
     computerSound = new ComputerSound({
@@ -1258,7 +1298,7 @@ async function bootstrap(): Promise<void> {
   osDriver = shield.driver;
   providers = new AIProviderRegistry(vault, store);
   localModels = new LocalModelManager(store, providers);
-  ttsService = new TTSService(store, vault);
+  ttsService = new TTSService(store, vault, undefined, listening);
   telemetry = new TelemetryService(store, {
     appVersion: app.getVersion(),
     platform: process.platform,

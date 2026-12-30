@@ -1,4 +1,5 @@
 import type { Source } from '../../shared/commands';
+import { hasNoLimit } from '../../shared/listening';
 import type { MicSettings } from '../../shared/micFilters';
 import { cleanTranscript } from '../../shared/speech';
 import type { SttProviderId } from '../../shared/types';
@@ -48,6 +49,7 @@ export class Follower {
   private startedAt = 0;
   private lastAt = 0;
   private fails = 0;
+  private told = false;
   private closed = false;
   private mic?: Microphone;
   private off: Array<() => void> = [];
@@ -107,7 +109,7 @@ export class Follower {
       if (this.closed) this.finish();
       return;
     }
-    if (this.o.engine !== 'local-whisper' && (Date.now() - this.sentAt < APART_MS || Date.now() < this.notBefore)) return;
+    if (!hasNoLimit(this.o.engine) && (Date.now() - this.sentAt < APART_MS || Date.now() < this.notBefore)) return;
     while (this.cutter.at - this.waiting[0].from > BEHIND_MS && this.waiting.length > 1) this.waiting.shift();
     const some = [this.waiting.shift()!];
     // Somebody else begins a line of their own.
@@ -120,6 +122,8 @@ export class Follower {
       const res = await window.chute!.transcribeAudio({ audioBase64: await toBase64(wav(said.sound, TAP_RATE)), mimeType: 'audio/wav', engine: this.o.engine });
       if (res.ok) {
         this.fails = 0;
+        if (res.instead && !this.told) this.o.problem(res.instead, false);
+        this.told ||= Boolean(res.instead);
         const text = cleanTranscript(res.text);
         // Words count, not sound: music would keep it going for ever.
         if (text) this.lastAt = Date.now();

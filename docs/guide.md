@@ -41,7 +41,7 @@ Everything Chute can do, every screen, and what changes when you change a settin
 | | Goes to | Unless |
 |---|---|---|
 | Your task, the names of controls, a picture of the screen | The model you chose | You use a model on your own computer (Ollama), or *only the names of controls* for no picture |
-| What you say | The speech engine you chose | You use a Whisper server on your own computer. Speech that is clearly from somebody Chute does not listen to goes nowhere |
+| What you say | The speech engine you chose | You let a model on this computer listen (Moonshine or Parakeet), or a Whisper server of your own. Speech that is clearly from somebody Chute does not listen to goes nowhere |
 | Answers read aloud | The voice service you chose | You use Kokoro, Piper or the voices of your system |
 | Anonymous counts: version, system, and how tasks ended | Matomo and Google Analytics | You turn off usage statistics |
 | Logins, voice profiles, the list of devices | Nobody | |
@@ -160,7 +160,9 @@ The settings read like text. Underlined words can be changed. Type in the bar to
 | Captions | Your words and its answers on the screen | 0.1.0 | `src/renderer/overlay/OverlayApp.tsx` |
 | Speaks its answers | With a free voice, or one on your own computer | 0.1.0 | `src/main/ai/tts.ts` |
 | Ten kinds of voices | From free to paid, and three that never leave your computer | 0.4.0 | `src/main/ai/tts.ts` |
-| Choice of speech engine | Groq, OpenAI or a Whisper server of your own | 0.4.0 | `src/main/ai/tts.ts` |
+| Choice of speech engine | Groq, OpenAI, a Whisper server of your own, or a model on this computer | 0.4.0 | `src/main/ai/tts.ts` |
+| Listens on this computer | Moonshine for English, or Parakeet for 25 languages. Nothing to pay, no limit, and your voice stays here. One download in the settings | 0.8.0 | `src/main/voice/listening.ts` |
+| Tells speech from noise | A door, a fan or typing does not interrupt it or keep it listening | 0.8.0 | `src/renderer/audio/sense.ts` |
 | Interrupt it | It stops when you start talking | 0.4.0 | `src/renderer/audio/voicePipeline.ts` |
 | Keep the conversation going | Listens again after each answer | 0.4.0 | `src/renderer/hud/useVoiceInput.ts` |
 | Words while you say them | You see what it hears before you are done | 0.6.0 | `src/renderer/components/VoiceTranscript.tsx` |
@@ -293,7 +295,7 @@ The first column is the name in the code (`AppSettings` in `src/shared/types.ts`
 
 | Setting | On screen | At the start | What changes when you change it |
 |---|---|---|---|
-| `voiceSttEngine` | the speech engine | Automatic | Accuracy, speed, and where your words go. *Local Whisper* keeps them here |
+| `voiceSttEngine` | the speech engine | Automatic | Accuracy, speed, and where your words go. *On this computer* and *Local Whisper* keep them here. If a model here fails, or does not know the language, Groq or OpenAI does it when you have a key, and Chute says so |
 | `voiceLocalSttBaseUrl` | the address of your Whisper server | this computer | |
 | `voiceLanguage` | the language | English (US) | English, Dutch, German, French or Spanish. The wrong one gives strange words |
 | `voiceBargeIn` | Interrupt by talking | on | Off: you wait until it is done, or press `Esc` |
