@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { Mic, X } from 'lucide-react';
 import { Card, inSentence, momentText } from '../../shared/automation';
 import { useChuteStore } from '../store/useChuteStore';
 import { useSecondsLeft } from './useSecondsLeft';
@@ -11,7 +11,7 @@ export const firstCard = (cards: Card[]): Card | undefined => URGENT.map((k) => 
 const Late: React.FC<{ card: Extract<Card, { late: boolean }> }> = ({ card }) => (card.late ? <p className="text-[13px] text-slate-400">{`This was for ${inSentence(momentText(card.dueAt, new Date()))}.`}</p> : null);
 
 /** What an automation has to say or ask. */
-export const EventCard: React.FC<{ card: Card; more: number }> = ({ card, more }) => {
+export const EventCard: React.FC<{ card: Card; more: number; onVoice?: () => void; listening?: boolean }> = ({ card, more, onVoice, listening }) => {
   const { answerCard } = useChuteStore();
   const [text, setText] = useState('');
   const seconds = useSecondsLeft('endsAt' in card ? card.endsAt : 0);
@@ -51,7 +51,26 @@ export const EventCard: React.FC<{ card: Card; more: number }> = ({ card, more }
               if (text.trim()) void answerCard(card.id, text);
             }}
           >
-            <input type="text" aria-label="Your answer" title="Kept on this computer" className="field min-w-0 flex-1" value={text} onChange={(e) => setText(e.target.value)} />
+            <input
+              type="text"
+              aria-label="Your answer"
+              placeholder={listening ? 'Listening…' : undefined}
+              title="Kept on this computer"
+              className="field min-w-0 flex-1"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+            {onVoice && (
+              <button
+                type="button"
+                onClick={onVoice}
+                aria-label={listening ? 'Stop voice answer' : 'Answer by voice'}
+                title={listening ? 'Send voice answer now' : 'Answer by voice'}
+                className={listening ? 'btn-primary' : 'btn-icon'}
+              >
+                {listening ? 'Send now' : <Mic className="h-5 w-5" />}
+              </button>
+            )}
             <button type="button" className="btn-quiet" onClick={say('')}>
               Skip
             </button>

@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maxAgentSteps: 12,
   verbosity: 'normal',
   skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
+  shareLearnedSkills: true,
   dryRun: true,
   level: 'sensible',
   learnTasks: true,
@@ -283,6 +284,7 @@ export class LocalStore {
     // Added later. What was there before belongs to the owner, which is what an empty one means.
     this.addColumn('memories', 'of_member');
     this.addColumn('sessions', 'asked_by');
+    this.addColumn('skills', 'workflow_json');
     this.seedBuiltinSkills();
     this.persist();
   }
@@ -750,13 +752,21 @@ export class LocalStore {
   listSkills(): ChuteSkill[] {
     const stmt = this.db.prepare(
       `SELECT id, slug, name, app_name, platform, category, description, instructions,
-              shortcuts_json, ui_hints_json, author, version, enabled, source, downloads,
+              shortcuts_json, ui_hints_json, workflow_json, author, version, enabled, source, downloads,
               created_at, updated_at
        FROM skills ORDER BY enabled DESC, updated_at DESC`,
     );
     const rows: ChuteSkill[] = [];
     while (stmt.step()) {
       const r = stmt.getAsObject() as Record<string, unknown>;
+      let extra: Partial<ChuteSkill> = {};
+      if (r.workflow_json) {
+        try {
+          extra = JSON.parse(String(r.workflow_json)) as Partial<ChuteSkill>;
+        } catch {
+          extra = {};
+        }
+      }
       rows.push({
         id: String(r.id),
         slug: String(r.slug),
@@ -768,6 +778,15 @@ export class LocalStore {
         instructions: String(r.instructions),
         shortcuts: JSON.parse(String(r.shortcuts_json || '[]')),
         uiHints: JSON.parse(String(r.ui_hints_json || '[]')),
+        ...(extra.priority !== undefined ? { priority: extra.priority } : {}),
+        ...(extra.triggers ? { triggers: extra.triggers } : {}),
+        ...(extra.variables?.length ? { variables: extra.variables } : {}),
+        ...(extra.steps?.length ? { steps: extra.steps } : {}),
+        ...(extra.tags?.length ? { tags: extra.tags } : {}),
+        ...(extra.authorHandle ? { authorHandle: extra.authorHandle } : {}),
+        ...(extra.stars !== undefined ? { stars: extra.stars } : {}),
+        ...(extra.verified !== undefined ? { verified: extra.verified } : {}),
+        ...(extra.hubId ? { hubId: extra.hubId } : {}),
         author: String(r.author),
         version: String(r.version),
         enabled: Number(r.enabled) === 1,
@@ -803,6 +822,15 @@ export class LocalStore {
       instructions: input.instructions.trim(),
       shortcuts: input.shortcuts ?? [],
       uiHints: input.uiHints ?? [],
+      ...(input.priority !== undefined ? { priority: input.priority } : {}),
+      ...(input.triggers ? { triggers: input.triggers } : {}),
+      ...(input.variables?.length ? { variables: input.variables } : {}),
+      ...(input.steps?.length ? { steps: input.steps } : {}),
+      ...(input.tags?.length ? { tags: input.tags } : {}),
+      ...(input.authorHandle ? { authorHandle: input.authorHandle } : {}),
+      ...(input.stars !== undefined ? { stars: input.stars } : {}),
+      ...(input.verified !== undefined ? { verified: input.verified } : {}),
+      ...(input.hubId ? { hubId: input.hubId } : {}),
       author: input.author?.trim() || 'Local User',
       version: input.version || '1.0.0',
       enabled: input.enabled ?? true,
@@ -812,10 +840,22 @@ export class LocalStore {
       updatedAt: now,
     };
 
+    const workflowJson = JSON.stringify({
+      ...(skill.priority !== undefined ? { priority: skill.priority } : {}),
+      ...(skill.triggers ? { triggers: skill.triggers } : {}),
+      ...(skill.variables?.length ? { variables: skill.variables } : {}),
+      ...(skill.steps?.length ? { steps: skill.steps } : {}),
+      ...(skill.tags?.length ? { tags: skill.tags } : {}),
+      ...(skill.authorHandle ? { authorHandle: skill.authorHandle } : {}),
+      ...(skill.stars !== undefined ? { stars: skill.stars } : {}),
+      ...(skill.verified !== undefined ? { verified: skill.verified } : {}),
+      ...(skill.hubId ? { hubId: skill.hubId } : {}),
+    });
+
     this.db.run(
       `INSERT INTO skills
-        (id, slug, name, app_name, platform, category, description, instructions, shortcuts_json, ui_hints_json, author, version, enabled, source, downloads, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, slug, name, app_name, platform, category, description, instructions, shortcuts_json, ui_hints_json, workflow_json, author, version, enabled, source, downloads, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
         slug = excluded.slug,
         name = excluded.name,
@@ -826,6 +866,7 @@ export class LocalStore {
         instructions = excluded.instructions,
         shortcuts_json = excluded.shortcuts_json,
         ui_hints_json = excluded.ui_hints_json,
+        workflow_json = excluded.workflow_json,
         author = excluded.author,
         version = excluded.version,
         enabled = excluded.enabled,
@@ -843,6 +884,7 @@ export class LocalStore {
         skill.instructions,
         JSON.stringify(skill.shortcuts),
         JSON.stringify(skill.uiHints ?? []),
+        workflowJson,
         skill.author,
         skill.version,
         skill.enabled ? 1 : 0,

@@ -19,7 +19,7 @@ export function readApproval(answer: string): ApprovalReply {
   if (text === CANCEL) return { kind: 'cancel' };
   if (text.startsWith(EDIT_PREFIX)) return { kind: 'edit', text: text.slice(EDIT_PREFIX.length) };
   const bare = text.toLowerCase().replace(/[.!,]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (/^(yes|yep|yeah|ok|okay|sure|go ahead|do it|send it|ja|ja hoor|doe maar|prima|akkoord)( please| graag)?$/.test(bare)) return { kind: 'approve' };
-  if (/^(no|nope|cancel|stop|don't|do not|nee|niet doen|annuleer|annuleren)( thanks| bedankt)?$/.test(bare)) return { kind: 'cancel' };
+  if (/^(yes|yep|yeah|ok|okay|sure|go ahead|do it|send|send it|pay|delete|approve|confirm|ja|ja hoor|doe maar|prima|akkoord)( please| graag)?$/.test(bare)) return { kind: 'approve' };
+  if (/^(no|nope|cancel|stop|don't|do not|don't send|don't pay|keep it|not now|nee|niet doen|annuleer|annuleren)( thanks| bedankt)?$/.test(bare)) return { kind: 'cancel' };
   return { kind: 'other', text };
 }

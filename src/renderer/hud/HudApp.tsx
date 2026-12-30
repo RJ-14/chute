@@ -183,12 +183,12 @@ export const HudApp: React.FC = () => {
     <div key="cards" className="chute-cards">
       <DoubtCard />
       <FollowCard />
-      {event && <EventCard key={event.id} card={event} more={said.length - 1} />}
+      {event && <EventCard key={event.id} card={event} more={said.length - 1} onVoice={toggleVoice} listening={isListeningVoice} />}
       {proposal && !event && <AutomationCard key={proposal.id} proposal={proposal} />}
       {notice && !busy && !proposal && <NoticeCard {...notice} />}
       {settings.tour !== 'done' && !busy && !needsRoom && !later && <Tour edge={edge} />}
       {expandedPanel !== 'none' && <Panel filter={input} setFilter={setInput} inputRef={inputRef} onEdit={edit} keys={panelKeys} onEnterLabel={setEnterLabel} />}
-      {pendingQuestion && (pendingQuestion.signIn ? <SignInCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} /> : <QuestionCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} />)}
+      {pendingQuestion && (pendingQuestion.signIn ? <SignInCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} /> : <QuestionCard key={pendingQuestion.id} question={pendingQuestion} onAnswer={answerQuestion} onVoice={toggleVoice} listening={isListeningVoice} />)}
       {expandedPanel === 'none' && !pendingQuestion && run && !(proposal && run.outcome?.text === CHECK_FIRST) && <RunCard showSteps={showSteps} asking={later === 'act'} />}
       {later && <AskLater what={later} />}
     </div>

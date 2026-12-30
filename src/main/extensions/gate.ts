@@ -465,7 +465,13 @@ export class ExtensionGate {
       this.tell({ type: 'questionGone' });
     }
     const over = OVER.has(e.status);
-    if (over) this.task = undefined;
+    if (over) {
+      this.task = undefined;
+      if (this.question) {
+        this.question = this.asked = undefined;
+        this.tell({ type: 'questionGone' });
+      }
+    }
     // Its own task ends with the answer of `run`, which knows more.
     if (over && this.own?.running) return;
     if (!e.headline && !e.answerText && !over) return;

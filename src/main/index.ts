@@ -1010,16 +1010,73 @@ function registerIpcHandlers(): void {
     return skillManager.importSkillJson(jsonText);
   });
 
+  ipcMain.handle(IPC_CHANNELS.SKILLS_PREPARE_SHARE, async (_ev, id: string) => {
+    return skillManager.prepareSharePreview(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_HUB_ACCOUNT, async () => {
+    return skillManager.hubAccount();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SKILLS_HUB_LOGIN,
+    async (_ev, req: { identifier: string; password: string }) => {
+      return skillManager.hubLogin(req.identifier, req.password);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.SKILLS_HUB_SIGNUP,
+    async (_ev, req: { email: string; handle: string; displayName: string; password: string }) => {
+      return skillManager.hubSignup(req.email, req.handle, req.displayName, req.password);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_HUB_LOGOUT, async () => {
+    return skillManager.hubLogout();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SKILLS_HUB_DEVICE_START, async () => {
+    return skillManager.hubStartBrowserLogin();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SKILLS_HUB_DEVICE_POLL,
+    async (_ev, req: { code: string; pollToken: string }) => {
+      return skillManager.hubPollBrowserLogin(req.code, req.pollToken);
+    },
+  );
+
   ipcMain.handle(
     IPC_CHANNELS.SKILLS_HUB_SEARCH,
-    async (_ev, req?: { query?: string; category?: SkillCategory | 'all' }) => {
+    async (
+      _ev,
+      req?: {
+        query?: string;
+        category?: SkillCategory | 'all';
+        platform?: 'all' | 'darwin' | 'win32' | 'linux';
+        sort?: 'popular' | 'stars' | 'newest';
+        tag?: string;
+      },
+    ) => {
       return skillManager.searchHub(req);
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.SKILLS_HUB_PUBLISH, async (_ev, id: string) => {
-    return skillManager.publishToHub(id);
+  ipcMain.handle(IPC_CHANNELS.SKILLS_HUB_STAR, async (_ev, id: string) => {
+    return skillManager.starHubSkill(id);
   });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SKILLS_HUB_PUBLISH,
+    async (
+      _ev,
+      id: string,
+      overrides?: Partial<Pick<ChuteSkill, 'name' | 'description' | 'category' | 'tags'>>,
+    ) => {
+      return skillManager.publishToHub(id, overrides);
+    },
+  );
 
   ipcMain.handle(IPC_CHANNELS.SKILLS_HUB_INSTALL, async (_ev, skill: ChuteSkill) => {
     return skillManager.installFromHub(skill);
@@ -1338,7 +1395,7 @@ async function bootstrap(): Promise<void> {
       hudWindow?.webContents.send(IPC_CHANNELS.UPDATER_STATUS, state);
     },
   });
-  skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64);
+  skillManager = new SkillManager(store, osDriver, providers, globalThis.fetch, capturePrimaryScreenBase64, vault);
   mcpClient = new McpClientManager(store);
   const { signIn, signUp } = createSigning();
   network = new NetworkService({
@@ -1766,6 +1823,9 @@ function createSystemTray(): void {
 if (process.platform === 'win32') {
   app.setAppUserModelId('dev.chute.app');
 }
+
+// Allow direct local-network WebRTC connections without mDNS address obfuscation.
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 
 // Two copies would overwrite each other's database and fight over the shortcuts.
 if (!app.requestSingleInstanceLock()) {

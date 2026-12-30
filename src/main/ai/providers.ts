@@ -19,6 +19,7 @@ import {
 } from '../../shared/types';
 import { SecretVault } from '../security/vault';
 import { LocalStore } from '../db/store';
+import { formatSkillForPrompt } from '../skills/workflow';
 import { buildSystemPrompt, VERIFIER_SYSTEM_PROMPT } from './prompts';
 import { sendWireRequest, WireResult, WireTimeouts } from './wire';
 import { PlanStream } from './planStream';
@@ -496,14 +497,7 @@ function buildUserContext(req: PlanRequest): string {
     parts.push(`SUPERVISOR VERIFIER STEERING (IMPORTANT - FOLLOW THIS TO FINISH THE TASK):\n${req.verifierFeedback}`);
   }
   if (req.activeSkills && req.activeSkills.length > 0) {
-    const skillText = req.activeSkills
-      .map(
-        (sk) =>
-          `[${sk.name} (${sk.appName})]: ${sk.instructions}${
-            sk.shortcuts.length ? ` | Shortcuts: ${sk.shortcuts.map((s) => `${s.keys}=${s.action}`).join(', ')}` : ''
-          }`,
-      )
-      .join('\n');
+    const skillText = req.activeSkills.map((sk) => formatSkillForPrompt(sk)).join('\n');
     parts.push(`ACTIVE APP SKILLS:\n${skillText}`);
   }
   if (req.mcpTools && req.mcpTools.length > 0) {

@@ -31,6 +31,9 @@ import {
   SessionRecord,
   SessionStreamEvent,
   SkillCategory,
+  SkillHubAccountState,
+  SkillHubUser,
+  SkillSharePreview,
   StoredActionRecord,
   SttProviderId,
   SttTranscribeResult,
@@ -145,7 +148,15 @@ export const IPC_CHANNELS = {
   SKILLS_LEARN: 'chute:skills:learn',
   SKILLS_EXPORT: 'chute:skills:export',
   SKILLS_IMPORT: 'chute:skills:import',
+  SKILLS_PREPARE_SHARE: 'chute:skills:prepare-share',
+  SKILLS_HUB_ACCOUNT: 'chute:skills:hub-account',
+  SKILLS_HUB_LOGIN: 'chute:skills:hub-login',
+  SKILLS_HUB_SIGNUP: 'chute:skills:hub-signup',
+  SKILLS_HUB_LOGOUT: 'chute:skills:hub-logout',
+  SKILLS_HUB_DEVICE_START: 'chute:skills:hub-device-start',
+  SKILLS_HUB_DEVICE_POLL: 'chute:skills:hub-device-poll',
   SKILLS_HUB_SEARCH: 'chute:skills:hub-search',
+  SKILLS_HUB_STAR: 'chute:skills:hub-star',
   SKILLS_HUB_PUBLISH: 'chute:skills:hub-publish',
   SKILLS_HUB_INSTALL: 'chute:skills:hub-install',
   LOCAL_MODELS_STATUS: 'chute:local-models:status',
@@ -378,8 +389,25 @@ export interface ChuteBridgeAPI {
   learnAppSkill: (req?: { appName?: string; goalHint?: string }) => Promise<ChuteSkill>;
   exportSkillJson: (id: string) => Promise<string>;
   importSkillJson: (jsonText: string) => Promise<ChuteSkill>;
-  searchSkillHub: (req?: { query?: string; category?: SkillCategory | 'all' }) => Promise<{ ok: boolean; skills: ChuteSkill[]; error?: string }>;
-  publishSkillToHub: (id: string) => Promise<{ ok: boolean; skill?: ChuteSkill; error?: string }>;
+  prepareShareSkill: (id: string) => Promise<SkillSharePreview>;
+  skillHubAccount: () => Promise<SkillHubAccountState>;
+  skillHubLogin: (req: { identifier: string; password: string }) => Promise<{ ok: boolean; user?: SkillHubUser; error?: string }>;
+  skillHubSignup: (req: { email: string; handle: string; displayName: string; password: string }) => Promise<{ ok: boolean; user?: SkillHubUser; error?: string }>;
+  skillHubLogout: () => Promise<{ ok: boolean }>;
+  skillHubStartBrowserLogin: () => Promise<{ ok: boolean; code?: string; pollToken?: string; verificationUrl?: string; expiresAt?: number; error?: string }>;
+  skillHubPollBrowserLogin: (req: { code: string; pollToken: string }) => Promise<{ ok: boolean; status: 'pending' | 'approved' | 'expired'; user?: SkillHubUser; error?: string }>;
+  searchSkillHub: (req?: {
+    query?: string;
+    category?: SkillCategory | 'all';
+    platform?: 'all' | 'darwin' | 'win32' | 'linux';
+    sort?: 'popular' | 'stars' | 'newest';
+    tag?: string;
+  }) => Promise<{ ok: boolean; skills: ChuteSkill[]; total?: number; error?: string }>;
+  starHubSkill: (id: string) => Promise<{ ok: boolean; starred?: boolean; stars?: number; needsAuth?: boolean; error?: string }>;
+  publishSkillToHub: (
+    id: string,
+    overrides?: Partial<Pick<ChuteSkill, 'name' | 'description' | 'category' | 'tags'>>,
+  ) => Promise<{ ok: boolean; skill?: ChuteSkill; needsAuth?: boolean; findings?: string[]; error?: string }>;
   installHubSkill: (skill: ChuteSkill) => Promise<ChuteSkill>;
   getLocalModelStatus: () => Promise<LocalModelRuntimeStatus>;
   getLocalModelCatalog: () => Promise<LocalModelCatalogItem[]>;

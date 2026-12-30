@@ -29,6 +29,9 @@ import {
   SessionStatus,
   SessionStreamEvent,
   SkillCategory,
+  SkillHubAccountState,
+  SkillHubUser,
+  SkillSharePreview,
   StoredActionRecord,
   SystemIntegrationStatus,
   TaskShortcut,
@@ -102,6 +105,8 @@ interface ChuteUIState {
   skills: ChuteSkill[];
   hubSkills: ChuteSkill[];
   hubLoading: boolean;
+  hubAccount: SkillHubAccountState | null;
+  pendingSharePreview: SkillSharePreview | null;
   learningApp: boolean;
   ttsVoices: TtsVoiceOption[];
   ttsProviders: TtsProviderMeta[];
@@ -209,12 +214,29 @@ interface ChuteUIState {
   settleDoubt: (mine: boolean) => void;
   deleteMemory: (id: string) => Promise<void>;
   toggleSkill: (id: string, enabled: boolean) => Promise<void>;
+  saveSkill: (skill: Partial<ChuteSkill> & { name: string; appName: string; instructions: string }) => Promise<ChuteSkill | null>;
   deleteSkill: (id: string) => Promise<void>;
   learnAppSkill: (appName?: string, goalHint?: string) => Promise<void>;
   exportSkillJson: (id: string) => Promise<string>;
   importSkillJson: (jsonText: string) => Promise<void>;
-  searchSkillHub: (query?: string, category?: SkillCategory | 'all') => Promise<void>;
-  publishSkillToHub: (id: string) => Promise<void>;
+  refreshHubAccount: () => Promise<void>;
+  hubLogin: (identifier: string, password: string) => Promise<{ ok: boolean; user?: SkillHubUser; error?: string }>;
+  hubSignup: (email: string, handle: string, displayName: string, password: string) => Promise<{ ok: boolean; user?: SkillHubUser; error?: string }>;
+  hubLogout: () => Promise<void>;
+  hubStartBrowserLogin: () => Promise<{ ok: boolean; code?: string; pollToken?: string; verificationUrl?: string; expiresAt?: number; error?: string }>;
+  hubPollBrowserLogin: (code: string, pollToken: string) => Promise<{ ok: boolean; status: 'pending' | 'approved' | 'expired'; user?: SkillHubUser; error?: string }>;
+  searchSkillHub: (
+    query?: string,
+    category?: SkillCategory | 'all',
+    opts?: { platform?: 'all' | 'darwin' | 'win32' | 'linux'; sort?: 'popular' | 'stars' | 'newest'; tag?: string },
+  ) => Promise<void>;
+  starHubSkill: (id: string) => Promise<{ ok: boolean; needsAuth?: boolean; error?: string }>;
+  openSharePreview: (id: string) => Promise<void>;
+  dismissSharePreview: () => void;
+  publishSkillToHub: (
+    id: string,
+    overrides?: Partial<Pick<ChuteSkill, 'name' | 'description' | 'category' | 'tags'>>,
+  ) => Promise<{ ok: boolean; needsAuth?: boolean; error?: string }>;
   installHubSkill: (skill: ChuteSkill) => Promise<void>;
   loadSessionDetails: (sessionId: string) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
@@ -300,6 +322,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   maxAgentSteps: 12,
   verbosity: 'normal',
   skillHubUrl: 'https://skills.chute.omnisyncfi.nl',
+  shareLearnedSkills: true,
   dryRun: true,
   level: 'sensible',
   learnTasks: true,
@@ -443,6 +466,8 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   skills: [],
   hubSkills: [],
   hubLoading: false,
+  hubAccount: null,
+  pendingSharePreview: null,
   learningApp: false,
   ttsVoices: [],
   ttsProviders: [],
@@ -837,6 +862,24 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     set({ skills });
   },
 
+  saveSkill: async (skill) => {
+    const api = window.chute;
+    if (!api) return null;
+    const isNew = !skill.id;
+    const saved = await api.saveSkill(skill);
+    const skills = await api.listSkills();
+    set({ skills, statusMessage: `Saved skill "${saved.name}".` });
+    if (isNew && get().settings.shareLearnedSkills !== false) {
+      try {
+        const preview = await api.prepareShareSkill(saved.id);
+        set({ pendingSharePreview: preview });
+      } catch {
+        // Sharing preview is optional.
+      }
+    }
+    return saved;
+  },
+
   deleteSkill: async (id) => {
     const api = window.chute;
     if (!api) return;
@@ -852,7 +895,20 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     try {
       const learned = await api.learnAppSkill({ appName, goalHint });
       const skills = await api.listSkills();
-      set({ skills, learningApp: false, statusMessage: `Learned & saved skill "${learned.name}".` });
+      let pendingSharePreview: SkillSharePreview | null = null;
+      if (get().settings.shareLearnedSkills !== false) {
+        try {
+          pendingSharePreview = await api.prepareShareSkill(learned.id);
+        } catch {
+          // Preview failed; skill is still saved locally.
+        }
+      }
+      set({
+        skills,
+        learningApp: false,
+        pendingSharePreview,
+        statusMessage: `Learned & saved skill "${learned.name}".`,
+      });
     } catch (err) {
       set({
         learningApp: false,
@@ -875,11 +931,95 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     set({ skills, statusMessage: `Imported skill "${imported.name}".` });
   },
 
-  searchSkillHub: async (query, category) => {
+  refreshHubAccount: async () => {
+    const api = window.chute;
+    if (!api) return;
+    const hubAccount = await api.skillHubAccount();
+    set({ hubAccount });
+  },
+
+  hubLogin: async (identifier, password) => {
+    const api = window.chute;
+    if (!api) return { ok: false, error: 'Bridge unavailable.' };
+    const res = await api.skillHubLogin({ identifier, password });
+    if (res.ok && res.user) {
+      const current = get().hubAccount;
+      set({
+        hubAccount: {
+          signedIn: true,
+          user: res.user,
+          githubEnabled: current?.githubEnabled ?? false,
+          hubUrl: current?.hubUrl ?? get().settings.skillHubUrl,
+        },
+        statusMessage: `Signed in to Skill Hub as @${res.user.handle}.`,
+      });
+    }
+    return res;
+  },
+
+  hubSignup: async (email, handle, displayName, password) => {
+    const api = window.chute;
+    if (!api) return { ok: false, error: 'Bridge unavailable.' };
+    const res = await api.skillHubSignup({ email, handle, displayName, password });
+    if (res.ok && res.user) {
+      const current = get().hubAccount;
+      set({
+        hubAccount: {
+          signedIn: true,
+          user: res.user,
+          githubEnabled: current?.githubEnabled ?? false,
+          hubUrl: current?.hubUrl ?? get().settings.skillHubUrl,
+        },
+        statusMessage: `Created Skill Hub account @${res.user.handle}.`,
+      });
+    }
+    return res;
+  },
+
+  hubLogout: async () => {
+    const api = window.chute;
+    if (!api) return;
+    await api.skillHubLogout();
+    set((s) => ({
+      hubAccount: s.hubAccount ? { ...s.hubAccount, signedIn: false, user: null } : null,
+      statusMessage: 'Signed out of Skill Hub.',
+    }));
+  },
+
+  hubStartBrowserLogin: async () => {
+    const api = window.chute;
+    if (!api) return { ok: false, error: 'Bridge unavailable.' };
+    const res = await api.skillHubStartBrowserLogin();
+    if (res.ok && res.verificationUrl) {
+      void api.openExternal(res.verificationUrl);
+    }
+    return res;
+  },
+
+  hubPollBrowserLogin: async (code, pollToken) => {
+    const api = window.chute;
+    if (!api) return { ok: false, status: 'expired', error: 'Bridge unavailable.' };
+    const res = await api.skillHubPollBrowserLogin({ code, pollToken });
+    if (res.ok && res.status === 'approved' && res.user) {
+      const current = get().hubAccount;
+      set({
+        hubAccount: {
+          signedIn: true,
+          user: res.user,
+          githubEnabled: current?.githubEnabled ?? false,
+          hubUrl: current?.hubUrl ?? get().settings.skillHubUrl,
+        },
+        statusMessage: `Connected Skill Hub as @${res.user.handle}.`,
+      });
+    }
+    return res;
+  },
+
+  searchSkillHub: async (query, category, opts) => {
     const api = window.chute;
     if (!api) return;
     set({ hubLoading: true });
-    const res = await api.searchSkillHub({ query, category });
+    const res = await api.searchSkillHub({ query, category, ...opts });
     set({
       hubSkills: res.skills,
       hubLoading: false,
@@ -889,15 +1029,44 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     });
   },
 
-  publishSkillToHub: async (id) => {
+  starHubSkill: async (id) => {
+    const api = window.chute;
+    if (!api) return { ok: false, error: 'Bridge unavailable.' };
+    const res = await api.starHubSkill(id);
+    if (res.ok) {
+      set((s) => ({
+        hubSkills: s.hubSkills.map((sk) =>
+          sk.id === id ? { ...sk, starred: res.starred, stars: res.stars ?? sk.stars } : sk,
+        ),
+      }));
+    }
+    return res;
+  },
+
+  openSharePreview: async (id) => {
     const api = window.chute;
     if (!api) return;
-    const res = await api.publishSkillToHub(id);
-    set({
-      statusMessage: res.ok
-        ? `Shared "${res.skill?.name}" to the Community Skill Hub!`
-        : res.error || 'Failed to publish skill.',
-    });
+    const preview = await api.prepareShareSkill(id);
+    set({ pendingSharePreview: preview });
+  },
+
+  dismissSharePreview: () => set({ pendingSharePreview: null }),
+
+  publishSkillToHub: async (id, overrides) => {
+    const api = window.chute;
+    if (!api) return { ok: false, error: 'Bridge unavailable.' };
+    const res = await api.publishSkillToHub(id, overrides);
+    if (res.ok) {
+      const skills = await api.listSkills();
+      set({
+        skills,
+        pendingSharePreview: null,
+        statusMessage: `Shared "${res.skill?.name}" to the Skill Hub!`,
+      });
+    } else {
+      set({ statusMessage: res.error || 'Failed to publish skill.' });
+    }
+    return res;
   },
 
   installHubSkill: async (skill) => {

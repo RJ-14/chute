@@ -1,16 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Mic, X } from 'lucide-react';
 import { APPROVE, CANCEL, EDIT_PREFIX } from '../../shared/approval';
 import { AgentQuestion } from '../../shared/types';
 
 interface QuestionCardProps {
   question: AgentQuestion;
   onAnswer: (questionId: string, answer: string) => Promise<void>;
+  onVoice?: () => void;
+  listening?: boolean;
 }
 
 export const QuestionCard: React.FC<QuestionCardProps> = ({
   question,
   onAnswer,
+  onVoice,
+  listening,
 }) => {
   const [customReply, setCustomReply] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -71,7 +75,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
     return String(idx + 1);
   };
 
-  if (question.approval) return <ApprovalCard question={question} submitting={submitting} onAnswer={submitAnswer} />;
+  if (question.approval) return <ApprovalCard question={question} submitting={submitting} onAnswer={submitAnswer} onVoice={onVoice} listening={listening} />;
 
   return (
     <div role="dialog" aria-label="Chute needs your input" className="chute-card no-drag chute-question-fade">
@@ -110,9 +114,21 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
           value={customReply}
           onChange={(e) => setCustomReply(e.target.value)}
           aria-label="Your answer"
-          placeholder={question.suggestions.length > 0 ? 'Or answer in your own words' : 'Your answer'}
+          placeholder={listening ? 'Listening…' : question.suggestions.length > 0 ? 'Or answer in your own words' : 'Your answer'}
           className="field flex-1"
         />
+        {onVoice && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onVoice}
+            aria-label={listening ? 'Stop voice answer' : 'Answer by voice'}
+            title={listening ? 'Send voice answer now' : 'Answer by voice'}
+            className={listening ? 'btn-primary' : 'btn-icon'}
+          >
+            {listening ? 'Send now' : <Mic className="h-5 w-5" />}
+          </button>
+        )}
         {customReply.trim() && (
           <button type="submit" disabled={submitting} className="btn">
             Answer
@@ -127,7 +143,13 @@ const YES: Record<NonNullable<AgentQuestion['approval']>['risk'], string> = { se
 const NO: typeof YES = { send: 'Don’t send', publish: 'Cancel', pay: 'Don’t pay', delete: 'Keep it', signin: 'Not now', act: 'No' };
 
 /** The last look before something leaves the computer or disappears. Text that goes out can be changed here. */
-const ApprovalCard: React.FC<{ question: AgentQuestion; submitting: boolean; onAnswer: (answer: string) => Promise<void> }> = ({ question, submitting, onAnswer }) => {
+const ApprovalCard: React.FC<{
+  question: AgentQuestion;
+  submitting: boolean;
+  onAnswer: (answer: string) => Promise<void>;
+  onVoice?: () => void;
+  listening?: boolean;
+}> = ({ question, submitting, onAnswer, onVoice, listening }) => {
   const { risk, draft, app } = question.approval!;
   const [text, setText] = useState(draft ?? '');
   const changed = draft !== undefined && text !== draft;
@@ -147,7 +169,19 @@ const ApprovalCard: React.FC<{ question: AgentQuestion; submitting: boolean; onA
           className="field w-full resize-none text-[15px] leading-relaxed"
         />
       )}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {onVoice && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onVoice}
+            aria-label={listening ? 'Stop voice answer' : 'Answer by voice'}
+            title={listening ? 'Send voice answer now' : 'Say yes, no, or your answer'}
+            className={`${listening ? 'btn-primary' : 'btn-icon'} mr-auto`}
+          >
+            {listening ? 'Send now' : <Mic className="h-5 w-5" />}
+          </button>
+        )}
         <button type="button" className="btn" disabled={submitting} onClick={() => void onAnswer(CANCEL)}>
           {NO[risk]}
         </button>

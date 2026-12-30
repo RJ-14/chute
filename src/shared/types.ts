@@ -53,6 +53,80 @@ export interface SkillShortcut {
   action: string;
 }
 
+export type SkillVariableType = 'text' | 'number' | 'url' | 'path';
+
+export interface SkillVariable {
+  name: string;
+  label: string;
+  description?: string;
+  type?: SkillVariableType;
+  defaultValue?: string;
+  required?: boolean;
+}
+
+export type SkillStepActionHint =
+  | 'click'
+  | 'type'
+  | 'hotkey'
+  | 'drag'
+  | 'scroll'
+  | 'open_url'
+  | 'wait'
+  | 'verify'
+  | 'custom';
+
+export interface SkillStep {
+  id: string;
+  /** Execution order (ascending; lower runs first). */
+  order: number;
+  title: string;
+  instruction: string;
+  actionHint?: SkillStepActionHint;
+  /** Optional delay before starting this step (ms, 0..30000). */
+  waitBeforeMs?: number;
+  /** Optional delay after completing this step (ms, 0..30000). */
+  waitAfterMs?: number;
+  /** Optional per-step timeout budget (ms). */
+  timeoutMs?: number;
+  /** Retries allowed if this step fails (0..5). */
+  retries?: number;
+  /** How to handle a failure in this step. */
+  onError?: 'stop' | 'skip' | 'retry' | 'ask_user';
+  /** Pause and ask the user before carrying out this step. */
+  requiresConfirm?: boolean;
+  /** Expected visual or state post-condition before moving to the next step. */
+  expect?: string;
+}
+
+export interface SkillTriggers {
+  urlPatterns?: string[];
+  windowTitles?: string[];
+  keywords?: string[];
+}
+
+export interface SkillHubUser {
+  id: string;
+  handle: string;
+  displayName: string;
+  email?: string;
+  avatarUrl?: string;
+  githubLogin?: string;
+}
+
+export interface SkillHubAccountState {
+  signedIn: boolean;
+  user: SkillHubUser | null;
+  githubEnabled: boolean;
+  hubUrl: string;
+}
+
+export interface SkillSharePreview {
+  skillId: string;
+  cleaned: ChuteSkill;
+  findings: string[];
+  defaultShare: boolean;
+}
+
 export interface ChuteSkill {
   id: string;
   slug: string;
@@ -64,11 +138,23 @@ export interface ChuteSkill {
   instructions: string;
   shortcuts: SkillShortcut[];
   uiHints?: string[];
+  /** Execution and matching priority (1..100, default 50). Higher wins ties. */
+  priority?: number;
+  triggers?: SkillTriggers;
+  variables?: SkillVariable[];
+  /** Ordered multi-step task workflow with wait times, retries, and post-conditions. */
+  steps?: SkillStep[];
+  tags?: string[];
   author: string;
+  authorHandle?: string;
   version: string;
   enabled: boolean;
   source: 'builtin' | 'learned' | 'community' | 'imported';
   downloads?: number;
+  stars?: number;
+  starred?: boolean;
+  verified?: boolean;
+  hubId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -664,6 +750,8 @@ export interface AppSettings extends MicSettings {
   maxAgentSteps: number;
   verbosity: VerbosityLevel;
   skillHubUrl: string;
+  /** When on (default), Chute asks to share newly created or learned skills to Skill Hub (after scrubbing personal details). */
+  shareLearnedSkills?: boolean;
   dryRun: boolean;
   /** How free Chute is. God mode is not a setting: it ends by itself. */
   level: SavedLevel;
