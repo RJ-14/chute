@@ -21,7 +21,9 @@ describe('the waking words in a text', () => {
     ['Chute, stop', 'Stop'],
     ['okay. Hey Chute, stop', 'Stop'],
     ['Hey Chute…', ''],
-    ['Hey Chute, hey Chute is my name', 'Hey Chute is my name'],
+    ['Hey shoot. Hey shoot.', ''],
+    ['Hey Chute, hey Chute, hey Chute, open Safari', 'Open Safari'],
+    ['Hey Chute, chute is a word', 'Chute is a word'],
     ['Hey Chute, 5 minutes', '5 minutes'],
   ])('%s', (text, rest) => expect(afterWake(text, PHRASE)).toBe(rest));
 

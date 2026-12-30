@@ -22,7 +22,7 @@ interface CommandRowProps {
 export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps, panelKeys, enterLabel }) => {
   const {
     settings, status, statusMessage, run, shortcuts, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel, automations,
-    god, setGodMode, updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, openAt, updateSettings, installUpdateNow, vault, vaultStep, members, byHand, choosePerson, otherVoice,
+    god, setGodMode, updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, openAt, updateSettings, installUpdateNow, vault, vaultStep, members, byHand, choosePerson, otherVoice, follow,
   } = useChuteStore();
   const [noting, setNoting] = useState(false);
   const busy = status === 'thinking' || status === 'acting';
@@ -174,8 +174,8 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
           <button
             type="button"
             onClick={toggleVoice}
-            aria-label={isListeningVoice ? 'Stop voice input' : 'Start voice input'}
-            title={isListeningVoice ? 'Done talking' : otherVoice ? 'That was somebody Chute does not listen to' : 'Talk. Right-click for how Chute hears you'}
+            aria-label={isListeningVoice ? 'Stop voice input' : follow && !follow.endedAt && follow.source === 'microphone' ? 'Stop writing down or translating' : 'Start voice input'}
+            title={isListeningVoice ? 'Done talking' : follow && !follow.endedAt && follow.source === 'microphone' ? 'Stop listening along' : otherVoice ? 'That was somebody Chute does not listen to' : 'Talk. Right-click for how Chute hears you'}
             onContextMenu={(e) => {
               e.preventDefault();
               if (!isListeningVoice) openAt('thinking', ['microphone']);

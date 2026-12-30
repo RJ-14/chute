@@ -1829,7 +1829,6 @@ export class SessionOrchestrator {
       if (verified) {
         captionMetaParts.push(`✓ Verified${verifierModelLabel ? ` by ${verifierModelLabel}` : ''}`);
       }
-      captionMetaParts.push(`${firstTtfaMs}ms`);
 
       const nextCaption = settings.liveCaptionsEnabled
         ? {

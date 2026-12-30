@@ -23,17 +23,36 @@ const BEFORE = 2;
 
 const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
+/** Without a model there is no list, and people can still say its name. */
+export const NAMES = ['chute', 'shoot', 'shute', 'shoots', 'shoes', 'chutes', 'choot', 'chut', 'shut', 'schoot', 'schute', 'sjoet', 'sjoot', 'sjut'];
+
+/** What was said after "Chute", with or without "hey" before it. Only for sentences that have to fit a command as a whole: "shoot" is a word too. */
+export function calledChute(text: string, names: string[]): string | undefined {
+  const m = text.match(/^[\s"“]*([^\s,.!?;:…-]+)[\s,.!?;:…-]*(.*)$/su);
+  if (!m) return undefined;
+  if (names.includes(bare(m[1]))) return m[2];
+  const next = HEY.test(bare(m[1])) ? m[2].match(/^([^\s,.!?;:…-]+)[\s,.!?;:…-]*(.*)$/su) : null;
+  return next && names.includes(bare(next[1])) ? next[2] : undefined;
+}
+
 /** What was said after the waking words. Undefined when they are not there: then it was not meant for Chute. */
 export function afterWake(text: string, phrase: WakePhrase): string | undefined {
+  let rest = afterOnce(text, phrase, BEFORE);
+  // Whoever is not sure that it was heard says it again.
+  for (let again = rest; again !== undefined; again = afterOnce(again, phrase, 0)) rest = again;
+  return rest;
+}
+
+function afterOnce(text: string, phrase: WakePhrase, before: number): string | undefined {
   const words = [...text.matchAll(/[^\s,.!?;:…-]+/gu)].map((m) => ({ word: bare(m[0]), end: m.index + m[0].length }));
   const names = phrase.names.map((n) => n.split(' ').map(bare).join(''));
-  for (let i = 0; i <= Math.min(BEFORE, words.length - 1); i++) {
+  for (let i = 0; i <= Math.min(before, words.length - 1); i++) {
     // "Heychute" in one word.
     if (names.some((n) => words[i].word === `hey${n}`)) return rest(text, words[i].end);
     const hey = HEY.test(words[i].word);
     if (!hey && i > 0) continue;
     // Some engines leave the "hey" out. Then only the name as it is really written counts, right at the start: "shoot" is a word too.
-    const fits = hey ? names : names.slice(0, 1);
+    const fits = hey ? names : before > 0 ? names.slice(0, 1) : [];
     for (const length of [2, 1]) {
       const some = words.slice(hey ? i + 1 : i, (hey ? i + 1 : i) + length);
       if (some.length === length && fits.includes(some.map((w) => w.word).join(''))) return rest(text, some[length - 1].end);

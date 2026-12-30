@@ -219,7 +219,7 @@ const MAX_TURN_MS = 60_000;
 /** After somebody else was taken for the user twice, Chute talks on until the right voice has said this much. */
 const SURE_MS = 1000;
 
-async function toBase64(blob: Blob): Promise<string> {
+export async function toBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -245,6 +245,8 @@ export class AudioClipRecorder {
     recognition?: Recognition;
     /** In which language this person speaks. */
     languageOf?: (who: string) => string | undefined;
+    /** Words the speech engine can expect. */
+    hint?: string;
     /** Leaves out the waking words. */
     bare?: (text: string) => string;
     /** Something is going on that "stop" would stop. */
@@ -317,7 +319,7 @@ export class AudioClipRecorder {
     let told = false;
 
     const send = async (sound: Blob, language = opts.language): Promise<SttTranscribeResult> =>
-      api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine });
+      api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine, ...(opts.hint && { hint: opts.hint }) });
     const everything = () => woken?.sound() ?? new Blob(this.chunks, { type: mimeType });
     const sofar = () => recognition?.sofar() ?? { key: '' };
     const sound = async (of: ReturnType<typeof sofar>) => (await of.sound?.()) ?? everything();

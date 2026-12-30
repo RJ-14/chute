@@ -3,6 +3,8 @@ import { acts, Draft, inSentence, stepText, triggerText } from '../shared/automa
 import type { AppSettings } from '../shared/types';
 import type { SavedLevel } from '../shared/permissions';
 import { readWhen } from '../shared/when';
+import { Command, readCommand } from '../shared/commands';
+import { translationName } from '../shared/languages';
 
 export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts' | 'network' | 'people' | 'extensions';
 
@@ -15,6 +17,7 @@ export type Intent =
   | { kind: 'cancel'; label: string; id: string }
   | { kind: 'tour'; label: string }
   | { kind: 'lockVault'; label: string }
+  | { kind: 'follow'; label: string; command: Extract<Command, { do: 'transcribe' | 'translate' }> }
   | { kind: 'task'; label: string };
 
 const TASK: Intent = { kind: 'task', label: 'start this task' };
@@ -99,6 +102,12 @@ export function readIntent(text: string, settings: Pick<AppSettings, 'ttsRate' |
   const said = text.trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '').replace(/^(please|could you|can you|kun je|wil je) /i, '').replace(/ (please|alsjeblieft|graag)$/i, '');
   const low = said.toLowerCase();
   if (!low) return TASK;
+
+  const command = readCommand(said);
+  if (command?.do === 'transcribe' || command?.do === 'translate') {
+    const what = command.do === 'transcribe' ? 'write down what is said' : `translate what is said${command.to ? ` to ${translationName(command.to)}` : ''}`;
+    return { kind: 'follow', command, label: `${what}${command.from === 'computer' ? ' on this computer' : ''}` };
+  }
 
   const draft = readWhen(said, now);
   if (draft) {

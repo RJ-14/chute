@@ -18,6 +18,7 @@ import {
   TtsProviderMeta,
   TtsVoiceOption,
 } from '../../shared/types';
+import { VoiceCommands } from './VoiceCommands';
 import { WakeWordSetting } from './WakeWordSetting';
 import { listSystemVoices, SystemVoiceOption } from '../audio/ttsPlayer';
 
@@ -421,6 +422,7 @@ export const VoiceTtsPanel: React.FC<VoiceTtsPanelProps> = ({
         )}
 
         <WakeWordSetting />
+        <VoiceCommands />
 
         <label className="flex items-center justify-between cursor-pointer text-slate-300 py-1.5">
           <div>

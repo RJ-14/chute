@@ -71,6 +71,7 @@ mac:
       arch: [arm64, x64]
   extendInfo:
     NSMicrophoneUsageDescription: Chute uses the microphone for real-time voice commands.
+    NSAudioCaptureUsageDescription: Chute listens to the sound of this computer only while you let it write that down or translate it.
     NSScreenCaptureUsageDescription: Chute streams your screen to perform real-time computer use.
     NSAccessibilityUsageDescription: Chute uses Accessibility APIs for instant UI automation.
 linux:
