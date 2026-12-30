@@ -13,6 +13,7 @@ export interface BarWindow {
   ready: Promise<void>;
   destroy(): void;
   passThrough(on: boolean): void;
+  bounds(): { x: number; y: number; width: number; height: number };
 }
 
 export interface BarDeps {
@@ -26,6 +27,7 @@ export interface BarDeps {
 export class SessionBar implements SessionBarLike {
   onDisconnect: () => void = () => {};
   private bar?: BarWindow;
+  private asking?: () => void;
 
   constructor(private readonly deps: BarDeps) {}
 
@@ -70,6 +72,16 @@ export class SessionBar implements SessionBarLike {
     this.bar?.passThrough(on);
   }
 
+  /** Where it is, while there is one. */
+  bounds(): ReturnType<BarWindow['bounds']> | undefined {
+    return this.bar?.bounds();
+  }
+
+  /** Chute itself is about to click or type, and must never press yes here. */
+  cancelAsk(): void {
+    this.asking?.();
+  }
+
   ask(device: string, pictures: [string, string, string]): Promise<boolean> {
     return new Promise((resolve) => {
       let win: BarWindow | undefined;
@@ -78,10 +90,12 @@ export class SessionBar implements SessionBarLike {
         if (done) return;
         done = true;
         clearTimeout(late);
+        this.asking = undefined;
         resolve(yes);
         win?.destroy();
       };
       const late = setTimeout(() => answer(false), ANSWER_MS);
+      this.asking = () => answer(false);
       win = this.deps.open({ kind: 'ask', device, pictures }, { answer, closed: () => answer(false) });
       inTime(win.ready).catch(() => answer(false));
     });

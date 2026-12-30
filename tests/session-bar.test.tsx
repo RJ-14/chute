@@ -39,7 +39,7 @@ describe('the window of the bar', () => {
       open: (state, on) => {
         const w = { state, ...on, destroyed: false, through: false };
         windows.push(w);
-        return { ready: o.ready?.() ?? Promise.resolve(), destroy: () => ((w.destroyed = true), on.closed()), passThrough: (t) => void (w.through = t) } satisfies BarWindow;
+        return { ready: o.ready?.() ?? Promise.resolve(), destroy: () => ((w.destroyed = true), on.closed()), passThrough: (t) => void (w.through = t), bounds: () => ({ x: 1, y: 2, width: 3, height: 4 }) } satisfies BarWindow;
       },
       register: (k, fn) => !o.taken && Boolean(keys.set(k, fn)),
       unregister: (k) => void keys.delete(k),
@@ -109,6 +109,13 @@ describe('the window of the bar', () => {
     const late = ask();
     await vi.advanceTimersByTimeAsync(120_000);
     expect([await late, s.windows[3].destroyed]).toEqual([false, true]);
+  });
+  it('takes the question away when Chute uses the computer itself', async () => {
+    const s = start();
+    const asked = s.bar.ask('Tablet', PICTURES);
+    s.bar.cancelAsk();
+    expect([await asked, s.windows[0].destroyed]).toEqual([false, true]);
+    s.bar.cancelAsk();
   });
   it('cannot ask when the window does not open', async () => {
     const s = start({ ready: () => Promise.reject(new Error('no')) });

@@ -277,6 +277,8 @@ export interface AgentQuestion {
   createdAt: number;
   /** Asks for a permission or an approval, so not every voice may say yes. */
   leave?: true;
+  /** The suggestions that save a rule. Those are only for whoever sits at the computer. */
+  lasting?: string[];
   /** Whose task it is, when that is not the owner. */
   by?: string;
   approval?: {

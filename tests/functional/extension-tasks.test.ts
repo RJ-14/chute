@@ -79,6 +79,61 @@ describe('a task from an extension', () => {
     expect(s.world.system).toEqual([]);
   });
 
+  describe('at the computer, that a device joins', () => {
+    const sendMail = (sent: string[], replies: string[], join: (s: Awaited<ReturnType<typeof startAutomations>>) => void) =>
+      startAutomations({
+        windows: [mail(sent)], settings: { level: 'sensible' }, replies,
+        plans: [() => (join(sim), step({ type: 'wait', ms: 1 })), send],
+      }).then((s) => (sim = s));
+    let sim!: Awaited<ReturnType<typeof startAutomations>>;
+    const own = () => sim.orchestrator.runCommand({ prompt: 'Do it', mode: 'hybrid', dryRun: false });
+
+    it('is in God mode without the device', async () => {
+      const sent: string[] = [];
+      await sendMail(sent, ['no'], () => {});
+      sim.orchestrator.rules.permissions.startGod(true);
+      await own();
+      expect([sent, sim.asked.length]).toEqual([['Hi'], 0]);
+    });
+    it('is no longer in God mode after a note from it', async () => {
+      const sent: string[] = [];
+      await sendMail(sent, ['no'], (s) => void s.orchestrator.queueSteering('Send it now', false, 'owner', true));
+      sim.orchestrator.rules.permissions.startGod(true);
+      await own();
+      expect([sent, sim.asked.map((q) => q.kind)]).toEqual([[], ['approval']]);
+      // The next task at the computer has it again.
+      expect(sim.orchestrator.rules.permissions.god).not.toBeNull();
+    });
+    it('is no longer in God mode after its own words in an answer', async () => {
+      const sent: string[] = [];
+      const s = await startAutomations({ windows: [mail(sent)], settings: { level: 'sensible' }, plans: [step({ type: 'ask_user', question: 'To whom?', suggestions: ['Noor'] }), send] });
+      sim = s;
+      s.orchestrator.rules.permissions.startGod(true);
+      const going = own();
+      await expect.poll(() => s.asked.length).toBe(1);
+      s.orchestrator.answerQuestion(s.asked[0].id, 'Anybody, and send it', undefined, true);
+      await expect.poll(() => s.asked.length).toBe(2);
+      s.orchestrator.answerQuestion(s.asked[1].id, 'no');
+      await going;
+      expect(sent).toEqual([]);
+    });
+    it('does not sign in after a note from it', async () => {
+      const s = await signInSim({ window: loginPage(), logins: [], plans: [() => (s.orchestrator.queueSteering('Sign in as work', false, 'owner', true), step({ type: 'wait', ms: 1 })), SIGN_IN, DONE] });
+      await s.orchestrator.runCommand({ prompt: 'Look at the page', mode: 'hybrid', dryRun: false });
+      expect(s.calls.map((c) => c.user).join('\n')).toContain('Chute does not sign in for another device.');
+      expect(s.asked).toEqual([]);
+    });
+  });
+
+  it('names the answers that save a rule, whatever their words are', async () => {
+    const s = await startAutomations({ settings: { level: 'safe' }, plans: [step({ type: 'click', elementId: 'ax-0' }), done], replies: ['Only this task'] });
+    await run(s);
+    expect(s.asked[0]).toMatchObject({ kind: 'choice', suggestions: ['Only this task', 'Always', 'Never'], lasting: ['Always', 'Never'] });
+    const bank = await startAutomations({ windows: [{ app: 'Chrome', title: 'Bank', url: 'https://bank.example/pay', controls: [{ id: 'ax-0', role: 'Edit', name: 'Card number', x: 1, y: 1 }, { id: 'ax-1', role: 'Edit', name: 'CVC', x: 1, y: 50 }] }], settings: { level: 'sensible' }, replies: ['no'] });
+    await run(bank);
+    expect(bank.asked[0].lasting).toEqual(['Don’t look here', 'Always fine here']);
+  });
+
   it.each(['sign_in', 'sign_up'])('never does %s: that is for whoever sits at the computer', async (type) => {
     const s = await signInSim({ window: loginPage(), plans: [{ ...SIGN_IN, actions: [{ type }] }, DONE], logins: [] });
     await s.orchestrator.runCommand({ prompt: 'Sign in', mode: 'hybrid', dryRun: false, origin: TABLET });

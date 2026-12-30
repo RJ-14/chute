@@ -1,4 +1,3 @@
-import { ALWAYS, ALWAYS_HERE, NEVER } from '../../shared/approval';
 import { Device, DeviceInput, DeviceScreen, ExtensionEvent, ExtensionReply, ExtensionRequest, ExtensionState, SessionEnd } from '../../shared/extensions';
 import { AgentQuestion, ComputerAction, SessionStatus, SessionStreamEvent } from '../../shared/types';
 import { PointerStep } from '../os/driver';
@@ -24,8 +23,13 @@ export interface GateDeps {
   screens(): DeviceScreen[];
   /** From 0 to 1 over a screen, to the coordinates of a click. */
   toScreen(id: string, x: number, y: number): { x: number; y: number };
+  /** Whether Chute's own bar is there, which only the person at the computer may press. */
+  covered(id: string, x: number, y: number): boolean;
+  /** Whether Chute itself listens to these keys. */
+  ownKeys(keys: string[]): boolean;
   previewOnly(): boolean;
   askDevice(name: string, pictures: [string, string, string]): Promise<boolean>;
+  cancelAsk(): void;
   devices(): Device[];
   saveDevices(devices: Device[]): void;
   transcribe(audioBase64: string, mimeType: string): Promise<string>;
@@ -42,8 +46,6 @@ const MAX_KEPT = 50;
 const MAX_WAITING = 40;
 const PER_SECOND = { input: 120, other: 20 };
 const OVER = new Set<SessionStatus>(['interrupted', 'error', 'idle']);
-/** These save a rule, and only the computer itself may change rules. */
-const LASTING = [ALWAYS, ALWAYS_HERE, NEVER];
 
 /** A sentence the extension may show. Anything else that goes wrong stays inside. */
 export class Refused extends Error {}
@@ -107,7 +109,7 @@ export class ExtensionGate {
 
   private session?: { device: Device; screen: string };
   private opening?: { cancelled: boolean };
-  private asking = false;
+  private asking?: { cancelled: boolean };
   private readonly blocks = new Set<'vault' | 'locked'>();
   /** Runs until the extension says that the picture stopped. */
   private stopping?: NodeJS.Timeout;
@@ -120,9 +122,11 @@ export class ExtensionGate {
   private lastMove?: { x: number; y: number };
 
   private question?: AgentQuestion;
+  /** The same, as a device may see it. */
+  private asked?: ExtensionEvent;
   private task?: ExtensionEvent;
   /** The task that a device started. `end`: it was over while nobody was connected. */
-  private own?: { end?: ExtensionEvent };
+  private own?: { running: boolean; end?: ExtensionEvent };
   private telling: Promise<void> = Promise.resolve();
   private readonly counts = { input: { since: 0, n: 0 }, other: { since: 0, n: 0 } };
 
@@ -163,7 +167,7 @@ export class ExtensionGate {
       case 'state': return this.state();
       case 'addDevice': return this.addDevice(r.id, r.name, r.pictures);
       case 'open': return this.open(r.device);
-      case 'close': return void this.close();
+      case 'close': return this.close('device');
       case 'screen': {
         if (!this.deps.screens().some((s) => s.id === r.id)) throw new Refused('That screen is not there.');
         this.letGo();
@@ -172,14 +176,18 @@ export class ExtensionGate {
       }
       case 'task': return this.start(r.prompt);
       case 'note':
+        this.notLocked();
         if (!this.deps.note(r.text)) throw new Refused('There is no task to add this to.');
         return;
       case 'stop': return void this.deps.stop();
-      case 'undo': return this.deps.undo();
+      case 'undo':
+        this.notLocked();
+        return this.deps.undo().then(async ({ ok, message }) => ({ ok, message: await this.deps.scrub(message) }));
       case 'answer': return this.reply(r.question, r.answer);
       case 'input': return this.input(r.input);
       case 'alive':
-        if (this.held) this.holdOn();
+        if (this.held && this.whyNoInput()) this.letGo();
+        else if (this.held) this.holdOn();
         return;
       case 'transcribe': return this.deps.transcribe(r.audioBase64, r.mimeType);
       case 'keep': {
@@ -210,19 +218,21 @@ export class ExtensionGate {
   // -------------------------------------------------------------- devices and sessions
 
   private async addDevice(id: string, given: string, pictures: [string, string, string]): Promise<void> {
-    // Somebody who is connected could press yes from there.
+    // Somebody who is connected could press yes from there, and so could a task.
     if (this.session || this.opening) throw new Refused('Disconnect first, then add a device.');
+    if (this.deps.busy()) throw new Refused('Chute is working. Add the device when it is done.');
     if (this.asking) throw new Refused('Chute is already asking about a device.');
     const name = given.replace(/\p{C}/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40);
     if (!name) throw new Refused('The device needs a name.');
     if (this.deps.devices().some((d) => d.id === id)) throw new Refused('This device was already added.');
     if (this.deps.devices().length >= MAX_DEVICES) throw new Refused(`There are ${MAX_DEVICES} devices already. Remove one first.`);
-    this.asking = true;
+    const asking = { cancelled: false } as { cancelled: boolean };
+    this.asking = asking;
     try {
-      if (!(await this.deps.askDevice(name, pictures))) throw new Refused('The user said no at the computer.');
+      if (!(await this.deps.askDevice(name, pictures)) || asking.cancelled) throw new Refused('The user said no at the computer.');
       this.deps.saveDevices([...this.deps.devices(), { id, name, addedAt: Date.now() }]);
     } finally {
-      this.asking = false;
+      this.asking = undefined;
     }
   }
 
@@ -250,36 +260,26 @@ export class ExtensionGate {
     this.session = { device, screen: screen.id };
     this.deps.saveDevices(this.deps.devices().map((d) => (d.id === id ? { ...d, lastUsedAt: Date.now() } : d)));
     if (this.blocks.size > 0) this.pause();
-    if (this.own?.end) {
-      this.tell(this.own.end);
-      this.own = undefined;
-    }
-    if (this.deps.busy()) {
-      if (this.task) this.tell(this.task);
-      if (this.question) this.tell(this.asDeviceSees(this.question));
-    }
+    this.tellWhatHappened();
     return this.state();
   }
 
-  /** The device goes away; what it started goes on. */
-  private close(): void {
+  /** What the device started goes on. The picture has to stop, whoever asked for this. */
+  private close(why: SessionEnd): void {
     if (this.opening) this.opening.cancelled = true;
     if (!this.session) return;
     this.letGo();
     this.session = undefined;
     this.paused = false;
-    this.confirmed();
     void this.onSession(null).catch(() => {});
+    this.expectStop();
+    this.onEvent({ type: 'closed', why });
   }
 
   /** The user, or Chute itself, ends it. */
   end(why: SessionEnd): void {
-    const connected = Boolean(this.session);
-    if (this.own && !this.own.end) this.deps.stop();
-    this.close();
-    if (!connected) return;
-    this.expectStop();
-    this.onEvent({ type: 'closed', why });
+    if (this.own?.running) this.deps.stop();
+    this.close(why);
   }
 
   remove(id: string): void {
@@ -351,6 +351,8 @@ export class ExtensionGate {
   private input(input: DeviceInput): void {
     const why = this.whyNoInput();
     if (why) throw new Refused(why);
+    if (input.type === 'keys' && this.deps.ownKeys(input.keys)) throw new Refused('Chute uses these keys itself.');
+    if ((input.type === 'click' || (input.type === 'pointer' && input.phase === 'down')) && this.deps.covered(this.session!.screen, input.x, input.y)) throw new Refused('Only somebody at the computer can press that.');
     if (this.waiting >= MAX_WAITING) throw new Refused('Too many requests.');
     const at = 'x' in input ? this.deps.toScreen(this.session!.screen, input.x, input.y) : undefined;
     if (input.type !== 'pointer') {
@@ -409,47 +411,68 @@ export class ExtensionGate {
     this.later(() => this.deps.pointer({ phase: 'up', ...at }), true);
   }
 
+  /** Something is still on its way to the computer, or held down. */
+  get holding(): boolean {
+    return Boolean(this.held) || this.waiting > 0;
+  }
+
+  async settled(): Promise<void> {
+    while (this.waiting > 0) await this.line;
+  }
+
   // -------------------------------------------------------------- tasks
 
-  private start(prompt: string): void {
+  private notLocked(): void {
     if (this.blocks.has('locked')) throw new Refused('The computer is locked.');
+  }
+
+  private start(prompt: string): void {
+    this.notLocked();
     this.letGo();
-    const own: NonNullable<typeof this.own> = (this.own = {});
+    const own: NonNullable<typeof this.own> = (this.own = { running: true });
     void this.deps
       .run(prompt, this.session!.device.name)
       .catch((): TaskEnd => ({ status: 'error', answer: 'That did not work.' }))
       .then((end) => {
         // A newer task took its place.
         if (this.own !== own) return;
-        const event: ExtensionEvent = { type: 'task', ...end };
-        if (this.session) {
-          this.own = undefined;
-          this.tell(event);
-        } else own.end = event;
+        own.running = false;
+        this.tell({ type: 'task', ...end }, (event, told) => {
+          own.end = told ? undefined : event;
+        });
       });
   }
 
   /** Everything the user sees of a task, also of one that was started at the computer. */
   heard(e: SessionStreamEvent): void {
     if (e.sessionId === 'system') return;
-    if (this.held && this.deps.busy()) this.letGo();
+    if (this.deps.busy()) {
+      this.letGo();
+      if (this.asking && !this.asking.cancelled) {
+        this.asking.cancelled = true;
+        this.deps.cancelAsk();
+      }
+    }
     if (e.pendingQuestion) {
-      this.question = e.pendingQuestion;
-      this.tell(this.asDeviceSees(e.pendingQuestion));
+      const q = (this.question = e.pendingQuestion);
+      this.tell(this.asDeviceSees(q), (event) => {
+        if (this.question === q) this.asked = event;
+      });
       return;
     }
     if (e.pendingQuestion === null && this.question) {
-      this.question = undefined;
+      this.question = this.asked = undefined;
       this.tell({ type: 'questionGone' });
     }
     const over = OVER.has(e.status);
     if (over) this.task = undefined;
     // Its own task ends with the answer of `run`, which knows more.
-    if (over && this.own && !this.own.end) return;
+    if (over && this.own?.running) return;
     if (!e.headline && !e.answerText && !over) return;
     const event: ExtensionEvent = { type: 'task', status: e.status, ...(e.headline && { headline: e.headline }), ...(e.answerText && { answer: e.answerText }), ...(e.undoable && { undoable: e.undoable }) };
-    if (!over) this.task = event;
-    this.tell(event);
+    this.tell(event, (clean) => {
+      if (!over) this.task = clean;
+    });
   }
 
   private onlyAtComputer(q: AgentQuestion): boolean {
@@ -462,7 +485,7 @@ export class ExtensionGate {
     return {
       ...base,
       ...(q.context && { context: q.context }),
-      suggestions: q.kind === 'approval' ? q.suggestions.filter((s) => !LASTING.includes(s)) : q.suggestions,
+      suggestions: q.suggestions.filter((s) => !q.lasting?.includes(s)),
       ...(q.approval?.draft && { draft: q.approval.draft }),
     };
   }
@@ -471,23 +494,48 @@ export class ExtensionGate {
     const q = this.question;
     if (!q || q.id !== id) throw new Refused('That question is no longer open.');
     if (this.onlyAtComputer(q)) throw new Refused('Answer this at the computer.');
-    if (q.kind === 'approval' && LASTING.includes(answer.trim())) throw new Refused('Only the computer itself can change a rule.');
+    this.notLocked();
+    if (q.lasting?.includes(answer.trim())) throw new Refused('Only the computer itself can change a rule.');
     if (!this.deps.answer(id, answer)) throw new Refused('That question is no longer open.');
   }
 
-  /** In order, and without what came out of the vault. */
-  private tell(event: ExtensionEvent): void {
+  /**
+   * In order, and without what came out of the vault. Cleaned at once, also when nobody is connected:
+   * later, when the vault is locked again, nobody knows any more what has to go.
+   */
+  private tell(event: ExtensionEvent, keep?: (clean: ExtensionEvent, told: boolean) => void): void {
     const to = this.session;
-    if (!to) return;
-    const clean = async (value: unknown): Promise<unknown> => {
-      if (typeof value === 'string') return this.deps.scrub(value);
-      return Array.isArray(value) ? Promise.all(value.map(clean)) : value;
-    };
+    const cleaned = this.clean(event);
+    cleaned.catch(() => {});
     this.telling = this.telling
       .then(async () => {
-        const entries = await Promise.all(Object.entries(event).map(async ([k, v]) => [k, k === 'type' || k === 'id' || k === 'status' || k === 'kind' ? v : await clean(v)]));
-        if (this.session === to) this.onEvent(Object.fromEntries(entries) as ExtensionEvent);
+        const clean = await cleaned;
+        const told = to !== undefined && this.session === to;
+        keep?.(clean, told);
+        if (told) this.onEvent(clean);
       })
       .catch(() => {});
+  }
+
+  /** For a device that just connected: how its last task ended, and what is going on now. */
+  private tellWhatHappened(): void {
+    const to = this.session;
+    this.telling = this.telling.then(() => {
+      if (this.session !== to) return;
+      const { own } = this;
+      const now = this.deps.busy() ? [this.task, this.asked] : [];
+      for (const event of [own?.end, ...now]) if (event) this.onEvent(event);
+      if (own?.end) own.end = undefined;
+    });
+  }
+
+  private async clean(event: ExtensionEvent): Promise<ExtensionEvent> {
+    const plain = new Set(['type', 'id', 'status', 'kind']);
+    const scrub = async (value: unknown): Promise<unknown> => {
+      if (typeof value === 'string') return this.deps.scrub(value);
+      return Array.isArray(value) ? Promise.all(value.map(scrub)) : value;
+    };
+    const entries = await Promise.all(Object.entries(event).map(async ([k, v]) => [k, plain.has(k) ? v : await scrub(v)]));
+    return Object.fromEntries(entries) as ExtensionEvent;
   }
 }

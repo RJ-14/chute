@@ -200,6 +200,8 @@ export class SessionOrchestrator {
   private currentAbort: AbortController | null = null;
   /** Who asked for what is being done now. */
   private currentOrigin?: CommandOrigin;
+  /** Somebody on another device had a say in this task. From then on it gets no more freedom than a task from there. */
+  private steeredFromDevice = false;
   /** Whose task it is. Automations and other programs work for the owner. */
   private currentAsker?: Asker;
   readonly people: People;
@@ -234,7 +236,7 @@ export class SessionOrchestrator {
   ) {
     this.osDriver = shield.driver;
     this.rules = shield.rules;
-    this.rules.permissions.forUser = () => Boolean(this.currentAbort) && !this.currentOrigin && this.programsLooking === 0;
+    this.rules.permissions.forUser = () => Boolean(this.currentAbort) && !this.currentOrigin && !this.steeredFromDevice && this.programsLooking === 0;
     this.people = hooks.people ?? new People(store);
     this.rules.permissions.guest = () => this.currentAsker?.owner === false && this.programsLooking === 0;
     this.rules.permissions.toolName = (id) => mcpClient?.listServers().find((s) => s.config.id === id)?.config.name;
@@ -256,13 +258,14 @@ export class SessionOrchestrator {
    * steering immediately on the next cycle without killing flow.
    * When interruptCurrent is true, aborts the current in-flight model step immediately and pivots.
    */
-  queueSteering(instruction: string, interruptCurrent = false, who?: string): boolean {
+  queueSteering(instruction: string, interruptCurrent = false, who?: string, fromDevice = false): boolean {
     const clean = instruction.trim();
     // An automation does what its card says, for the people on that card; something else is a new task.
     if (!clean || !this.currentAbort || this.automating) return false;
     // The task goes on with the freedom of whoever started it, so nobody else may give it another turn. The owner may.
     const by = this.people.asker(who);
     if (!by.owner && by.id !== this.currentAsker?.id) return false;
+    if (fromDevice) this.steeredFromDevice = true;
     this.liveSteeringQueue.push(clean);
     if (interruptCurrent && this.stepAbort) {
       this.stepAbort.abort(new Error('Live user steer pivot'));
@@ -475,11 +478,13 @@ export class SessionOrchestrator {
     if (!approved) throw new Error('The user did not approve this.');
   }
 
-  /** `spoken`: it was said, by `who` when Chute recognizes voices. */
-  answerQuestion(questionId: string, answer: string, spoken?: { who?: string }): boolean {
+  /** `spoken`: it was said, by `who` when Chute recognizes voices. `fromDevice`: own words from there steer the task. */
+  answerQuestion(questionId: string, answer: string, spoken?: { who?: string }, fromDevice = false): boolean {
     if (!this.pendingQuestion) return false;
     if (questionId && this.pendingQuestion.question.id !== questionId) return false;
     if (spoken && !mayAnswer(this.pendingQuestion.question, spoken.who)) return false;
+    const own = !this.pendingQuestion.question.suggestions.includes(answer.trim()) && !['approve', 'cancel'].includes(readApproval(answer).kind);
+    if (fromDevice && own) this.steeredFromDevice = true;
     const { resolve } = this.pendingQuestion;
     this.pendingQuestion = null;
     resolve(answer.trim());
@@ -588,6 +593,7 @@ export class SessionOrchestrator {
     const abortController = new AbortController();
     this.currentAbort = abortController;
     this.currentOrigin = origin;
+    this.steeredFromDevice = false;
     this.currentAsker = asker;
     const by = asker?.id ?? OWNER;
     const guest = asker?.owner === false ? asker : undefined;
@@ -724,6 +730,7 @@ export class SessionOrchestrator {
             context: 'If it looks, the model you use sees this page too.',
             kind: 'choice',
             suggestions: guest ? [no, once] : [no, once, always],
+            lasting: [no, always],
             createdAt: Date.now(),
           }, true),
           signal,
@@ -884,7 +891,7 @@ export class SessionOrchestrator {
           if (automation) {
             question.context = `${verdict.recipient && risk?.kind === 'send' ? `To ${verdict.recipient}. ` : ''}For: ${automation.name}`;
             // Paying, deleting for good and a rule that says "ask" are asked every time.
-            if (verdict.learnable && risk?.kind === 'send' && verdict.recipient && !verdict.ruled) question.suggestions = [ALWAYS_HERE];
+            if (verdict.learnable && risk?.kind === 'send' && verdict.recipient && !verdict.ruled) question.suggestions = question.lasting = [ALWAYS_HERE];
           }
           const answer = await this.waitForUserAnswer(mark(question, true), signal, emit, pushOverlay);
           if (automation && answer === ALWAYS_HERE && question.suggestions.length > 0) this.hooks.automations?.allow(automation.automationId, verdict.recipient!);
@@ -945,6 +952,7 @@ export class SessionOrchestrator {
               kind: lasting ? 'choice' : 'approval',
               // "Always" would be for the owner, who is not the one asking.
               suggestions: lasting ? (guest ? [THIS_TASK, NEVER] : [THIS_TASK, ALWAYS, NEVER]) : [],
+              ...(lasting && { lasting: [ALWAYS, NEVER] }),
               ...(!lasting && { approval: { risk: 'act' as const, app: front?.processName } }),
             }, true),
             signal, emit, pushOverlay,
@@ -1368,7 +1376,7 @@ export class SessionOrchestrator {
           } else if (action.type === 'sign_in' || action.type === 'sign_up') {
             const making = action.type === 'sign_up';
             const go = making ? this.hooks.signUp : this.hooks.signIn;
-            if (extension) {
+            if (extension || this.steeredFromDevice) {
               failAction(action, 'Answer this at the computer. Chute does not sign in for another device.');
               return 'stop';
             }

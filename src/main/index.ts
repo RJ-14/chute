@@ -68,11 +68,11 @@ import { Refused } from './extensions/gate';
 import { ExtensionHost, registerExtensionScheme } from './extensions/host';
 import { loadExtension } from './extensions/loader';
 import { ExtensionService } from './extensions/service';
-import { SessionBar } from './extensions/sessionBar';
+import { DISCONNECT_KEYS, SessionBar } from './extensions/sessionBar';
 import { Device, DeviceScreen, ExtensionSettingsRequest } from '../shared/extensions';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
 import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW, scaleFor, sizeKey } from './hudWindow';
-import { normalizeHotkey } from './os/keys';
+import { normalizeHotkey, sameShortcut } from './os/keys';
 import { AutomationService } from './automation/service';
 import { AutomationState, Draft } from '../shared/automation';
 import { AutomationAction } from '../shared/ipc';
@@ -277,11 +277,12 @@ let pointerTimer: NodeJS.Timeout | undefined;
 let buttonHeld = false;
 
 /** Chute's own windows let its clicks through, until a moment after the last one: a click arrives later than it was sent. */
-function clicksPassThrough(on: boolean): void {
+function clicksPassThrough(on: boolean, fromDevice = false): void {
   clearTimeout(pointerTimer);
   const set = (through: boolean) => {
     hudWindow?.setIgnoreMouseEvents(through);
-    sessionBar?.passThrough(through);
+    // Somebody at the computer can always press Disconnect, whatever the device does.
+    sessionBar?.passThrough(through && !fromDevice);
   };
   if (on) set(true);
   else if (!buttonHeld) pointerTimer = setTimeout(() => set(false), 120);
@@ -292,7 +293,7 @@ async function pointerStep(step: PointerStep): Promise<void> {
   if (!osDriver.pointer) throw new Error('Not possible on this system.');
   if (hudWindow?.isFocused()) hudWindow.blur();
   if (step.phase !== 'move') buttonHeld = step.phase === 'down';
-  clicksPassThrough(true);
+  clicksPassThrough(true, true);
   try {
     await osDriver.pointer(step);
   } finally {
@@ -301,11 +302,12 @@ async function pointerStep(step: PointerStep): Promise<void> {
 }
 
 /** Runs one OS input: the target app needs the keyboard, and Chute's own Esc must not stop the run. */
-async function aroundInput(action: ComputerAction, perform: () => Promise<void>): Promise<void> {
+async function aroundInput(action: ComputerAction, perform: () => Promise<void>, fromDevice = false): Promise<void> {
+  sessionBar?.cancelAsk();
   if (hudWindow?.isFocused()) hudWindow.blur();
   // Chute's window may lie over the very spot it has to click.
   const pointer = action.type === 'click' || action.type === 'scroll' || action.type === 'drag' || action.type === 'move';
-  if (pointer) clicksPassThrough(true);
+  if (pointer) clicksPassThrough(true, fromDevice);
   const pressesEscape = action.type === 'hotkey' && normalizeHotkey(action.keys).key === 'escape';
   if (pressesEscape) globalShortcut.unregister('Escape');
   try {
@@ -1422,14 +1424,14 @@ async function createExtensions(userData: string): Promise<ExtensionService> {
         const res = await orchestrator.runCommand({ prompt, origin: { kind: 'extension', id: 'extension', device } });
         return { status: res.status === 'completed' ? 'idle' : res.status, answer: res.answerText || res.summary || res.error, undoable: res.undoable };
       },
-      note: (text) => orchestrator.queueSteering(text, false, OWNER),
+      note: (text) => orchestrator.queueSteering(text, false, OWNER, true),
       stop: () => void orchestrator.interrupt(),
       undo: async () => {
         const { ok, message } = await orchestrator.undoLastRun();
         return { ok, message };
       },
-      answer: (id, answer) => orchestrator.answerQuestion(id, answer),
-      perform: (action) => aroundInput(action, () => osDriver.execute(action)),
+      answer: (id, answer) => orchestrator.answerQuestion(id, answer, undefined, true),
+      perform: (action) => aroundInput(action, () => osDriver.execute(action), true),
       pointer: pointerStep,
       screens: deviceScreens,
       toScreen: (id, x, y) => {
@@ -1438,6 +1440,17 @@ async function createExtensions(userData: string): Promise<ExtensionService> {
         const { originX = 0, originY = 0, screenWidth, screenHeight } = geometryOf(display);
         // The last pixel, not the first one next to the screen.
         return { x: Math.round(originX + x * (screenWidth - 1)), y: Math.round(originY + y * (screenHeight - 1)) };
+      },
+      covered: (id, x, y) => {
+        const b = screen.getAllDisplays().find((d) => String(d.id) === id)?.bounds;
+        const bar = sessionBar?.bounds();
+        if (!b || !bar) return false;
+        const at = { x: b.x + x * b.width, y: b.y + y * b.height };
+        return at.x >= bar.x && at.y >= bar.y && at.x <= bar.x + bar.width && at.y <= bar.y + bar.height;
+      },
+      ownKeys: (keys) => {
+        const { globalHotkey, modeCycleHotkey } = store.getSettings();
+        return [globalHotkey, modeCycleHotkey, 'CommandOrControl+Shift+Escape', DISCONNECT_KEYS].some((own) => own && sameShortcut(keys, own, process.platform));
       },
       previewOnly: () => store.getSettings().dryRun,
       transcribe: async (audioBase64, mimeType) => {
@@ -1607,8 +1620,17 @@ app.on('before-quit', () => {
   isQuitting = true;
 });
 
+let lettingGo = false;
 app.on('will-quit', (event) => {
-  extensions?.stop();
+  // A button that is held has to be let go first; then this comes round again.
+  const letGo = extensions?.stop();
+  if (letGo && !lettingGo) {
+    // Once: a mouse that does not answer may not keep Chute open.
+    lettingGo = true;
+    event.preventDefault();
+    void Promise.race([letGo, new Promise((r) => setTimeout(r, 1500))]).then(() => app.quit());
+    return;
+  }
   network?.end();
   voices?.stop();
   if (identities?.state.status === 'open') {

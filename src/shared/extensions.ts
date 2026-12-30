@@ -72,7 +72,8 @@ export type ExtensionEvent =
   | { type: 'screens'; screens: DeviceScreen[] }
   | { type: 'closed'; why: SessionEnd };
 
-export type SessionEnd = 'user' | 'removed' | 'off';
+/** `device`: it closed the connection itself. */
+export type SessionEnd = 'user' | 'removed' | 'off' | 'device';
 
 export interface ExtensionState {
   devices: Device[];

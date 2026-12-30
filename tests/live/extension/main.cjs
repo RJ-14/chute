@@ -72,7 +72,7 @@ app.whenReady().then(async () => {
       busy: () => false, run: async () => ({ status: 'idle' }), note: () => true, stop: () => {}, undo: async () => ({ ok: true, message: '' }), answer: () => true,
       perform: async (a) => void mouse.push(a), pointer: async (s) => void mouse.push(s),
       screens: () => screen.getAllDisplays().map((d) => ({ id: String(d.id), name: d.label, width: d.size.width, height: d.size.height })),
-      toScreen: (_id, x, y) => ({ x, y }), previewOnly: () => false, transcribe: async () => '', scrub: async (t) => t,
+      toScreen: (_id, x, y) => ({ x, y }), previewOnly: () => false, covered: () => false, ownKeys: () => false, transcribe: async () => '', scrub: async (t) => t,
       secrets: { keys: () => [], get: () => undefined, set: async () => {} }, openLink: () => {},
     },
   });

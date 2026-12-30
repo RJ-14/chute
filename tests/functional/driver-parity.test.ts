@@ -11,6 +11,7 @@ import { WindowsDriver, materializeWorkerScript } from '../../src/main/os/window
 import { computeCaptureGeometry } from '../../src/main/os/screenGeometry';
 import { NativeWorkerClient } from '../../src/main/os/workerClient';
 import { toOpenableUrl, isOpenableDocument } from '../../src/main/security/urls';
+import { sameShortcut } from '../../src/main/os/keys';
 import { DryRunDriver } from '../../src/main/os/dryrun';
 import { PointerStep } from '../../src/main/os/driver';
 import { ComputerAction } from '../../src/shared/types';
@@ -165,6 +166,13 @@ describe('Driver parity', () => {
       expect(driver.pointerSteps).toEqual(STEPS);
       expect(driver.executedActions).toEqual([]);
     });
+  });
+
+  it('knows the keys of a shortcut however they are written', () => {
+    expect(sameShortcut(['shift', 'control', 'M'], 'CommandOrControl+Shift+M', 'win32')).toBe(true);
+    expect(sameShortcut(['cmd+shift+m'], 'CommandOrControl+Shift+M', 'darwin')).toBe(true);
+    expect(sameShortcut(['ctrl', 'shift', 'm'], 'CommandOrControl+Shift+M', 'darwin')).toBe(false);
+    expect(sameShortcut(['ctrl', 'm'], 'CommandOrControl+Shift+M', 'linux')).toBe(false);
   });
 
   it('Linux uses real key names, the pointer position and the scroll distance', async () => {

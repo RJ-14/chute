@@ -42,7 +42,7 @@ describe('an extension', () => {
 
   function start(o: { on?: boolean; load?: ServiceDeps['load'] } = {}) {
     const hosts: Array<ExtensionHostLike & { log: string[]; events: ExtensionEvent[]; died: () => void }> = [];
-    const w = { on: o.on ?? true, devices: [TABLET], bar: [] as string[], changes: 0, disconnect: () => {} };
+    const w = { on: o.on ?? true, devices: [TABLET], bar: [] as string[], pointer: [] as string[], changes: 0, disconnect: () => {} };
     const service = new ExtensionService({
       load: o.load ?? (() => ({ manifest: MANIFEST, files: new Map() })),
       createHost: (_ext, _gate, died) => {
@@ -52,12 +52,12 @@ describe('an extension', () => {
         hosts.push(host);
         return host;
       },
-      bar: { show: async (name) => void w.bar.push(name), hide: () => void w.bar.push('-'), ask: async () => true, onDisconnect: () => {} },
+      bar: { show: async (name) => void w.bar.push(name), hide: () => void w.bar.push('-'), ask: async () => true, cancelAsk: () => {}, onDisconnect: () => {} },
       settings: { on: () => w.on, setOn: (on) => void (w.on = on), devices: () => w.devices, saveDevices: (d) => void (w.devices = d) },
       changed: () => void w.changes++,
       gate: {
-        busy: () => false, run: async () => ({ status: 'idle' }), note: () => true, stop: () => {}, undo: async () => ({ ok: true, message: '' }), answer: () => true, perform: async () => {}, pointer: async () => {},
-        screens: () => [{ id: '1', name: 'Main', width: 10, height: 10 }], toScreen: (_id, x, y) => ({ x, y }), previewOnly: () => false, transcribe: async () => '', scrub: async (t) => t,
+        busy: () => false, run: async () => ({ status: 'idle' }), note: () => true, stop: () => {}, undo: async () => ({ ok: true, message: '' }), answer: () => true, perform: async () => {}, pointer: async (p) => void w.pointer.push(p.phase),
+        screens: () => [{ id: '1', name: 'Main', width: 10, height: 10 }], toScreen: (_id, x, y) => ({ x, y }), previewOnly: () => false, covered: () => false, ownKeys: () => false, transcribe: async () => '', scrub: async (t) => t,
         secrets: { keys: () => [], get: () => undefined, set: async () => {} }, openLink: () => {},
       },
     } satisfies ServiceDeps);
@@ -116,6 +116,18 @@ describe('an extension', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(s.hosts).toHaveLength(2);
     expect(s.hosts[1].log).toEqual(['start']);
+  });
+  it('lets go of a held button before Chute quits, and else does not keep it waiting', async () => {
+    const s = start();
+    expect(s.service.stop()).toBeUndefined();
+    const t = start();
+    await t.connect();
+    await t.service.gate!.ask({ do: 'input', input: { type: 'pointer', phase: 'down', x: 0.5, y: 0.5 } });
+    const stopped = t.service.stop();
+    expect(stopped).toBeInstanceOf(Promise);
+    await stopped;
+    expect(t.w.pointer).toEqual(['down', 'up']);
+    expect(t.service.stop()).toBeUndefined();
   });
   it('is disconnected with the button on the bar', async () => {
     const s = start();

@@ -52,7 +52,7 @@ it('a device is added, gives a task, answers, takes the mouse, drops out and is 
         if (e.type === 'pause' || e.type === 'closed') void gate.ask({ do: 'paused' });
       },
     }),
-    bar: { show: async (d) => void bar.push(d), hide: () => void bar.push('-'), ask: async (_name, pictures) => pictures.join('') === '🍎🚲🌙', onDisconnect: () => {} },
+    bar: { show: async (d) => void bar.push(d), hide: () => void bar.push('-'), ask: async (_name, pictures) => pictures.join('') === '🍎🚲🌙', cancelAsk: () => {}, onDisconnect: () => {} },
     settings: { on: () => true, setOn: () => {}, devices: () => devices, saveDevices: (d) => void (devices = d) },
     changed: () => {},
     gate: {
@@ -69,6 +69,8 @@ it('a device is added, gives a task, answers, takes the mouse, drops out and is 
       pointer: (s) => mouse.pointer(s),
       screens: () => [{ id: '1', name: 'Main', width: 1000, height: 1000 }],
       toScreen: (_id, x, y) => ({ x: x * 1000, y: y * 1000 }),
+      covered: () => false,
+      ownKeys: () => false,
       previewOnly: () => store.getSettings().dryRun,
       transcribe: async () => '',
       scrub: async (t) => t,

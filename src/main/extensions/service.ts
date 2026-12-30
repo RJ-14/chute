@@ -16,6 +16,8 @@ export interface SessionBarLike {
   show(device: string): Promise<void>;
   hide(): void;
   ask(device: string, pictures: [string, string, string]): Promise<boolean>;
+  /** Takes the question away; the answer is no. */
+  cancelAsk(): void;
   onDisconnect: () => void;
 }
 
@@ -26,7 +28,7 @@ export interface ServiceDeps {
   bar: SessionBarLike;
   settings: { on(): boolean; setOn(on: boolean): void; devices(): Device[]; saveDevices(devices: Device[]): void };
   changed(): void;
-  gate: Omit<GateDeps, 'links' | 'askDevice' | 'devices' | 'saveDevices'>;
+  gate: Omit<GateDeps, 'links' | 'askDevice' | 'cancelAsk' | 'devices' | 'saveDevices'>;
 }
 
 const AGAIN_MS = 2000;
@@ -59,6 +61,7 @@ export class ExtensionService {
       ...deps.gate,
       links: this.ext.manifest.links,
       askDevice: (name, pictures) => deps.bar.ask(name, pictures),
+      cancelAsk: () => deps.bar.cancelAsk(),
       devices: () => deps.settings.devices(),
       saveDevices: (devices) => {
         deps.settings.saveDevices(devices);
@@ -169,8 +172,10 @@ export class ExtensionService {
     this.gate?.screensChanged();
   }
 
-  /** Chute quits. */
-  stop(): void {
+  /** Chute quits. A promise when a button is still held: Chute has to wait until it is let go. */
+  stop(): Promise<void> | undefined {
+    const held = this.gate?.holding;
     this.close();
+    return held ? this.gate!.settled() : undefined;
   }
 }

@@ -57,6 +57,7 @@ export function openBarWindow(state: BarState, on: Parameters<BarDeps['open']>[1
     destroy: () => {
       if (!win.isDestroyed()) win.destroy();
     },
+    bounds: () => (win.isDestroyed() ? { x: 0, y: 0, width: 0, height: 0 } : win.getBounds()),
     passThrough: (through) => {
       if (!win.isDestroyed()) win.setIgnoreMouseEvents(through);
     },

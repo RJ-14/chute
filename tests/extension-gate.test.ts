@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExtensionGate, GateDeps, TaskEnd } from '../src/main/extensions/gate';
 import { PointerStep } from '../src/main/os/driver';
-import { ALWAYS, ALWAYS_HERE, NEVER, THIS_TASK } from '../src/shared/approval';
+import { ALWAYS, NEVER, THIS_TASK } from '../src/shared/approval';
 import { Device, DeviceInput, ExtensionEvent, ExtensionReply, ExtensionRequest } from '../src/shared/extensions';
 import { AgentQuestion, ComputerAction, SessionStreamEvent } from '../src/shared/types';
 
@@ -25,6 +25,9 @@ function start(more: Partial<GateDeps> = {}) {
   const called = <T>(name: string, value: T): T => (w.called.push(name), value);
   const deps: GateDeps = {
     links: ['https://shop.example'],
+    cancelAsk: () => void called('cancel', 0),
+    covered: (_id, x, y) => x > 0.9 && y > 0.9,
+    ownKeys: (keys) => keys.join('+') === 'ctrl+shift+m',
     busy: () => w.busy,
     run: (prompt, device) => (called(`run ${prompt} ${device}`, 0), (w.busy = true), new Promise((r) => (w.end = (e) => ((w.busy = false), r(e))))),
     note: (text) => called(`note ${text}`, true),
@@ -48,7 +51,7 @@ function start(more: Partial<GateDeps> = {}) {
   const gate = new ExtensionGate(deps);
   gate.onEvent = (e) => {
     w.events.push(e);
-    if (e.type === 'pause' || e.type === 'closed') if (w.confirms) void gate.ask({ do: 'paused' });
+    if ((e.type === 'pause' || e.type === 'closed') && w.confirms) void gate.ask({ do: 'paused' });
   };
   gate.onSession = async (d) => void w.bar.push(d?.name ?? null);
   gate.onUnconfirmed = () => void w.unconfirmed++;
@@ -139,6 +142,21 @@ describe('devices', () => {
     void s.ask(add());
     await s.settle();
     no(await s.open());
+  });
+  it('are not added while a task runs, and the question goes away when one starts', async () => {
+    const s = start();
+    s.busy = true;
+    no(await s.ask(add()));
+    expect(s.called).toEqual([]);
+    let answer: (yes: boolean) => void = () => {};
+    const t = start({ askDevice: () => new Promise((r) => (answer = r)) });
+    const asked = t.ask(add());
+    await t.settle();
+    t.busy = true;
+    t.gate.heard(said({ status: 'thinking' }));
+    answer(true);
+    no(await asked);
+    expect([t.called, t.devices.length]).toEqual([['cancel'], 1]);
   });
   it('get a name without characters that hide or turn text', async () => {
     const s = start();
@@ -239,6 +257,21 @@ describe('controlling', () => {
     await s.settle();
     expect(s.pointer).toEqual([]);
   });
+  it('does not press on the bar that says it is connected', async () => {
+    const s = start();
+    await s.open();
+    no(await s.input({ type: 'click', button: 'left', x: 0.95, y: 0.95 }));
+    no(await s.input({ type: 'pointer', phase: 'down', x: 0.95, y: 0.95 }));
+    yes(await s.input({ type: 'pointer', phase: 'move', x: 0.95, y: 0.95 }));
+    await s.settle();
+    expect([s.did, s.pointer.map((p) => p.phase)]).toEqual([[], ['move']]);
+  });
+  it('does not press the keys that change how Chute works', async () => {
+    const s = start();
+    await s.open();
+    no(await s.input({ type: 'keys', keys: ['ctrl', 'shift', 'm'] }));
+    expect(s.did).toEqual([]);
+  });
   it('does not pile up movements', async () => {
     const waiting: Array<() => void> = [];
     const steps: PointerStep[] = [];
@@ -299,6 +332,20 @@ describe('a button that is held', () => {
     }
     expect(ups(s)).toEqual([]);
   });
+  it('is let go when another program uses the computer, though the device still holds on', async () => {
+    const s = await held();
+    s.busy = true;
+    await s.ask({ do: 'alive' });
+    await s.settle();
+    expect(ups(s)).toHaveLength(1);
+  });
+  it('is let go before Chute stops', async () => {
+    const s = await held();
+    expect(s.gate.holding).toBe(true);
+    s.gate.end('off');
+    await s.gate.settled();
+    expect([ups(s).length, s.gate.holding]).toEqual([1, false]);
+  });
   it.each<[string, (s: World) => unknown]>([
     ['the vault opens', (s) => s.gate.block('vault', true)], ['the computer locks', (s) => s.gate.block('locked', true)],
     ['the device is removed', (s) => s.gate.remove(TABLET.id)], ['the user disconnects', (s) => s.gate.end('user')],
@@ -327,7 +374,10 @@ describe('the picture', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(s.unconfirmed).toBe(0);
   });
-  it.each<[string, (s: World) => void]>([['a pause', (s) => s.gate.block('vault', true)], ['the end', (s) => s.gate.end('user')]])('has to be confirmed as stopped after %s', async (_name, change) => {
+  it.each<[string, (s: World) => void]>([
+    ['a pause', (s) => s.gate.block('vault', true)], ['the end', (s) => s.gate.end('user')],
+    ['the device closes', (s) => void s.ask({ do: 'close' })], ['a pause and then a close', (s) => (s.gate.block('vault', true), void s.ask({ do: 'close' }))],
+  ])('has to be confirmed as stopped after %s', async (_name, change) => {
     const s = start();
     await s.open();
     change(s);
@@ -385,6 +435,20 @@ describe('a task', () => {
     s.gate.end(why);
     expect(s.called).toContain('stop');
   });
+  it('is told in the end without a secret, also when the vault was locked again by then', async () => {
+    let open = true;
+    const s = start({ scrub: async (t) => (open ? t.replaceAll('planted', '•••') : t), undo: async () => ({ ok: true, message: 'planted is back' }) });
+    await s.open();
+    expect(await s.ask({ do: 'undo' })).toEqual({ ok: true, data: { ok: true, message: '••• is back' } });
+    await s.ask({ do: 'task', prompt: 'a' });
+    await s.ask({ do: 'close' });
+    s.end!({ status: 'idle', answer: 'planted' });
+    await s.settle();
+    open = false;
+    await s.open();
+    await s.settle();
+    expect(s.ofType('task').at(-1)).toMatchObject({ answer: '•••' });
+  });
   it('of the user at the computer goes on when the device is disconnected', async () => {
     const s = start();
     await s.open();
@@ -403,7 +467,9 @@ describe('a task', () => {
     const s = start();
     s.gate.block('locked', true);
     await s.open();
-    no(await s.ask({ do: 'task', prompt: 'a' }));
+    for (const r of [{ do: 'task', prompt: 'a' }, { do: 'note', text: 'a' }, { do: 'undo' }] as ExtensionRequest[]) no(await s.ask(r));
+    expect(s.called).toEqual([]);
+    yes(await s.ask({ do: 'stop' }));
   });
 });
 
@@ -443,9 +509,9 @@ describe('a question', () => {
     expect(s.called).toEqual([]);
   });
   it('cannot change a rule from a device', async () => {
-    const s = await asked({ suggestions: [THIS_TASK, ALWAYS, NEVER, ALWAYS_HERE] });
+    const s = await asked({ kind: 'choice', suggestions: [THIS_TASK, ALWAYS, NEVER, 'Always fine here'], lasting: [ALWAYS, NEVER, 'Always fine here'] });
     expect(s.ofType('question')[0].suggestions).toEqual([THIS_TASK]);
-    for (const answer of [ALWAYS, NEVER, ALWAYS_HERE, ` ${ALWAYS} `]) no(await s.ask({ do: 'answer', question: 'q', answer }));
+    for (const answer of [ALWAYS, NEVER, 'Always fine here', ` ${ALWAYS} `]) no(await s.ask({ do: 'answer', question: 'q', answer }));
     yes(await s.ask({ do: 'answer', question: 'q', answer: THIS_TASK }));
     expect(s.called).toEqual([`answer q ${THIS_TASK}`]);
   });
