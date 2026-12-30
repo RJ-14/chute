@@ -30,6 +30,8 @@ export interface PlanRequest {
   sessionId?: string;
   a11y?: A11ySnapshot;
   screenshotBase64?: string;
+  /** Optional close-up crop attached after the main screenshot for one step. */
+  extraImages?: Array<{ base64: string; caption?: string }>;
   screenGeometry?: ScreenGeometry;
   stepNumber?: number;
   previousSteps?: string[];
@@ -71,6 +73,8 @@ export interface VerifyRequest {
   previousSteps: string[];
   a11y?: A11ySnapshot;
   screenshotBase64?: string;
+  /** Optional close-up crop attached after the main screenshot for one step. */
+  extraImages?: Array<{ base64: string; caption?: string }>;
   screenGeometry?: ScreenGeometry;
   primaryProviderId?: ProviderId;
   verifierProvider: ProviderId | 'auto';
@@ -1728,6 +1732,7 @@ export class AIProviderRegistry {
     systemPrompt: string;
     userPrompt: string;
     screenshotBase64?: string;
+    extraImages?: Array<{ base64: string; caption?: string }>;
     sessionId?: string;
     signal: AbortSignal;
     maxTokens: number;
@@ -1748,7 +1753,7 @@ export class AIProviderRegistry {
       extraHeaders['HTTP-Referer'] = 'https://chute.omnisyncfi.nl';
       extraHeaders['X-Title'] = 'Chute';
     }
-    const send = (image: string | undefined) =>
+    const send = (image: string | undefined, extraImages: Array<{ base64: string; caption?: string }> | undefined) =>
       sendWireRequest(
         {
           protocol: route.protocol,
@@ -1759,6 +1764,7 @@ export class AIProviderRegistry {
           systemPrompt: p.systemPrompt,
           userPrompt: p.userPrompt,
           image,
+          extraImages,
           maxTokens: p.maxTokens,
           jsonMode: JSON_MODE_PROVIDERS.has(p.providerId),
           lowEffort: REASONING_MODEL.test(p.model),
@@ -1770,14 +1776,16 @@ export class AIProviderRegistry {
         },
         this.fetchFn,
       );
-    const image = p.screenshotBase64 && this.modelSupportsVision(p.providerId, p.model) ? p.screenshotBase64 : undefined;
+    const sees = this.modelSupportsVision(p.providerId, p.model);
+    const image = p.screenshotBase64 && sees ? p.screenshotBase64 : undefined;
+    const extraImages = sees && p.extraImages?.length ? p.extraImages : undefined;
     try {
-      return await send(image);
+      return await send(image, extraImages);
     } catch (err) {
       const reason = err instanceof Error ? err.message : '';
-      if (image && /HTTP 4(00|04|15|22)/.test(reason) && /image|vision|multimodal|modalit/i.test(reason)) {
+      if ((image || extraImages) && /HTTP 4(00|04|15|22)/.test(reason) && /image|vision|multimodal|modalit/i.test(reason)) {
         this.blindModels.add(`${p.providerId}:${p.model}`);
-        return send(undefined);
+        return send(undefined, undefined);
       }
       throw err;
     }
@@ -1904,6 +1912,7 @@ export class AIProviderRegistry {
         systemPrompt,
         userPrompt: userContext,
         screenshotBase64: seesScreen ? req.screenshotBase64 : undefined,
+        extraImages: seesScreen ? req.extraImages : undefined,
         sessionId: req.sessionId,
         signal: req.signal,
         maxTokens: PLAN_MAX_TOKENS,

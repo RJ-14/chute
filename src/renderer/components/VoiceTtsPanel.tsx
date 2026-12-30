@@ -19,6 +19,7 @@ import {
   TtsVoiceOption,
 } from '../../shared/types';
 import { VoiceCommands } from './VoiceCommands';
+import { OwnSpeech } from './OwnSpeech';
 import { WakeWordSetting } from './WakeWordSetting';
 import { listSystemVoices, SystemVoiceOption } from '../audio/ttsPlayer';
 
@@ -391,6 +392,8 @@ export const VoiceTtsPanel: React.FC<VoiceTtsPanelProps> = ({
             className="col-span-2 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-[13px] text-slate-100"
           >
             <option value="auto">Automatic</option>
+            <option value="local-moonshine">On this computer: Moonshine (English)</option>
+            <option value="local-parakeet">On this computer: Parakeet (25 languages)</option>
             <option value="groq-whisper">Groq Whisper Turbo (Free)</option>
             <option value="openai-whisper">OpenAI Whisper</option>
             <option value="local-whisper">Local Whisper Server</option>
@@ -421,6 +424,7 @@ export const VoiceTtsPanel: React.FC<VoiceTtsPanelProps> = ({
           />
         )}
 
+        <OwnSpeech />
         <WakeWordSetting />
         <VoiceCommands />
 

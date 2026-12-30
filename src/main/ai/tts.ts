@@ -1,3 +1,6 @@
+import { inWords, SpeechLimit } from './speechLimit';
+import { modelsFor, nameAgain, ownModel, SPEECH_MODEL, SpeechModelId } from '../../shared/listening';
+import { Listening, samplesOf } from '../voice/listening';
 import { cleanOutgoing } from './wire';
 import crypto from 'node:crypto';
 import WebSocket from 'ws';
@@ -262,6 +265,8 @@ export class TTSService {
     private store: LocalStore,
     private vault: SecretVault,
     private fetchFn: typeof fetch = globalThis.fetch,
+    /** Writes speech down on this computer. */
+    private own?: Pick<Listening, 'has' | 'write'>,
   ) {}
 
   listVoices(): TtsVoiceOption[] {
@@ -678,6 +683,8 @@ export class TTSService {
     }
   }
 
+  private readonly speechLimit = new SpeechLimit();
+
   /**
    * Picks an engine that can actually run. Chromium's own Web Speech needs Google keys that Electron does
    * not ship, so that old default failed without a word; it now means "auto" as well.
@@ -689,6 +696,31 @@ export class TTSService {
     return 'auto';
   }
 
+  /** On this computer. What it cannot do goes to a service the user has a key for, and then that is said. */
+  private async writeHere(chosen: SpeechModelId, engine: SttProviderId, req: Parameters<TTSService['transcribe']>[0]): Promise<SttTranscribeResult> {
+    const started = performance.now();
+    const model = modelsFor(chosen, req.language).find((id) => this.own?.has(id));
+    const samples = model && samplesOf(Buffer.from(req.audioBase64, 'base64'));
+    let why = `${SPEECH_MODEL[chosen].name} is not on this computer yet`;
+    if (model && !samples) why = 'This sound cannot be read here';
+    else if (!model && this.own?.has(chosen)) why = `${SPEECH_MODEL[chosen].name} does not know this language`;
+    if (model && samples) {
+      try {
+        const text = nameAgain(await this.own!.write(model, samples));
+        return { ok: true, text, providerUsed: engine, latencyMs: Math.max(1, Math.round(performance.now() - started)) };
+      } catch (err) {
+        why = err instanceof Error ? err.message.replace(/\.$/, '') : String(err);
+      }
+    }
+    const other = this.resolveSttEngine('auto');
+    // Words that only show for a moment are not worth sending anywhere.
+    if (req.live || other === 'auto') {
+      return { ok: false, text: '', providerUsed: engine, latencyMs: 0, error: `${why}. ${model ? 'Try again, or choose' : 'Download a model for it under Voice, or choose'} another speech engine.` };
+    }
+    const done = await this.transcribe({ ...req, engine: other });
+    return { ...done, instead: `${why}, so ${other === 'groq-whisper' ? 'Groq' : 'OpenAI'} wrote this down.` };
+  }
+
   async transcribe(req: {
     audioBase64: string;
     mimeType: string;
@@ -696,9 +728,13 @@ export class TTSService {
     engine?: SttProviderId;
     /** Words it can expect, such as a name it does not know. */
     hint?: string;
+    /** Only for words that show while somebody still talks: left out when the service needs its room for finished sentences. */
+    live?: boolean;
   }): Promise<SttTranscribeResult> {
     const settings = this.store.getSettings();
     const engine = this.resolveSttEngine(req.engine ?? settings.voiceSttEngine);
+    const own = ownModel(engine);
+    if (own) return this.writeHere(own, engine, req);
     const started = performance.now();
     const elapsed = () => Math.max(1, Math.round(performance.now() - started));
 
@@ -746,6 +782,18 @@ export class TTSService {
       model = 'whisper-1';
     }
 
+    const limited = engine !== 'local-whisper';
+    const full = (retryInMs: number): SttTranscribeResult => ({
+      ok: false,
+      text: '',
+      providerUsed: engine,
+      latencyMs: elapsed(),
+      retryInMs,
+      error: `${engine === 'groq-whisper' ? 'Groq' : 'OpenAI'} takes no more speech for now. Try again in ${inWords(retryInMs)}, or choose another speech engine.`,
+    });
+    const wait = limited ? this.speechLimit.wait(engine, Boolean(req.live)) : 0;
+    if (wait > 0) return full(wait);
+
     const { signal, cleanup } = this.withTimeout(15_000);
     try {
       const audioBuf = Buffer.from(req.audioBase64, 'base64');
@@ -761,12 +809,14 @@ export class TTSService {
       const headers: Record<string, string> = {};
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
+      if (limited) this.speechLimit.asked(engine);
       const res = await this.fetchFn(url, {
         method: 'POST',
         headers,
         body: form,
         signal,
       });
+      if (limited && res.status === 429) return full(this.speechLimit.refused(engine, res.headers?.get?.('retry-after'), await res.text()));
       if (!res.ok) {
         throw new Error(`STT HTTP ${res.status}: ${(await res.text()).slice(0, 120)}`);
       }

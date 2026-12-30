@@ -76,6 +76,8 @@ export function describeAction(a: ComputerAction): string {
       return `Remember “${clip(a.content ?? '')}”`;
     case 'annotate':
       return `Point out “${clip(a.label)}”`;
+    case 'look_closer':
+      return named(a.label, 'Look closely at', 'Look closely at part of the screen');
     case 'highlight_element':
       return named(a.label, 'Point out', 'Point out a control');
     case 'wait':

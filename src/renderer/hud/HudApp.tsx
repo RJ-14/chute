@@ -28,7 +28,7 @@ export const HudApp: React.FC = () => {
   const {
     settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice, cards: said, proposals,
     hydrate, setHudLevel, setExpandedPanel, answerQuestion, interrupt,
-    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god, applyPeople, applyVoices, applyWake, doubt, offered, wake, wakeStatus, follow,
+    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god, applyPeople, applyVoices, applyWake, applyListening, doubt, offered, wake, wakeStatus, follow,
   } = useChuteStore();
   const [input, setInput] = useState('');
   const [showSteps, setShowSteps] = useState(false);
@@ -62,6 +62,7 @@ export const HudApp: React.FC = () => {
       window.chute?.onPeopleChanged?.(applyPeople),
       window.chute?.onVoicesChanged?.(applyVoices),
       window.chute?.onWakeChanged?.(applyWake),
+      window.chute?.onListening?.(applyListening),
       window.chute?.onSettingsUpdated?.((s) => {
         applySettings(s);
         // Opened with the shortcut or from the menu: ready to type.
@@ -72,7 +73,7 @@ export const HudApp: React.FC = () => {
       }),
     ];
     return () => off.forEach((fn) => fn?.());
-  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, applyPeople, applyVoices, applyWake]);
+  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, applyPeople, applyVoices, applyWake, applyListening]);
 
   // Heard after waking up, but without the waking words: only the user knows whether it was meant for Chute.
   useEffect(() => {

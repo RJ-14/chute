@@ -56,6 +56,7 @@ import { Member, MemberInput, nameOf, OWNER, PeopleState, speechOf, UNKNOWN } fr
 import { VoiceState } from '../../shared/voice';
 import type { WakeState } from '../../shared/wake';
 import type { Follow } from '../../shared/follow';
+import type { ListeningState } from '../../shared/listening';
 import { GodMode, LEVELS, PermissionInput, PermissionRule } from '../../shared/permissions';
 import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
 import { acts, AutomationState, AutomationView, Card, CHECK_FIRST, Draft, inSentence, JournalEntry, Proposal, triggerText } from '../../shared/automation';
@@ -202,12 +203,14 @@ interface ChuteUIState {
   applyVoices: (state: VoiceState) => void;
   /** What Chute wakes up for, and whether it can. */
   wake: WakeState;
+  listening: ListeningState;
   wakeStatus: 'off' | 'waiting' | 'no-microphone';
   /** Words that were heard after waking up, without the name in them. They wait in the bar. */
   offered: string | null;
   /** Writing along or translating, now or just ended. */
   follow: Follow | null;
   applyWake: (state: WakeState) => void;
+  applyListening: (state: ListeningState) => void;
   settleDoubt: (mine: boolean) => void;
   deleteMemory: (id: string) => Promise<void>;
   toggleSkill: (id: string, enabled: boolean) => Promise<void>;
@@ -520,6 +523,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   members: [],
   byHand: null,
   wake: { away: false },
+  listening: { models: { moonshine: 'none', parakeet: 'none' } },
   wakeStatus: 'off',
   offered: null,
   follow: null,
@@ -608,6 +612,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     void api.people?.().then((state) => state && get().applyPeople(state), () => undefined);
     void api.voices?.({ do: 'state' }).then((r) => r?.ok && r.state && get().applyVoices(r.state), () => undefined);
     void api.wakeState?.().then((state) => state && get().applyWake(state), () => undefined);
+    void api.listening?.({ do: 'state' }).then((state) => typeof state === 'object' && get().applyListening(state), () => undefined);
     void get().askNetwork({ do: 'state' }).catch(() => undefined);
     void get().askExtension({ do: 'state' }).catch(() => undefined);
     if (settings.tour === 'new') void get().checkModels();
@@ -838,6 +843,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   applyPeople: ({ members, byHand }) => set({ members, byHand }),
   applyVoices: (voices) => set({ voices }),
   applyWake: (wake) => set({ wake }),
+  applyListening: (listening) => set({ listening }),
   settleDoubt: (answer) => set((s) => ({ doubt: s.doubt && { ...s.doubt, answer } })),
 
   deleteMemory: async (id) => {

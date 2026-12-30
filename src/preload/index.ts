@@ -54,6 +54,10 @@ const CHANNELS = {
   WAKE_WOKE: 'chute:wake:woke',
   WAKE_CHANGED: 'chute:wake:changed',
   WAKE_SHOW: 'chute:wake:show',
+  LISTENING: 'chute:listening',
+  LISTENING_CHANGED: 'chute:listening:changed',
+  SENSE_HEAR: 'chute:sense:hear',
+  SENSED: 'chute:sense:sensed',
   FOLLOW_TRANSLATE: 'chute:follow:translate',
   FOLLOW_SAVE: 'chute:follow:save',
   FOLLOW_OPEN: 'chute:follow:open',
@@ -208,6 +212,18 @@ const api: ChuteBridgeAPI = {
     return () => ipcRenderer.removeListener(CHANNELS.PEOPLE_CHANGED, listener);
   },
   voices: (request: VoiceRequest) => ipcRenderer.invoke(CHANNELS.VOICES_ASK, request),
+  listening: (req) => ipcRenderer.invoke(CHANNELS.LISTENING, req),
+  onListening: (cb) => {
+    const listener = (_ev: Electron.IpcRendererEvent, state: Parameters<typeof cb>[0]) => cb(state);
+    ipcRenderer.on(CHANNELS.LISTENING_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.LISTENING_CHANGED, listener);
+  },
+  hearSense: (turn: string, samples: Float32Array) => ipcRenderer.send(CHANNELS.SENSE_HEAR, turn, samples),
+  onSensed: (cb) => {
+    const listener = (_ev: Electron.IpcRendererEvent, turn: string, speaking: boolean | undefined) => cb(turn, speaking);
+    ipcRenderer.on(CHANNELS.SENSED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.SENSED, listener);
+  },
   hearVoice: (turn: string, samples: Float32Array) => ipcRenderer.send(CHANNELS.VOICES_HEAR, turn, samples),
   onVoiceHeard: (cb) => {
     const listener = (_: unknown, heard: VoiceHeard) => cb(heard);
@@ -375,6 +391,7 @@ const api: ChuteBridgeAPI = {
     language?: string;
     engine?: SttProviderId;
     hint?: string;
+    live?: boolean;
   }) => ipcRenderer.invoke(CHANNELS.TTS_TRANSCRIBE, req),
   setCaption: (text: string | null, subtitle?: string, speaker?: 'user' | 'chute') =>
     ipcRenderer.invoke(CHANNELS.OVERLAY_SET_CAPTION, text, subtitle, speaker),

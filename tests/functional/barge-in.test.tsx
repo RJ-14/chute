@@ -235,3 +235,65 @@ describe('its own voice in the room', () => {
     expect(useChuteStore.getState().submit).toHaveBeenCalledWith('Sunny in Utrecht', { spoken: true });
   });
 });
+
+describe('with the detector that knows speech from noise', () => {
+  let sensed: (speaking: boolean | undefined) => void = () => {};
+  const setupSense = async () => {
+    let turn = '';
+    let tell: (turn: string, speaking: boolean | undefined) => void = () => {};
+    vi.stubGlobal('AudioContext', class extends FakeAudioContext { audioWorklet = { addModule: async () => {} }; destination = {}; state = 'running'; });
+    vi.stubGlobal('AudioWorkletNode', class { port = { onmessage: null }; connect() {} });
+    Object.assign(window.chute!, {
+      listening: async (r: { do: string; turn: string }) => (r.do === 'sense' ? ((turn = r.turn), true) : undefined),
+      onSensed: (fn: typeof tell) => ((tell = fn), () => {}),
+      hearSense: () => {},
+    });
+    sensed = (speaking) => tell(turn, speaking);
+    // Chute speaks, and a little of that comes back into the microphone.
+    [playing, level] = [0.1, 0.005];
+    await setup();
+    sensed(false);
+    await pass(1000);
+  };
+
+  it('hears a person although the detector is a moment later, from the first sound', async () => {
+    await setupSense();
+    level = 0.08;
+    await pass(300);
+    expect(HOLD.held).toBe(false);
+    sensed(true);
+    await pass(100);
+    expect(HOLD.held).toBe(true);
+    await pass(600);
+    level = 0;
+    sensed(false);
+    await pass(2500);
+    expect(useChuteStore.getState().submit).toHaveBeenCalledWith('What about tomorrow', { spoken: true });
+    expect(sent.at(-1)!.split('L').length - 1).toBeGreaterThanOrEqual(8);
+  });
+
+  it('hears one short word that is over when the detector knows it', async () => {
+    await setupSense();
+    level = 0.08;
+    await pass(300);
+    level = 0.005;
+    await pass(50);
+    sensed(true);
+    await pass(50);
+    expect(HOLD.held).toBe(true);
+  });
+
+  it('talks on through noise, and hears a person after it', async () => {
+    await setupSense();
+    level = 0.08;
+    await pass(10_000);
+    expect(HOLD.held).toBe(false);
+    level = 0.005;
+    await pass(1000);
+    level = 0.08;
+    await pass(200);
+    sensed(true);
+    await pass(100);
+    expect(HOLD.held).toBe(true);
+  });
+});

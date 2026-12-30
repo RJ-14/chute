@@ -186,7 +186,11 @@ export function scoreSkillMatch(skill: ChuteSkill, ctx: MatchContext): number {
   ) {
     score += 10;
   }
-  if (skill.category === 'game' && /\b(game|play|2048|snake|tetris|wordle|jump|wasd)\b/i.test(hay)) {
+  if (
+    skill.category === 'game' &&
+    skill.id !== 'builtin-geoguessr' &&
+    /\b(game|play|2048|snake|tetris|wordle|jump|wasd)\b/i.test(hay)
+  ) {
     score += 10;
   }
   if (

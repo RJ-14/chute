@@ -1,4 +1,5 @@
 import type { Source } from '../../shared/commands';
+import { hasNoLimit } from '../../shared/listening';
 import type { MicSettings } from '../../shared/micFilters';
 import { cleanTranscript } from '../../shared/speech';
 import type { SttProviderId } from '../../shared/types';
@@ -11,8 +12,10 @@ import { tap, TAP_RATE } from './tap';
 import { toBase64 } from './voicePipeline';
 import { wav } from './wav';
 
-/** A free key allows twenty requests a minute. */
-const APART_MS = 3_100;
+/** A free key allows twenty requests a minute, and a command in between needs some of them. */
+const APART_MS = 4_000;
+/** An engine that is full for longer than this does not get better while somebody waits. */
+const WORTH_WAITING_MS = 90_000;
 /** So much in one request; more waits for the next one. */
 const AT_ONCE_MS = 28_000;
 /** Further behind than this nobody has any use for it, and it would never catch up. */
@@ -41,9 +44,12 @@ export class Follower {
   private waiting: Utterance[] = [];
   private busy = false;
   private sentAt = 0;
+  /** The speech engine takes nothing before this. */
+  private notBefore = 0;
   private startedAt = 0;
   private lastAt = 0;
   private fails = 0;
+  private told = false;
   private closed = false;
   private mic?: Microphone;
   private off: Array<() => void> = [];
@@ -103,7 +109,7 @@ export class Follower {
       if (this.closed) this.finish();
       return;
     }
-    if (this.o.engine !== 'local-whisper' && Date.now() - this.sentAt < APART_MS) return;
+    if (!hasNoLimit(this.o.engine) && (Date.now() - this.sentAt < APART_MS || Date.now() < this.notBefore)) return;
     while (this.cutter.at - this.waiting[0].from > BEHIND_MS && this.waiting.length > 1) this.waiting.shift();
     const some = [this.waiting.shift()!];
     // Somebody else begins a line of their own.
@@ -116,10 +122,16 @@ export class Follower {
       const res = await window.chute!.transcribeAudio({ audioBase64: await toBase64(wav(said.sound, TAP_RATE)), mimeType: 'audio/wav', engine: this.o.engine });
       if (res.ok) {
         this.fails = 0;
+        if (res.instead && !this.told) this.o.problem(res.instead, false);
+        this.told ||= Boolean(res.instead);
         const text = cleanTranscript(res.text);
         // Words count, not sound: music would keep it going for ever.
         if (text) this.lastAt = Date.now();
         if (text) this.o.heard({ at: this.startedAt + said.from, text, who: this.who(said) });
+      } else if (res.retryInMs !== undefined && res.retryInMs <= WORTH_WAITING_MS) {
+        // Full is not broken: what was said waits, and goes along with what comes after it.
+        this.notBefore = Date.now() + res.retryInMs;
+        this.waiting.unshift(said);
       } else if (++this.fails >= FAILS) {
         this.o.problem(res.error || 'Speech could not be written down.', true);
       } else this.waiting.unshift(said);

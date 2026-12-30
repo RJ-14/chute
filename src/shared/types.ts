@@ -288,6 +288,8 @@ export type ComputerAction =
   | { type: 'open_file'; path: string; label?: string }
   | { type: 'remember'; content: string; category?: MemoryCategory; appScope?: string }
   | { type: 'annotate'; bounds: BoundingBox; coordSpace?: CoordSpace; label: string; color?: string }
+  /** Crops a part of the screen up close for the next step, optionally with an image-coordinate grid. */
+  | { type: 'look_closer'; x: number; y: number; width: number; height: number; coordSpace?: CoordSpace; grid?: boolean; label?: string }
   | { type: 'highlight_element'; elementId: string; label?: string }
   | { type: 'wait'; ms: number }
   | { type: 'speak'; text: string }
@@ -557,7 +559,10 @@ export type SttProviderId =
   | 'browser-webspeech'
   | 'groq-whisper'
   | 'openai-whisper'
-  | 'local-whisper';
+  | 'local-whisper'
+  /** Models on this computer; see shared/listening.ts. */
+  | 'local-moonshine'
+  | 'local-parakeet';
 
 export interface TtsProviderMeta {
   id: TtsProviderId;
@@ -584,6 +589,10 @@ export interface SttTranscribeResult {
   providerUsed: SttProviderId;
   latencyMs: number;
   error?: string;
+  /** It takes no more for now: ask again after so many ms. */
+  retryInMs?: number;
+  /** Why it was not written down on this computer, though that was chosen. */
+  instead?: string;
 }
 
 export interface TtsVoiceOption {
