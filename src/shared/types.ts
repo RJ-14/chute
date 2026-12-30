@@ -202,6 +202,8 @@ export type ComputerAction =
   | { type: 'open_file'; path: string; label?: string }
   | { type: 'remember'; content: string; category?: MemoryCategory; appScope?: string }
   | { type: 'annotate'; bounds: BoundingBox; coordSpace?: CoordSpace; label: string; color?: string }
+  /** Crops a part of the screen up close for the next step, optionally with an image-coordinate grid. */
+  | { type: 'look_closer'; x: number; y: number; width: number; height: number; coordSpace?: CoordSpace; grid?: boolean; label?: string }
   | { type: 'highlight_element'; elementId: string; label?: string }
   | { type: 'wait'; ms: number }
   | { type: 'speak'; text: string }

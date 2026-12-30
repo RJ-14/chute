@@ -46,6 +46,7 @@ import { describeStep } from '../../shared/describe';
 import { Picture } from '../play/board';
 import { play2048, Played, readBoard, readGoal } from '../play/player';
 import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
+import { makeCloseUp } from './zoom';
 
 /** What the engine needs from the part that does things later; see automation/service.ts. */
 export interface AutomationPort {
@@ -79,11 +80,17 @@ export interface OrchestratorHooks {
   captureScreenshotWithMeta?: (
     windowBounds?: BoundingBox,
   ) => Promise<{ base64: string; geometry: ScreenGeometry } | undefined>;
+  /** Full-resolution shielded capture for close-up crops (small signs, zoomed maps). */
+  captureHighRes?: (
+    windowBounds?: BoundingBox,
+  ) => Promise<{ base64: string; geometry: ScreenGeometry } | undefined>;
   /** Geometry of the display the window is on, for modes that take no screenshot. */
   getGeometry?: (windowBounds?: BoundingBox) => ScreenGeometry | undefined;
   captureTimeoutMs?: number;
-  /** The pixels of a screenshot, for playing a game without a model. */
+  /** The pixels of a screenshot, for playing a game without a model or cropping a close-up. */
   pixelsOf?: (base64: string) => Picture;
+  /** Encodes a cropped bitmap back to JPEG base64 for the model. */
+  encodePicture?: (picture: Picture) => string;
   openFile?: (filePath: string) => Promise<string | void>;
   documentsDir?: string;
   /** Says a line aloud while the run continues. */
@@ -100,11 +107,11 @@ const MOST_STEPS = 20;
 
 const INPUT_ACTIONS = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'play_2048', 'scroll', 'drag']);
 /** Doing these again when an automation starts over changes nothing. */
-const REPEATABLE = new Set<ComputerAction['type']>(['move', 'scroll', 'focus_window', 'open_url', 'fetch_url', 'wait', 'speak', 'annotate', 'highlight_element']);
+const REPEATABLE = new Set<ComputerAction['type']>(['move', 'scroll', 'focus_window', 'open_url', 'fetch_url', 'wait', 'speak', 'annotate', 'look_closer', 'highlight_element']);
 /** Explorer needs a moment to show a folder that was opened. */
 const FOLDER_OPENS_MS = 300;
 /** Nothing to do again the next time. */
-const PASSING = new Set<ComputerAction['type']>(['wait', 'move', 'speak', 'ask_user', 'annotate', 'highlight_element', 'remember', 'automate', 'power']);
+const PASSING = new Set<ComputerAction['type']>(['wait', 'move', 'speak', 'ask_user', 'annotate', 'look_closer', 'highlight_element', 'remember', 'automate', 'power']);
 /** These either throw or have worked; looking at the screen again adds nothing. */
 const SELF_EVIDENT = new Set<ComputerAction['type']>([
   'open_url', 'focus_window', 'open_file', 'save_document', 'clipboard_write', 'remember', 'speak', 'annotate', 'wait',
@@ -686,6 +693,8 @@ export class SessionOrchestrator {
       let verifierFeedback: string | undefined;
       /** The last step went wrong: the model may think longer about the next one. */
       let careful = false;
+      /** One-shot close-up crop produced by `look_closer`, sent to the model on the next step. */
+      let pendingCloseUp: { base64: string; caption: string } | undefined;
       let verified = false;
       let verifierModelLabel: string | undefined;
       let stepsExecuted = 0;
@@ -821,7 +830,7 @@ export class SessionOrchestrator {
         pageBefore = a11ySnapshot;
 
         const activeSkills = this.skills
-          ? this.skills.findRelevantSkills(req.prompt, a11ySnapshot?.windowTitle, a11ySnapshot?.processName)
+          ? this.skills.findRelevantSkills(req.prompt, a11ySnapshot?.windowTitle, a11ySnapshot?.processName, a11ySnapshot?.activeUrl)
           : [];
         const memories = this.store.listMemories(12, by);
 
@@ -1504,6 +1513,43 @@ export class SessionOrchestrator {
             previousSteps.push(PLAYED[played.end](played));
             // The model has not seen how it ended.
             mcpNeedsRetry = true;
+          } else if (action.type === 'look_closer') {
+            const { pixelsOf, encodePicture, captureHighRes, captureScreenshotWithMeta } = this.hooks;
+            if (!pixelsOf || !encodePicture || !screenGeometry) {
+              failAction(action, 'Close-up crops are not available here.');
+              return 'stop';
+            }
+            if (didInput || actionTypes.has('move')) {
+              await new Promise((r) => setTimeout(r, 180));
+            }
+            const fresh =
+              (await withSoftTimeout(
+                captureHighRes?.(front?.windowBounds) ??
+                  (didInput || actionTypes.has('move') ? captureScreenshotWithMeta?.(front?.windowBounds) : Promise.resolve(undefined)) ??
+                  Promise.resolve(undefined),
+                this.hooks.captureTimeoutMs ?? 2500,
+                undefined,
+              )) ?? (screenshotBase64 ? { base64: screenshotBase64, geometry: screenGeometry } : undefined);
+            if (!fresh) {
+              failAction(action, 'No screenshot was available to crop.');
+              return 'stop';
+            }
+            const { imageWidth: iw, imageHeight: ih, screenWidth: sw, screenHeight: sh, originX = 0, originY = 0 } = screenGeometry;
+            const rawBox =
+              action.coordSpace === 'norm1000'
+                ? { x: (action.x * iw) / 1000, y: (action.y * ih) / 1000, width: (action.width * iw) / 1000, height: (action.height * ih) / 1000 }
+                : action.coordSpace === 'screen' && sw > 0 && sh > 0
+                  ? { x: ((action.x - originX) * iw) / sw, y: ((action.y - originY) * ih) / sh, width: (action.width * iw) / sw, height: (action.height * ih) / sh }
+                  : { x: action.x, y: action.y, width: action.width, height: action.height };
+            const closeUp = makeCloseUp(pixelsOf(fresh.base64), screenGeometry, rawBox, { grid: action.grid });
+            const { box, step: gridStep, grid } = closeUp;
+            const caption = grid
+              ? `Close-up of x=${box.x}..${box.x + box.width}, y=${box.y}..${box.y + box.height} (grid every ${gridStep} image pixels). Read exact x, y straight from the labeled lines and pass them with "coordSpace": "image".`
+              : `Close-up of x=${box.x}..${box.x + box.width}, y=${box.y}..${box.y + box.height} (no grid).`;
+            pendingCloseUp = { base64: encodePicture(closeUp.picture), caption };
+            previousSteps.push(`[Close-up ready]: ${caption}`);
+            careful = true;
+            mcpNeedsRetry = true;
           } else if (action.type === 'speak') {
             if (!dryRun) this.hooks.speak?.(action.text);
           } else if (
@@ -1517,8 +1563,8 @@ export class SessionOrchestrator {
             // Already truly foreground on the requested window — skip redundant OS focus call
           } else if (!dryRun) {
             try {
-              if (!targetFocused && INPUT_ACTIONS.has(action.type) && a11ySnapshot) {
-                // Chute's own window had focus, so keystrokes would land in Chute instead of the user's app.
+              if (!targetFocused && (INPUT_ACTIONS.has(action.type) || action.type === 'move') && a11ySnapshot) {
+                // Chute's own window had focus, so keystrokes or hovers would miss the user's app.
                 const front = refocus ?? (await frontNow()) ?? a11ySnapshot;
                 await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
               }
@@ -1600,7 +1646,10 @@ export class SessionOrchestrator {
         };
 
         // Phase 2: Plan actions with failover chain or single active provider
-        const thinkLonger = careful || Boolean(verifierFeedback);
+        const closeUpForStep = pendingCloseUp;
+        pendingCloseUp = undefined;
+        const needsThought = activeSkills.some((s) => s.id === 'builtin-geoguessr');
+        const thinkLonger = careful || Boolean(verifierFeedback) || Boolean(closeUpForStep) || needsThought;
         careful = false;
         const modelStart = performance.now();
         let plan;
@@ -1612,6 +1661,7 @@ export class SessionOrchestrator {
               sessionId,
               a11y: a11ySnapshot,
               screenshotBase64,
+              extraImages: closeUpForStep ? [closeUpForStep] : undefined,
               screenGeometry,
               stepNumber: step,
               previousSteps,

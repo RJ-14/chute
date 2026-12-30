@@ -27,7 +27,7 @@ export function settleBudget(actions: ComputerAction[]): SettleBudget | undefine
       return PAGE_LOAD;
     }
     if (a.type === 'click' || a.type === 'focus_window' || a.type === 'open_file' || a.type === 'drag') budget = CLICK;
-    else if (!budget && (a.type === 'type' || a.type === 'hotkey' || a.type === 'scroll' || a.type === 'key_hold' || a.type === 'play_2048')) budget = INPUT;
+    else if (!budget && (a.type === 'type' || a.type === 'hotkey' || a.type === 'scroll' || a.type === 'move' || a.type === 'key_hold' || a.type === 'play_2048')) budget = INPUT;
   }
   return budget;
 }
