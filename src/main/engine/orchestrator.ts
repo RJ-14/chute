@@ -684,6 +684,8 @@ export class SessionOrchestrator {
       const scrub = async (text: string) => (this.hooks.scrub ? this.hooks.scrub(text) : text);
       this.liveSteeringQueue = [];
       let verifierFeedback: string | undefined;
+      /** The last step went wrong: the model may think longer about the next one. */
+      let careful = false;
       let verified = false;
       let verifierModelLabel: string | undefined;
       let stepsExecuted = 0;
@@ -1076,6 +1078,7 @@ export class SessionOrchestrator {
             if (prevSame) {
               const warning = `[STUCK LOOP DETECTED]: Previous click at (${prevSame.x}, ${prevSame.y})${prevSame.label ? ` ("${prevSame.label}")` : ''} did NOT change the screen. STOP clicking that area. Pivot immediately: use an elementId from UI Nodes, find the text with the keyboard, edit the URL, expand a collapsed sidebar toggle, or ask_user if blocked by login.`;
               previousSteps.push(warning);
+              careful = true;
             }
             recentClicks.push({
               x: action.x,
@@ -1597,6 +1600,8 @@ export class SessionOrchestrator {
         };
 
         // Phase 2: Plan actions with failover chain or single active provider
+        const thinkLonger = careful || Boolean(verifierFeedback);
+        careful = false;
         const modelStart = performance.now();
         let plan;
         try {
@@ -1611,6 +1616,7 @@ export class SessionOrchestrator {
               stepNumber: step,
               previousSteps,
               verifierFeedback,
+              careful: thinkLonger,
               liveSteering,
               memories,
               activeSkills,
@@ -1722,6 +1728,7 @@ export class SessionOrchestrator {
         }
 
         if (actionFailed) {
+          careful = true;
           failedSteps++;
           if (failedSteps >= MAX_FAILED_STEPS) {
             lastPlanAnswer = `I got stuck: ${failedSteps} attempts in a row failed. ${previousSteps.at(-2) ?? ''}`.trim();

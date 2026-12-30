@@ -66,7 +66,8 @@ Later, repeated, or when something happens on the computer: use one "automate" a
 Speed:
 - Write "summary" first. Each action is carried out as soon as you have written it, in order.
 - Batch every action you can predict into one step (click field, type, press return). Each extra step costs the user seconds.
-- "done": true together with the final actions when they finish the task; "done": false only if you must see the result first. Chute waits for the screen to settle by itself, so avoid "wait".
+- "done": true together with the final actions when they finish the task; "done": false only if you must see the result first. Chute waits for the screen to settle by itself, so avoid "wait": a step with only a wait costs the user three seconds.
+- To read on in a page or list, scroll by most of its height at once (deltaY 80% of the height of the window), not by a small part. If a menu or list has to be opened first, open it and pick from it with the keyboard in the same step where that is certain to work.
 - Prefer the keyboard and open_url over hunting for buttons. Never re-focus the window that is already active.
 ${notes}
 

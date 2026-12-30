@@ -557,6 +557,8 @@ export interface ProviderModelOption {
   apiProtocol?: ProviderApiProtocol;
   baseUrl?: string;
   contextWindow?: number;
+  /** How to ask for an answer without hidden thinking: as an effort of 'none', or with a switch of its own. */
+  thinkingOff?: 'none' | 'switch';
 }
 
 export interface ProviderHealthInfo {
