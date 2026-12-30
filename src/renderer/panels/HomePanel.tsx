@@ -12,6 +12,7 @@ import { peopleNote } from './members';
 import { ownOf } from './facts';
 import { OWNER, SHARED } from '../../shared/people';
 import { useLevelPhrase } from './Permissions';
+import { StepsChoices, stepsWords } from './StepLimit';
 import { useMicFilter } from './MicFilterPanel';
 import { RuleSentences } from './RuleSentences';
 import { Choice, Phrase, Sentence } from './Sentence';
@@ -23,7 +24,7 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Permissions for folders, files, features and devices', 'allow block access camera microphone printer usb drive phone terminal clipboard', 'Add a rule'],
   ['What Chute looks at', 'execution mode hybrid live stream fast path screenshot', 'What Chute looks at'],
   ['Checking the result', 'verifier', 'Checking the result'],
-  ['Most steps per task', 'limit maximum', 'Most steps'],
+  ['Most steps per task', 'limit maximum unlimited no limit long tasks', 'Most steps'],
   ['Detail while working', 'verbosity', 'While working'],
   ['Password managers and banks', 'app rules hidden never look privacy', 'Hidden from the start'],
   ['Orb style', 'appearance mascot character', 'Orb style'],
@@ -99,7 +100,6 @@ const SIZES: Array<Choice & { value: ChuteSize }> = [
   { value: 'larger', label: 'very large', note: 'As far as your screen has room.' },
 ];
 const SPEEDS: Array<[number, string]> = [[0.8, 'slowly'], [1, 'calmly'], [1.05, 'at a normal pace'], [1.25, 'fast'], [1.5, 'very fast']];
-const STEPS = [6, 12, 16, 20];
 
 const yesNo = (name: string, on: boolean, yes: string, no: string, onChange: (on: boolean) => void, notes: [string?, string?] = []): Phrase => ({
   name,
@@ -225,13 +225,11 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
               choices: [{ value: 'auto', label: 'a model it picks itself' }, ...providers],
               onChange: (v) => void save({ verifierProvider: v as ProviderId | 'auto' }),
             },
-            '. It stops after ',
+            settings.maxAgentSteps === 0 ? '. It ' : '. It stops after ',
             {
               name: 'Most steps',
-              label: `${settings.maxAgentSteps} steps`,
-              value: String(settings.maxAgentSteps),
-              choices: [...new Set([...STEPS, settings.maxAgentSteps])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: `${n} steps` })),
-              onChange: (n) => void save({ maxAgentSteps: Number(n) }),
+              label: stepsWords(settings.maxAgentSteps),
+              body: (close) => <StepsChoices steps={settings.maxAgentSteps} onPick={(maxAgentSteps) => void save({ maxAgentSteps })} onDone={close} />,
             },
             '. When a task worked, it ',
             yesNo('Learning', settings.learnTasks !== false, 'remembers the steps', 'forgets the steps', (learnTasks) => void save({ learnTasks }), ['The next time it goes without the detours.']),

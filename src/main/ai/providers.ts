@@ -52,6 +52,8 @@ export interface PlanRequest {
   devices?: string[];
   /** Chute itself asks the user before sending, paying or deleting. */
   asksBeforeRisk?: boolean;
+  /** Something went wrong before this step, so thinking about it is worth the seconds. */
+  careful?: boolean;
   signal: AbortSignal;
 }
 
@@ -534,13 +536,16 @@ function buildUserContext(req: PlanRequest): string {
   }
   if (req.previousSteps && req.previousSteps.length > 0) {
     const total = req.previousSteps.length;
-    const compacted = req.previousSteps.map((s, i) => {
+    // A task without a limit can take hundreds of steps, and each of them would make the next one slower.
+    const skipped = Math.max(0, total - MOST_PREVIOUS_STEPS);
+    const compacted = req.previousSteps.flatMap((s, i) => {
+      if (i < skipped) return [];
       const isRecent = i >= total - 3;
       const limit = isRecent ? 2200 : 260;
       const trimmed = s.length > limit ? `${s.slice(0, limit)}…` : s;
       return `${i + 1}. ${trimmed}`;
     });
-    parts.push(`Completed Previous Steps:\n${compacted.join('\n')}`);
+    parts.push(`Completed Previous Steps:\n${skipped ? `(the first ${skipped} are left out)\n` : ''}${compacted.join('\n')}`);
   }
   if (req.a11y?.openWindows && req.a11y.openWindows.length > 0) {
     const windows = req.a11y.openWindows.slice(0, 12).map((w) => [w.processName, w.title.slice(0, 80)]);
@@ -610,6 +615,7 @@ const LOCAL_TIMEOUTS: WireTimeouts = { firstByteMs: 45_000, idleMs: 20_000, tota
 const VERIFY_TIMEOUTS: WireTimeouts = { firstByteMs: 6_000, idleMs: 5_000, totalMs: 10_000 };
 /** Room for hidden reasoning plus a saved document; a tight limit cuts the JSON off half-way. */
 const PLAN_MAX_TOKENS = 8192;
+const MOST_PREVIOUS_STEPS = 60;
 
 /** True once the streamed text holds a whole plan, so nobody waits for trailing chatter. */
 function isCompleteJson(text: string): boolean {
@@ -734,12 +740,13 @@ function m(
 export const CURATED_MODELS_BY_PROVIDER: Partial<Record<ProviderId, ProviderModelOption[]>> = {
   'opencode-go': [
     m('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('deepseek-v4.1-flash-fast', 'DeepSeek V4.1 Flash 1214 Fast', { vision: true, featured: true, thinkingOff: 'switch', apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
     m('kimi-k3.1-pro', 'Kimi K3.1 Pro', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
     m('kimi-k3.2-flash', 'Kimi K3.2 Flash', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
     m('claude-haiku-5-5', 'Claude Haiku 5.5', { vision: true, featured: true, apiProtocol: 'messages', baseUrl: OC_ANTHROPIC }),
-    m('gpt-6-luna', 'GPT-6 Luna', { vision: true, featured: true, apiProtocol: 'responses', baseUrl: OC_OPENAI }),
+    m('gpt-6-luna', 'GPT-6 Luna', { vision: true, featured: true, thinkingOff: 'none', apiProtocol: 'responses', baseUrl: OC_OPENAI }),
     m('step-5', 'Step 5', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
-    m('hy4-flash', 'Hy4 Flash', { vision: true, featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
+    m('hy4-flash', 'Hy4 Flash', { vision: true, featured: true, thinkingOff: 'none', apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
     m('glm-5.4', 'GLM-5.4', { vision: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
     m('glm-5.3', 'GLM-5.3', { featured: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
     m('minimax-m4', 'MiniMax M4', { vision: true, apiProtocol: 'chat-completions', baseUrl: OC_OPENAI }),
@@ -1591,6 +1598,7 @@ export class AIProviderRegistry {
             recommended_api?: string;
             modalities?: { input?: string[] };
             limit?: { context?: number };
+            capabilities?: { reasoning?: { effort?: string[]; toggle?: boolean } };
             go?: { featured?: boolean };
             api?: Record<string, { base_url?: string }>;
           }>;
@@ -1613,6 +1621,7 @@ export class AIProviderRegistry {
               apiProtocol: proto,
               baseUrl: proto && x.recommended_api ? x.api?.[x.recommended_api]?.base_url : undefined,
               contextWindow: x.limit?.context,
+              thinkingOff: x.capabilities?.reasoning?.effort?.includes('none') ? 'none' : x.capabilities?.reasoning?.toggle ? 'switch' : undefined,
             } as ProviderModelOption;
           })
           // Only keep models we know how to speak to
@@ -1730,6 +1739,8 @@ export class AIProviderRegistry {
     maxTokens: number;
     timeouts: WireTimeouts;
     onText?: (text: string) => boolean | void;
+    /** Answer at once, without hidden thinking, where the model can. */
+    quick?: boolean;
   }): Promise<WireResult> {
     const route = await this.resolveModelRoute(p.providerId, p.model, p.baseUrlHint);
     const extraHeaders: Record<string, string> = {};
@@ -1757,6 +1768,7 @@ export class AIProviderRegistry {
           maxTokens: p.maxTokens,
           jsonMode: JSON_MODE_PROVIDERS.has(p.providerId),
           lowEffort: REASONING_MODEL.test(p.model),
+          thinkingOff: p.quick ? this.findModelOption(p.providerId, p.model)?.thinkingOff : undefined,
           extraHeaders,
           signal: p.signal,
           timeouts: p.providerId === 'ollama-local' ? LOCAL_TIMEOUTS : p.timeouts,
@@ -1902,6 +1914,7 @@ export class AIProviderRegistry {
         signal: req.signal,
         maxTokens: PLAN_MAX_TOKENS,
         timeouts: PLAN_TIMEOUTS,
+        quick: !req.careful,
         onText: (text) => {
           const ready = stream.read(text);
           if (!announced && stream.summary) {

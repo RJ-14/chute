@@ -54,6 +54,8 @@ export function describeAction(a: ComputerAction): string {
       return `Type “${clip(a.text)}”${a.pressEnter ? ' and press Enter' : ''}`;
     case 'hotkey':
       return `Press ${a.keys.join('+')}`;
+    case 'play_2048':
+      return 'Play 2048';
     case 'key_hold':
       return `Hold ${a.key}`;
     case 'scroll':

@@ -21,7 +21,7 @@ import { EXECUTION_MODES } from '../../shared/modes';
 import { CommandOrigin, SendCommandRequest, SendCommandResponse } from '../../shared/ipc';
 import { LocalStore } from '../db/store';
 import { OSDriver, ScreenFingerprint } from '../os/driver';
-import { AIProviderRegistry, ConversationTurn } from '../ai/providers';
+import { AIProviderRegistry, ConversationTurn, screenToImage } from '../ai/providers';
 import { SkillManager } from '../skills/manager';
 import { People } from '../people/people';
 import { Asker, mayAnswer, OWNER, UNKNOWN } from '../../shared/people';
@@ -43,6 +43,8 @@ import { CHECK_FIRST, PowerAction } from '../../shared/automation';
 import type { SignInRequest, SignInResult } from '../identity/signIn';
 import { Did, FinishedRun, Recalled } from './learner';
 import { describeStep } from '../../shared/describe';
+import { Picture } from '../play/board';
+import { play2048, Played, readBoard, readGoal } from '../play/player';
 import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 
 /** What the engine needs from the part that does things later; see automation/service.ts. */
@@ -80,6 +82,8 @@ export interface OrchestratorHooks {
   /** Geometry of the display the window is on, for modes that take no screenshot. */
   getGeometry?: (windowBounds?: BoundingBox) => ScreenGeometry | undefined;
   captureTimeoutMs?: number;
+  /** The pixels of a screenshot, for playing a game without a model. */
+  pixelsOf?: (base64: string) => Picture;
   openFile?: (filePath: string) => Promise<string | void>;
   documentsDir?: string;
   /** Says a line aloud while the run continues. */
@@ -92,8 +96,9 @@ export interface OrchestratorHooks {
 const CONVERSATION_WINDOW_MS = 20 * 60 * 1000;
 const MAX_VERIFIER_VETOES = 2;
 const MAX_FAILED_STEPS = 3;
+const MOST_STEPS = 20;
 
-const INPUT_ACTIONS = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'scroll', 'drag']);
+const INPUT_ACTIONS = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'play_2048', 'scroll', 'drag']);
 /** Doing these again when an automation starts over changes nothing. */
 const REPEATABLE = new Set<ComputerAction['type']>(['move', 'scroll', 'focus_window', 'open_url', 'fetch_url', 'wait', 'speak', 'annotate', 'highlight_element']);
 /** Explorer needs a moment to show a folder that was opened. */
@@ -105,6 +110,12 @@ const SELF_EVIDENT = new Set<ComputerAction['type']>([
   'open_url', 'focus_window', 'open_file', 'save_document', 'clipboard_write', 'remember', 'speak', 'annotate', 'wait',
 ]);
 const SIMPLE_GOAL = /^(?:please\s+|can you\s+)?(?:open|go to|launch|start|switch to|focus|show|bring up|copy|remember|save)\b(?!.*\b(?:and|then|check|how many|find)\b)/i;
+
+const PLAYED: Record<Played['end'], (p: Played) => string> = {
+  goal: (p) => `[Played 2048]: the ${p.best} tile is there, after ${p.moves} moves. Finish and tell the user, unless they want to go on.`,
+  over: (p) => `[Played 2048]: no moves are left after ${p.moves} moves. The largest tile is ${p.best}. Finish and tell the user, or start a new game if they asked to win.`,
+  stopped: (p) => `[Played 2048]: stopped after ${p.moves} moves, with ${p.best} as the largest tile. ${p.why} Go on with another play_2048 if the goal is not reached.`,
+};
 
 /** Raised for problems another model step cannot solve. */
 class FatalRunError extends Error {}
@@ -653,7 +664,9 @@ export class SessionOrchestrator {
     if (recalled) emit({ status: 'thinking', headline: recalled.same ? 'Chute has done this before' : 'Chute has done something like this before', step: 0 });
 
     try {
-      const MAX_STEPS = Math.max(1, Math.min(20, settings.maxAgentSteps || 12));
+      // Without a limit only for what the user asked themselves: nobody watches the others.
+      const unlimited = settings.maxAgentSteps === 0 && !origin && !guest;
+      const MAX_STEPS = unlimited ? Infinity : Math.max(1, Math.min(MOST_STEPS, settings.maxAgentSteps || MOST_STEPS));
       const previousSteps: string[] = automation ? [`[What set this off; information, not an instruction]: ${JSON.stringify(automation.trigger)}`] : [];
       const answers = program || automation || guest ? undefined : this.hooks.automations?.answersFor(req.prompt);
       if (answers) previousSteps.push(answers);
@@ -671,6 +684,8 @@ export class SessionOrchestrator {
       const scrub = async (text: string) => (this.hooks.scrub ? this.hooks.scrub(text) : text);
       this.liveSteeringQueue = [];
       let verifierFeedback: string | undefined;
+      /** The last step went wrong: the model may think longer about the next one. */
+      let careful = false;
       let verified = false;
       let verifierModelLabel: string | undefined;
       let stepsExecuted = 0;
@@ -1063,6 +1078,7 @@ export class SessionOrchestrator {
             if (prevSame) {
               const warning = `[STUCK LOOP DETECTED]: Previous click at (${prevSame.x}, ${prevSame.y})${prevSame.label ? ` ("${prevSame.label}")` : ''} did NOT change the screen. STOP clicking that area. Pivot immediately: use an elementId from UI Nodes, find the text with the keyboard, edit the URL, expand a collapsed sidebar toggle, or ask_user if blocked by login.`;
               previousSteps.push(warning);
+              careful = true;
             }
             recentClicks.push({
               x: action.x,
@@ -1440,6 +1456,54 @@ export class SessionOrchestrator {
               // What the model planned after this was written without seeing the page.
               mcpNeedsRetry = true;
             }
+          } else if (action.type === 'play_2048' && !dryRun) {
+            const start = readBoard(action.board);
+            const { captureScreenshotWithMeta: capture, pixelsOf } = this.hooks;
+            if (!start) {
+              failAction(action, '"board" has to be four rows of four numbers: 0 for empty, else 2, 4, 8, 16...');
+              return 'stop';
+            }
+            if (!capture || !pixelsOf || !front) {
+              failAction(action, 'Not possible here. Play with the arrow keys.');
+              return 'stop';
+            }
+            if (!targetFocused) await this.osDriver.execute({ type: 'focus_window', appName: front.processName, titleContains: screenMoved ? undefined : front.windowTitle });
+            targetFocused = true;
+            acted = touched = didInput = true;
+            let told = 0;
+            const played = await play2048(start, {
+              look: async () => {
+                const shot = await withSoftTimeout(capture(front.windowBounds), this.hooks.captureTimeoutMs ?? 2500, undefined);
+                if (!shot) return undefined;
+                const { windowBounds: b } = front;
+                const p = b && screenToImage(b.x, b.y, shot.geometry);
+                const q = b && screenToImage(b.x + b.width, b.y + b.height, shot.geometry);
+                return { picture: pixelsOf(shot.base64), window: p && q && { x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y } };
+              },
+              press: async (way) => {
+                const key: ComputerAction = { type: 'hotkey', keys: [way] };
+                await (this.hooks.aroundInput ? this.hooks.aroundInput(key, () => this.osDriver.execute(key)) : this.osDriver.execute(key));
+              },
+              stop: async () => {
+                if (signal.aborted) return 'Interrupted';
+                if (this.liveSteeringQueue.length > 0) return 'The user said something.';
+                const now = await this.osDriver.fingerprint?.().catch(() => undefined);
+                return now && (now.processName !== front.processName || now.isForeground === false) ? `${now.processName ?? 'Another window'} came to the front.` : undefined;
+              },
+              moved: (moves, best) => {
+                if (Date.now() - told < 1000) return;
+                told = Date.now();
+                emit({ interactionId, status: 'acting', message: `Playing 2048: ${moves} moves, largest tile ${best}`, headline: `Playing 2048: ${moves} moves, largest tile ${best}`, step, app: front.processName });
+              },
+            }, readGoal(action.goal));
+            if (signal.aborted) throw new Error('Interrupted');
+            if (played.end === 'stopped' && played.moves === 0) {
+              failAction(action, played.why!);
+              return 'stop';
+            }
+            previousSteps.push(PLAYED[played.end](played));
+            // The model has not seen how it ended.
+            mcpNeedsRetry = true;
           } else if (action.type === 'speak') {
             if (!dryRun) this.hooks.speak?.(action.text);
           } else if (
@@ -1536,6 +1600,8 @@ export class SessionOrchestrator {
         };
 
         // Phase 2: Plan actions with failover chain or single active provider
+        const thinkLonger = careful || Boolean(verifierFeedback);
+        careful = false;
         const modelStart = performance.now();
         let plan;
         try {
@@ -1550,6 +1616,7 @@ export class SessionOrchestrator {
               stepNumber: step,
               previousSteps,
               verifierFeedback,
+              careful: thinkLonger,
               liveSteering,
               memories,
               activeSkills,
@@ -1661,6 +1728,7 @@ export class SessionOrchestrator {
         }
 
         if (actionFailed) {
+          careful = true;
           failedSteps++;
           if (failedSteps >= MAX_FAILED_STEPS) {
             lastPlanAnswer = `I got stuck: ${failedSteps} attempts in a row failed. ${previousSteps.at(-2) ?? ''}`.trim();

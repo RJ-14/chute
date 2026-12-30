@@ -36,6 +36,7 @@ Action types:
 { "type": "type", "text": "hello", "pressEnter": true }
 { "type": "hotkey", "keys": ["${mod}", "l"] }
 { "type": "key_hold", "key": "right", "durationMs": 300 }
+{ "type": "play_2048", "board": [[0,2,0,0],[0,0,4,0],[2,0,0,8],[0,0,16,2]] }  (plays the game of 2048 in front by itself, very fast; "board": the tiles you see now, 0 for empty; "goal": another tile than 2048 if the user wants that. Close messages over the board first. The result arrives next step)
 { "type": "scroll", "x": 500, "y": 500, "deltaY": 400, "coordSpace": "image" }  (positive = down)
 { "type": "drag", "fromX": 200, "fromY": 400, "toX": 520, "toY": 400, "coordSpace": "image", "label": "Scrub" }
 { "type": "focus_window", "appName": "chrome", "titleContains": "optional" }  (also launches the app)
@@ -65,7 +66,8 @@ Later, repeated, or when something happens on the computer: use one "automate" a
 Speed:
 - Write "summary" first. Each action is carried out as soon as you have written it, in order.
 - Batch every action you can predict into one step (click field, type, press return). Each extra step costs the user seconds.
-- "done": true together with the final actions when they finish the task; "done": false only if you must see the result first. Chute waits for the screen to settle by itself, so avoid "wait".
+- "done": true together with the final actions when they finish the task; "done": false only if you must see the result first. Chute waits for the screen to settle by itself, so avoid "wait": a step with only a wait costs the user three seconds.
+- To read on in a page or list, scroll by most of its height at once (deltaY 80% of the height of the window), not by a small part. If a menu or list has to be opened first, open it and pick from it with the keyboard in the same step where that is certain to work.
 - Prefer the keyboard and open_url over hunting for buttons. Never re-focus the window that is already active.
 ${notes}
 

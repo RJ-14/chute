@@ -229,6 +229,7 @@ export function needsOf(action: ComputerAction, screen: A11ySnapshot | undefined
     case 'type':
     case 'hotkey':
     case 'key_hold':
+    case 'play_2048':
     case 'drag':
     case 'scroll':
     case 'move':

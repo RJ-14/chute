@@ -104,4 +104,24 @@ describe('Model streaming', () => {
     expect(body.temperature).toBeUndefined();
     expect(body.output_config).toEqual({ effort: 'low' });
   });
+
+  it('asks for no thinking the way the model understands, and falls back when it is refused', async () => {
+    const bodyOf = async (over: Partial<WireRequest>) => {
+      const s = send(() => sse([{ choices: [{ delta: { content: PLAN } }] }]), over);
+      await s.result;
+      return JSON.parse(String(s.fetchFn.mock.calls[0][1].body));
+    };
+    const toggled = await bodyOf({ thinkingOff: 'switch' });
+    expect(toggled).toMatchObject({ thinking: { type: 'disabled' } });
+    expect(toggled.reasoning_effort).toBeUndefined();
+    expect(await bodyOf({ thinkingOff: 'none' })).toMatchObject({ reasoning_effort: 'none' });
+    expect((await bodyOf({})).thinking).toBeUndefined();
+
+    let n = 0;
+    const refused = send(() => (n++ === 0 ? new Response('Unsupported parameter: thinking', { status: 400 }) : sse([{ choices: [{ delta: { content: PLAN } }] }])), { thinkingOff: 'switch', model: 'other' });
+    expect((await refused.result).text).toBe(PLAN);
+    const second = JSON.parse(String(refused.fetchFn.mock.calls[1][1].body));
+    expect(second).toMatchObject({ reasoning_effort: 'low' });
+    expect(second.thinking).toBeUndefined();
+  });
 });

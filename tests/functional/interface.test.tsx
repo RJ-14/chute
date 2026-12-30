@@ -71,6 +71,33 @@ describe('the sentences', () => {
     expect(document.activeElement).toBe(phrase(name));
   });
 
+  it('works without a limit only after every box is ticked', async () => {
+    settings({ maxAgentSteps: 12 });
+    render(<HudApp />);
+    open();
+    const ask = () => {
+      fireEvent.click(phrase('Most steps'));
+      fireEvent.click(screen.getByRole('radio', { name: /^No limit/ }));
+      return screen.getByRole('button', { name: 'Take the limit away' });
+    };
+    expect(ask()).toBeDisabled();
+    const boxes = () => within(screen.getByRole('group', { name: 'Without a limit' })).getAllByRole('checkbox');
+    expect(boxes()).toHaveLength(3);
+    boxes().slice(1).forEach((b) => fireEvent.click(b));
+    expect(screen.getByRole('button', { name: 'Take the limit away' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(store().settings.maxAgentSteps).toBe(12);
+
+    ask();
+    boxes().forEach((b) => fireEvent.click(b));
+    fireEvent.click(screen.getByRole('button', { name: 'Take the limit away' }));
+    await waitFor(() => expect(store().settings.maxAgentSteps).toBe(0));
+    expect(phrase('Most steps')).toHaveTextContent('goes on without a limit');
+    fireEvent.click(phrase('Most steps'));
+    fireEvent.click(screen.getByRole('radio', { name: '20 steps' }));
+    await waitFor(() => expect(store().settings.maxAgentSteps).toBe(20));
+  });
+
   it('Escape closes only the choices, arrows move through them', () => {
     render(<HudApp />);
     open();

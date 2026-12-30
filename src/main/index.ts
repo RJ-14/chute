@@ -228,7 +228,7 @@ async function takeShot(windowBounds?: BoundingBox): Promise<Shot | undefined> {
   moveOverlayTo(display);
   if (osDriver.capture) {
     try {
-      const shot = await osDriver.capture({ displayId: display.id, ...size, quality: 0.7 });
+      const shot = await osDriver.capture({ displayId: display.id, ...size, quality: 70 });
       return { base64: shot.base64, geometry: { ...geometry, imageWidth: shot.width, imageHeight: shot.height } };
     } catch {
       // Older macOS, or no Screen Recording permission yet: Electron's capturer also makes macOS ask for it.
@@ -712,6 +712,8 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (ev, { level, ...rest }: Partial<AppSettings>) => {
+    // Working without a limit is turned on in Chute's own window, after reading what it means.
+    if (rest.maxAgentSteps !== undefined && !fromHud(ev) && !(rest.maxAgentSteps >= 1)) delete rest.maxAgentSteps;
     const { voiceRecognition, voiceListenTo, voiceLearning, voiceSeparation, wakeWord, wakeWordPaused, wakeMicrophone, ...others } = rest;
     // Whom Chute listens to, and when, is chosen in its own window too.
     const patch: Partial<AppSettings> = fromHud(ev) ? rest : others;
@@ -1316,6 +1318,10 @@ async function bootstrap(): Promise<void> {
       captureScreenshotBase64: capturePrimaryScreenBase64,
       captureScreenshotWithMeta: captureScreen,
       getGeometry: (bounds) => geometryOf(displayFor(bounds)),
+      pixelsOf: (shot) => {
+        const image = nativeImage.createFromBuffer(Buffer.from(shot, 'base64'));
+        return { pixels: image.toBitmap(), ...image.getSize() };
+      },
       aroundInput,
       learner: {
         recall: (prompt, by) => learner.recall(prompt, by),

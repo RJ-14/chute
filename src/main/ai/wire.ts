@@ -15,6 +15,8 @@ export interface WireRequest {
   jsonMode: boolean;
   /** Ask the model to keep its hidden reasoning short; dropped automatically where unsupported. */
   lowEffort: boolean;
+  /** Ask for no hidden thinking at all, in the way this model understands. Comes before `lowEffort`, which is the next best. */
+  thinkingOff?: 'none' | 'switch';
   extraHeaders?: Record<string, string>;
   signal: AbortSignal;
   timeouts: WireTimeouts;
@@ -38,8 +40,10 @@ export interface WireResult {
   firstTokenMs?: number;
 }
 
+type Optional = 'jsonMode' | 'thinkingOff' | 'effort' | 'stream' | 'temperature';
+
 /** Which optional request fields a model has rejected; remembered so the 400 is paid only once. */
-const rejectedFields = new Map<string, Set<'jsonMode' | 'effort' | 'stream' | 'temperature'>>();
+const rejectedFields = new Map<string, Set<Optional>>();
 
 export function resetWireMemory(): void {
   rejectedFields.clear();
@@ -61,7 +65,9 @@ type Json = Record<string, unknown>;
 function buildRequest(req: WireRequest, off: Set<string>): { url: string; headers: Record<string, string>; body: Json } {
   const base = req.baseUrl.replace(/\/+$/, '');
   const stream = !off.has('stream');
-  const effort = req.lowEffort && !off.has('effort');
+  const none = off.has('thinkingOff') ? undefined : req.thinkingOff;
+  const effort = req.lowEffort && !none && !off.has('effort');
+  const disabled = none === 'switch' ? { thinking: { type: 'disabled' } } : {};
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: stream ? 'text/event-stream, application/json' : 'application/json',
@@ -111,6 +117,7 @@ function buildRequest(req: WireRequest, off: Set<string>): { url: string; header
           system: [{ type: 'text', text: req.systemPrompt, cache_control: { type: 'ephemeral' } }],
           messages: [{ role: 'user', content }],
           ...(effort ? { output_config: { effort: 'low' } } : {}),
+          ...disabled,
           ...(stream ? { stream: true } : {}),
         },
       };
@@ -136,7 +143,7 @@ function buildRequest(req: WireRequest, off: Set<string>): { url: string; header
           instructions: req.systemPrompt,
           input,
           max_output_tokens: req.maxTokens,
-          ...(effort ? { reasoning: { effort: 'low' } } : {}),
+          ...(effort || none === 'none' ? { reasoning: { effort: none ?? 'low' } } : {}),
           ...(stream ? { stream: true } : {}),
         },
       };
@@ -156,7 +163,8 @@ function buildRequest(req: WireRequest, off: Set<string>): { url: string; header
           model: req.model,
           ...(off.has('temperature') ? {} : { temperature: 0.1 }),
           ...(req.jsonMode && !off.has('jsonMode') ? { response_format: { type: 'json_object' } } : {}),
-          ...(effort ? { reasoning_effort: 'low' } : {}),
+          ...(effort || none === 'none' ? { reasoning_effort: none ?? 'low' } : {}),
+          ...disabled,
           ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
           messages: [
             { role: 'system', content: req.systemPrompt },
@@ -169,9 +177,9 @@ function buildRequest(req: WireRequest, off: Set<string>): { url: string; header
 }
 
 /** Names the optional field a 400 response complains about, so only that one is dropped. */
-function rejectedField(errText: string): 'jsonMode' | 'effort' | 'stream' | 'temperature' | undefined {
+function rejectedField(errText: string, thinkingOff: boolean): Optional | undefined {
   if (/response_format|json_object|json mode/i.test(errText)) return 'jsonMode';
-  if (/reasoning|effort|thinking|output_config/i.test(errText)) return 'effort';
+  if (/reasoning|effort|thinking|output_config/i.test(errText)) return thinkingOff ? 'thinkingOff' : 'effort';
   if (/temperature/i.test(errText)) return 'temperature';
   if (/stream/i.test(errText)) return 'stream';
   return undefined;
@@ -324,7 +332,7 @@ export async function sendWireRequest(raw: WireRequest, fetchFn: typeof fetch): 
   const [systemPrompt, userPrompt] = await Promise.all([cleanOutgoing(raw.systemPrompt), cleanOutgoing(raw.userPrompt)]);
   const req = { ...raw, systemPrompt, userPrompt };
   const memoryKey = `${req.baseUrl}|${req.model}`;
-  const off = rejectedFields.get(memoryKey) ?? new Set();
+  const off = rejectedFields.get(memoryKey) ?? new Set<Optional>();
   const started = performance.now();
   const dog = new Watchdog(req.signal, req.name, req.timeouts.totalMs);
   const { signal } = dog.controller;
@@ -339,7 +347,7 @@ export async function sendWireRequest(raw: WireRequest, fetchFn: typeof fetch): 
       res = await fetchFn(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
       if (res.ok) break;
       const errText = await res.text();
-      const field = res.status === 400 || res.status === 422 ? rejectedField(errText) : undefined;
+      const field = res.status === 400 || res.status === 422 ? rejectedField(errText, Boolean(req.thinkingOff) && !off.has('thinkingOff')) : undefined;
       if (!field || off.has(field)) {
         throw new Error(`${req.name} HTTP ${res.status}: ${errText.slice(0, 180)}`);
       }
