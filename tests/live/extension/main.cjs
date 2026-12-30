@@ -85,12 +85,16 @@ app.whenReady().then(async () => {
   const page = await until(() => pages().find((w) => !w.webContents.isLoading()));
   const js = (code) => page.webContents.executeJavaScript(code, true);
   const ask = (r) => js(`chute.ask(${JSON.stringify(r)})`);
-  const press = (w, name) => w.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click()`);
+  // A moment later: the button closes its own window, and then this call would never get its answer.
+  const press = (w, name) => w.webContents.executeJavaScript(`{ const button = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(name)}); setTimeout(() => button.click(), 50); Boolean(button); }`)
+    .then((found) => expect(found, `no button "${name}"`));
   const picture = async (w, name) => process.env.CHUTE_PICTURES && fs.writeFileSync(path.join(process.env.CHUTE_PICTURES, name), (await w.webContents.capturePage()).toPNG());
 
   await check('is locked in: no Node, camera, other addresses, windows or clipboard', async () => {
-    const seen = await js('limits()');
-    expect(JSON.stringify(seen) === JSON.stringify({ node: 'undefined undefined', camera: 'NotAllowedError', elsewhere: 'TypeError', local: 'TypeError', opened: false, clipboard: 'NotAllowedError' }), seen);
+    const { camera, ...seen } = await js('limits()');
+    // Without a camera, as on a server, Chromium says that before it asks for permission.
+    expect(['NotAllowedError', 'NotFoundError'].includes(camera), `camera: ${camera}`);
+    expect(JSON.stringify(seen) === JSON.stringify({ node: 'undefined undefined', elsewhere: 'TypeError', local: 'TypeError', opened: false, clipboard: 'NotAllowedError' }), seen);
   });
   await check('sees nothing without a session', async () => expect((await js('look()')) === 'NotAllowedError', 'it saw the screen'));
   const add = (id) => ask({ do: 'addDevice', id, name: 'Tablet', pictures: ['🍎', '🚲', '🌙'] });
@@ -160,7 +164,11 @@ app.whenReady().then(async () => {
   });
   service.stop();
   await check('nothing is left when Chute stops', async () => expect(BrowserWindow.getAllWindows().length === 0, `${BrowserWindow.getAllWindows().length} windows`));
-  fs.rmSync(temp, { recursive: true, force: true });
+  try {
+    fs.rmSync(temp, { recursive: true, force: true });
+  } catch {
+    // Windows holds on to Electron's own files until it has stopped.
+  }
   console.log(failed ? `\n${failed} failed` : '\nAll fine');
   app.exit(failed ? 1 : 0);
 }).catch((err) => {
