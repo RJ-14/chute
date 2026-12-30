@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../src/main/ai/translate';
-import { canHearComputer, ComputerSound } from '../src/main/voice/computerSound';
+import { canHearComputer, ComputerSound, soundPart } from '../src/main/voice/computerSound';
 import { document, documentTitle, Follow } from '../src/shared/follow';
 import { together, Utterance, Utterances } from '../src/shared/utterances';
 
@@ -69,6 +69,17 @@ describe('the sound of the computer', () => {
 
   it('only on a Mac that is new enough', () => {
     expect([['darwin', '23.2.0'], ['darwin', '27.0.0'], ['darwin', '23.1.0'], ['darwin', '22.6.0'], ['win32', '10.0.26100'], ['linux', '6.8.0']].map(([p, r]) => canHearComputer(p, r))).toEqual([true, true, false, false, false, false]);
+  });
+
+  it('is not looked for on another system, and Chute also starts when it is missing', () => {
+    const missing = vi.fn(() => {
+      throw new Error('Native helper is missing.');
+    });
+    expect(soundPart('win32', '10.0.26100', missing)).toBeUndefined();
+    expect(soundPart('linux', '6.8.0', missing)).toBeUndefined();
+    expect(missing).not.toHaveBeenCalled();
+    expect(soundPart('darwin', '27.0.0', missing)).toBeUndefined();
+    expect(soundPart('darwin', '27.0.0', (f) => `/x/${f}`)).toBe('/x/bin/chute-mac-sound');
   });
 
   it('gives the sound in even pieces, however it comes in', async () => {

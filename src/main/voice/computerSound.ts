@@ -20,6 +20,16 @@ export function canHearComputer(platform: string, release: string): boolean {
   return platform === 'darwin' && (major > 23 || (major === 23 && minor >= 2));
 }
 
+/** The program that does it, or undefined where there is none. `find` throws when it is missing, and Chute has to start without it too. */
+export function soundPart(platform: string, release: string, find: (file: string) => string): string | undefined {
+  if (!canHearComputer(platform, release)) return undefined;
+  try {
+    return find('bin/chute-mac-sound');
+  } catch {
+    return undefined;
+  }
+}
+
 /** While this runs, Chute has the sound of the computer, and the speakers get it at the volume the user chose. */
 export class ComputerSound {
   private child?: ChildProcess;

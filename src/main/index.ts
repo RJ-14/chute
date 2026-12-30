@@ -53,7 +53,7 @@ import { MemberInput } from '../shared/people';
 import { Profiles } from './voice/profiles';
 import { VoiceService, Voices } from './voice/service';
 import { WakeProcess, WakeService } from './voice/wake';
-import { canHearComputer, ComputerSound } from './voice/computerSound';
+import { ComputerSound, soundPart } from './voice/computerSound';
 import { translate } from './ai/translate';
 import { resolveNativeAsset } from './os/nativeAssets';
 import { documentTitle, Follow } from '../shared/follow';
@@ -1184,10 +1184,10 @@ async function bootstrap(): Promise<void> {
     woke: () => hudWindow?.webContents.send(IPC_CHANNELS.WAKE_WOKE),
     changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.WAKE_CHANGED, state),
   });
-  const soundPart = resolveNativeAsset('bin/chute-mac-sound');
-  if (canHearComputer(process.platform, os.release()) && fs.existsSync(soundPart)) {
+  const hearing = soundPart(process.platform, os.release(), resolveNativeAsset);
+  if (hearing) {
     computerSound = new ComputerSound({
-      spawn: (own) => spawn(soundPart, [own], { stdio: ['pipe', 'pipe', 'pipe'] }),
+      spawn: (own) => spawn(hearing, [own], { stdio: ['pipe', 'pipe', 'pipe'] }),
       own: () => app.getAppMetrics().map((m) => m.pid),
       heard: (sound) => hudWindow?.webContents.send(IPC_CHANNELS.SOUND_HEARD, sound),
       ended: (problem) => hudWindow?.webContents.send(IPC_CHANNELS.SOUND_ENDED, problem),
