@@ -5,7 +5,7 @@ import { FailoverChainPanel } from '../components/FailoverChainPanel';
 import { LocalModelsPanel } from '../components/LocalModelsPanel';
 import { McpPanel } from '../components/McpPanel';
 import { NerdStatsPanel } from '../components/NerdStatsPanel';
-import { SkillsLibraryPanel } from '../components/SkillsLibraryPanel';
+import { SkillsLibraryPanel, ShareSkillCard } from '../components/SkillsLibraryPanel';
 import { SystemUpdatesPanel } from '../components/SystemUpdatesPanel';
 import { VoiceTtsPanel } from '../components/VoiceTtsPanel';
 import { SaveShortcut } from '../hud/SaveShortcut';
@@ -153,16 +153,57 @@ function did(s: Store, onEdit: (prompt: string) => void): Subject {
 const KIND: Record<string, string> = { creative: 'Creative', game: 'Games', productivity: 'Office and planning', dev: 'Developing', browser: 'In the browser', system: 'The computer' };
 
 const Skill: React.FC<{ skill: ChuteSkill; start: string; headings: string[] }> = ({ skill, start, headings }) => {
-  const { toggleSkill, deleteSkill, exportSkillJson, publishSkillToHub } = useChuteStore();
+  const {
+    toggleSkill,
+    deleteSkill,
+    exportSkillJson,
+    openSharePreview,
+    pendingSharePreview,
+    dismissSharePreview,
+    publishSkillToHub,
+    settings,
+    updateSettings,
+    hubAccount,
+    refreshHubAccount,
+    hubLogin,
+    hubSignup,
+    hubLogout,
+    hubStartBrowserLogin,
+    hubPollBrowserLogin,
+  } = useChuteStore();
   const [said, setSaid] = useState('');
   return (
     <div className="space-y-4">
       <p className="text-[15px]">{skill.description}</p>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+        {skill.priority !== undefined && <span className="rounded bg-slate-800 px-2 py-0.5">Priority {skill.priority}/100</span>}
+        {(skill.steps?.length ?? 0) > 0 && <span className="rounded bg-slate-800 px-2 py-0.5">{skill.steps!.length} workflow steps</span>}
+        {skill.authorHandle && <span className="rounded bg-slate-800 px-2 py-0.5">@{skill.authorHandle}</span>}
+      </div>
       <label className="flex cursor-pointer items-center gap-3 text-sm">
         <input type="checkbox" role="switch" className="switch" checked={skill.enabled} onChange={(e) => void toggleSkill(skill.id, e.target.checked)} />
         Use this in {skill.appName}
       </label>
       {start && <Text>{start}</Text>}
+      {skill.steps && skill.steps.length > 0 && (
+        <ol className="list-decimal space-y-1.5 pl-5 text-sm text-slate-200">
+          {skill.steps.map((st, i) => (
+            <li key={st.id || i}>
+              <span className="font-semibold">{st.title}:</span> {st.instruction}
+              <span className="ml-1.5 text-xs text-slate-400">
+                {[
+                  st.waitBeforeMs ? `wait ${st.waitBeforeMs}ms before` : '',
+                  st.waitAfterMs ? `wait ${st.waitAfterMs}ms after` : '',
+                  st.retries ? `retries ×${st.retries}` : '',
+                  st.requiresConfirm ? 'confirm' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
       {headings.length > 0 && (
         <ul className="list-disc space-y-1 pl-5 text-sm text-slate-300">
           {headings.map((h, i) => (
@@ -180,6 +221,28 @@ const Skill: React.FC<{ skill: ChuteSkill; start: string; headings: string[] }> 
           ))}
         </dl>
       )}
+      {pendingSharePreview && pendingSharePreview.skillId === skill.id && (
+        <ShareSkillCard
+          preview={pendingSharePreview}
+          shareByDefault={settings.shareLearnedSkills !== false}
+          onToggleShareByDefault={(enabled) => updateSettings({ shareLearnedSkills: enabled })}
+          account={hubAccount}
+          authProps={{
+            onRefresh: refreshHubAccount,
+            onLogin: hubLogin,
+            onSignup: hubSignup,
+            onLogout: hubLogout,
+            onStartBrowser: hubStartBrowserLogin,
+            onPollBrowser: hubPollBrowserLogin,
+          }}
+          onPublish={async (id, overrides) => {
+            const res = await publishSkillToHub(id, overrides);
+            if (res.ok) setSaid('Shared.');
+            return res;
+          }}
+          onDismiss={dismissSharePreview}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-1">
         <button
           type="button"
@@ -192,8 +255,13 @@ const Skill: React.FC<{ skill: ChuteSkill; start: string; headings: string[] }> 
         >
           Copy as text
         </button>
-        <button type="button" className="btn-quiet" title="Puts it in the public skill hub" onClick={() => void publishSkillToHub(skill.id).then(() => setSaid('Shared.'), () => setSaid('Sharing did not work.'))}>
-          Share publicly
+        <button
+          type="button"
+          className="btn-quiet"
+          title="Review & share to Skill Hub (personal data is never shared)"
+          onClick={() => void openSharePreview(skill.id)}
+        >
+          Share to Skill Hub
         </button>
         {skill.source !== 'builtin' && (
           <button type="button" className="btn-quiet" onClick={() => void deleteSkill(skill.id)}>
@@ -212,10 +280,24 @@ function skills(s: Store): Subject {
       only={only}
       hubSkills={s.hubSkills}
       hubLoading={s.hubLoading}
+      hubAccount={s.hubAccount}
+      pendingSharePreview={s.pendingSharePreview}
+      shareByDefault={s.settings.shareLearnedSkills !== false}
       learningApp={s.learningApp}
+      onToggleShareByDefault={(enabled) => s.updateSettings({ shareLearnedSkills: enabled })}
+      onRefreshHubAccount={s.refreshHubAccount}
+      onHubLogin={s.hubLogin}
+      onHubSignup={s.hubSignup}
+      onHubLogout={s.hubLogout}
+      onHubStartBrowserLogin={s.hubStartBrowserLogin}
+      onHubPollBrowserLogin={s.hubPollBrowserLogin}
       onLearnApp={s.learnAppSkill}
+      onSaveSkill={s.saveSkill}
       onImportSkill={s.importSkillJson}
       onSearchHub={s.searchSkillHub}
+      onStarHubSkill={s.starHubSkill}
+      onPublishSkill={s.publishSkillToHub}
+      onDismissSharePreview={s.dismissSharePreview}
       onInstallHubSkill={s.installHubSkill}
     />
   );

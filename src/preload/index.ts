@@ -118,7 +118,15 @@ const CHANNELS = {
   SKILLS_LEARN: 'chute:skills:learn',
   SKILLS_EXPORT: 'chute:skills:export',
   SKILLS_IMPORT: 'chute:skills:import',
+  SKILLS_PREPARE_SHARE: 'chute:skills:prepare-share',
+  SKILLS_HUB_ACCOUNT: 'chute:skills:hub-account',
+  SKILLS_HUB_LOGIN: 'chute:skills:hub-login',
+  SKILLS_HUB_SIGNUP: 'chute:skills:hub-signup',
+  SKILLS_HUB_LOGOUT: 'chute:skills:hub-logout',
+  SKILLS_HUB_DEVICE_START: 'chute:skills:hub-device-start',
+  SKILLS_HUB_DEVICE_POLL: 'chute:skills:hub-device-poll',
   SKILLS_HUB_SEARCH: 'chute:skills:hub-search',
+  SKILLS_HUB_STAR: 'chute:skills:hub-star',
   SKILLS_HUB_PUBLISH: 'chute:skills:hub-publish',
   SKILLS_HUB_INSTALL: 'chute:skills:hub-install',
   LOCAL_MODELS_STATUS: 'chute:local-models:status',
@@ -304,9 +312,25 @@ const api: ChuteBridgeAPI = {
     ipcRenderer.invoke(CHANNELS.SKILLS_LEARN, req),
   exportSkillJson: (id: string) => ipcRenderer.invoke(CHANNELS.SKILLS_EXPORT, id),
   importSkillJson: (jsonText: string) => ipcRenderer.invoke(CHANNELS.SKILLS_IMPORT, jsonText),
-  searchSkillHub: (req?: { query?: string; category?: SkillCategory | 'all' }) =>
-    ipcRenderer.invoke(CHANNELS.SKILLS_HUB_SEARCH, req),
-  publishSkillToHub: (id: string) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_PUBLISH, id),
+  prepareShareSkill: (id: string) => ipcRenderer.invoke(CHANNELS.SKILLS_PREPARE_SHARE, id),
+  skillHubAccount: () => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_ACCOUNT),
+  skillHubLogin: (req) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_LOGIN, req),
+  skillHubSignup: (req) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_SIGNUP, req),
+  skillHubLogout: () => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_LOGOUT),
+  skillHubStartBrowserLogin: () => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_DEVICE_START),
+  skillHubPollBrowserLogin: (req) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_DEVICE_POLL, req),
+  searchSkillHub: (req?: {
+    query?: string;
+    category?: SkillCategory | 'all';
+    platform?: 'all' | 'darwin' | 'win32' | 'linux';
+    sort?: 'popular' | 'stars' | 'newest';
+    tag?: string;
+  }) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_SEARCH, req),
+  starHubSkill: (id: string) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_STAR, id),
+  publishSkillToHub: (
+    id: string,
+    overrides?: Partial<Pick<ChuteSkill, 'name' | 'description' | 'category' | 'tags'>>,
+  ) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_PUBLISH, id, overrides),
   installHubSkill: (skill: ChuteSkill) => ipcRenderer.invoke(CHANNELS.SKILLS_HUB_INSTALL, skill),
   getLocalModelStatus: () => ipcRenderer.invoke(CHANNELS.LOCAL_MODELS_STATUS),
   getLocalModelCatalog: () => ipcRenderer.invoke(CHANNELS.LOCAL_MODELS_CATALOG),

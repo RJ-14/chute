@@ -89,7 +89,17 @@ export class VoiceBargeInMonitor {
   async start(opts: { recognition?: Recognition; mic: MicSettings; floor: number; own: OwnVoice; playing: () => number | undefined; onBargeIn: (heard: Heard) => void }): Promise<boolean> {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return false;
     try {
-      const mic = await openMicrophone(opts.mic);
+      let mic: Microphone;
+      try {
+        mic = await openMicrophone(opts.mic);
+      } catch (err) {
+        const busyErr = err instanceof DOMException && (err.name === 'NotReadableError' || err.name === 'AbortError');
+        if (!busyErr || this.stopped) throw err;
+        // On Windows WASAPI, the wake-word stream may still be closing for a moment.
+        await new Promise((r) => setTimeout(r, 250));
+        if (this.stopped) return false;
+        mic = await openMicrophone(opts.mic);
+      }
       this.mic = mic;
       this.recognition = opts.recognition;
       if (this.stopped) {
@@ -98,6 +108,13 @@ export class VoiceBargeInMonitor {
       }
       void this.recognition?.open(mic);
       this.ctx = new AudioContext();
+      if (this.ctx.state === 'suspended') {
+        await this.ctx.resume?.().catch(() => {});
+      }
+      if (this.stopped) {
+        this.stop();
+        return false;
+      }
       const analyser = this.ctx.createAnalyser();
       analyser.fftSize = 2048;
       // Before our own filter: what is known about Chute's own voice in the room holds only there.
@@ -273,7 +290,17 @@ export class AudioClipRecorder {
       return { outcome: 'failed', text: '', error: 'Audio recording is not available here.' };
     }
     try {
-      this.mic ??= await openMicrophone(opts.mic);
+      if (!this.mic) {
+        try {
+          this.mic = await openMicrophone(opts.mic);
+        } catch (err) {
+          const busyErr = err instanceof DOMException && (err.name === 'NotReadableError' || err.name === 'AbortError');
+          if (!busyErr || this.cancelled) throw err;
+          await new Promise((r) => setTimeout(r, 250));
+          if (this.cancelled) return { outcome: 'cancelled', text: '' };
+          this.mic = await openMicrophone(opts.mic);
+        }
+      }
     } catch (err) {
       const denied = err instanceof DOMException && err.name === 'NotAllowedError';
       return {
@@ -359,6 +386,9 @@ export class AudioClipRecorder {
       if (!opts.heard) recorder.start(100);
 
       this.ctx = new AudioContext();
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume?.().catch(() => {});
+      }
       const analyser = this.ctx.createAnalyser();
       analyser.fftSize = 1024;
       this.ctx.createMediaStreamSource(stream).connect(analyser);

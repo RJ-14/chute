@@ -170,7 +170,7 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
           </>
         )}
         {otherVoice && <span role="status" className="sr-only">Heard another voice</span>}
-        {!noting && !pendingQuestion && (
+        {!pendingQuestion?.signIn && (
           <button
             type="button"
             onClick={toggleVoice}

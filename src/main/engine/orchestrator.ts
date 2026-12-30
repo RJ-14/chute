@@ -821,7 +821,7 @@ export class SessionOrchestrator {
         pageBefore = a11ySnapshot;
 
         const activeSkills = this.skills
-          ? this.skills.findRelevantSkills(req.prompt, a11ySnapshot?.windowTitle, a11ySnapshot?.processName)
+          ? this.skills.findRelevantSkills(req.prompt, a11ySnapshot?.windowTitle, a11ySnapshot?.processName, a11ySnapshot?.activeUrl)
           : [];
         const memories = this.store.listMemories(12, by);
 

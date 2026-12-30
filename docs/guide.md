@@ -331,6 +331,7 @@ The first column is the name in the code (`AppSettings` in `src/shared/types.ts`
 | `vaultLockMinutes` | Lock after | 10 minutes | Longer is easier, and leaves the vault open longer when you walk away |
 | `globalHotkey`, `modeCycleHotkey` | (no page yet) | see [keys](#keys) | |
 | `skillHubUrl` | (no page yet) | the public hub | |
+| `shareLearnedSkills` | Share new skills with Skill Hub | on | When Chute learns or creates a skill, it offers to share a scrubbed copy to Skill Hub (personal data is never shared) |
 
 Kept by Chute itself, not for you to choose: `activeProvider`, `setupDone`, `tour`, `askedLater`, `targetFps`, `vaultCodeKept`, `vaultRestoredFrom`.
 

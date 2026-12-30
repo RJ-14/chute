@@ -95,7 +95,13 @@ export class ExtensionHost implements ExtensionHostLike {
     own.setPermissionCheckHandler(() => false);
     own.setPermissionRequestHandler((contents, permission, done) => done(permission === 'display-capture' && contents === this.worker?.webContents && this.gate.maySee !== undefined));
     own.setDisplayMediaRequestHandler((request, done) => {
-      const none = () => done({} as Electron.Streams);
+      const none = () => {
+        try {
+          done({} as Electron.Streams);
+        } catch {
+          // Display capture unavailable or denied by the OS.
+        }
+      };
       if (!isWorker(request.frame) || !this.gate.maySee) return none();
       desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }).then((sources) => {
         // Asked again now: finding the screens takes a moment.

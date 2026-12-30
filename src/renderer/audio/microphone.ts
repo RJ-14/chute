@@ -14,8 +14,8 @@ export interface Microphone {
   close(): void;
 }
 
-/** "all" takes out everything the computer plays, not only this page. A Mac may want a permission for that, so not there. */
-const ECHO = typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows') ? ({ ideal: 'all' } as unknown as boolean) : true;
+/** Standard browser echo cancellation works across macOS, Linux, and Windows without WASAPI loopback conflicts. */
+const ECHO = true;
 
 function wishes({ shape }: MicFilter): MediaTrackConstraints {
   if (shape === 'none') return { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
@@ -41,7 +41,22 @@ export async function microphoneName(device = 'default'): Promise<string | undef
 export async function openMicrophone(settings: MicSettings, only?: MicFilter, device?: string): Promise<Microphone> {
   const name = await microphoneName(device);
   const filter = only ?? filterFor(settings, name);
-  const raw = await navigator.mediaDevices.getUserMedia({ audio: { ...wishes(filter), ...(device && { deviceId: { exact: device } }) } });
+  const requested: MediaTrackConstraints = { ...wishes(filter), ...(device && { deviceId: { exact: device } }) };
+  let raw: MediaStream;
+  try {
+    raw = await navigator.mediaDevices.getUserMedia({ audio: requested });
+  } catch (err) {
+    const constraintErr =
+      err instanceof DOMException && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError');
+    if (!constraintErr && !(err instanceof TypeError)) throw err;
+    try {
+      raw = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, ...(device && { deviceId: { ideal: device } }) },
+      });
+    } catch {
+      raw = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+  }
   const stop = () => raw.getTracks().forEach((t) => t.stop());
   if (typeof filter.shape === 'string') return { raw, stream: raw, filter, failed: false, close: stop };
 

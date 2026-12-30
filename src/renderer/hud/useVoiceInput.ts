@@ -9,6 +9,7 @@ import { AudioClipRecorder, Heard, playVoiceChime, VoiceCaptureResult, voiceFloo
 import { OwnVoice } from '../audio/ownVoice';
 import { useWakeWord } from './useWakeWord';
 import { commandFor, SPEECH_HINT } from '../../shared/commands';
+import { firstCard } from './EventCard';
 import { obey, phraseNames, stopFollowing } from './following';
 import { holdSpeech, onOwnVoice, playingLevel, releaseSpeech, speechText, stopSpeechPlayback } from '../audio/ttsPlayer';
 
@@ -83,6 +84,9 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     } else if (s.pendingQuestion) {
       if (mayAnswer(s.pendingQuestion, who)) await s.answerQuestion(s.pendingQuestion.id, text, { who });
       else s.setVoice({ voiceNotice: s.pendingQuestion.leave ? 'Answer this on the screen.' : 'This question is for somebody else.' });
+    } else if (firstCard(s.cards)?.kind === 'question') {
+      const card = firstCard(s.cards)!;
+      await s.answerCard(card.id, text);
     } else if (isBusy(s.status) && !s.run?.automation) {
       await s.steerSession(text, false, undefined, who);
     } else {
@@ -280,11 +284,14 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
     return () => monitor.stop();
   }, [settings.voiceBargeIn, settings.voiceVadSensitivity, isSpeaking, isListeningVoice, inTurn, following, listen, recognition]);
 
-  // Hands-free conversation: listen again once Chute has finished its answer.
+  // Hands-free conversation: listen again once Chute has finished its answer or spoken a question.
   useEffect(() => {
     const finished = wasSpeakingRef.current && !isSpeaking;
     wasSpeakingRef.current = isSpeaking;
-    if (!finished || !settings.voiceConversationMode || isBusy(status) || pendingQuestion || following) return undefined;
+    const askingOpenQuestion = Boolean(pendingQuestion && !pendingQuestion.signIn);
+    if (!finished || !settings.voiceConversationMode || following) return undefined;
+    if (pendingQuestion?.signIn) return undefined;
+    if (!askingOpenQuestion && isBusy(status)) return undefined;
     const timer = setTimeout(() => void listen(), 280);
     return () => clearTimeout(timer);
     // Only the end of speech starts a new turn.
