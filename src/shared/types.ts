@@ -191,6 +191,8 @@ export type ComputerAction =
   | { type: 'key_hold'; key: string; durationMs: number }
   | { type: 'type'; text: string; pressEnter?: boolean }
   | { type: 'hotkey'; keys: string[] }
+  /** Plays 2048 by itself with the arrow keys. `board`: the four rows as the model sees them, 0 for empty. */
+  | { type: 'play_2048'; board: unknown; goal?: number }
   | { type: 'scroll'; x: number; y: number; deltaY: number; coordSpace?: CoordSpace }
   | { type: 'focus_window'; appName: string; titleContains?: string }
   | { type: 'open_url'; url: string; browser?: string }
@@ -647,6 +649,7 @@ export interface AppSettings extends MicSettings {
   autoFailover: boolean;
   verifierEnabled: boolean;
   verifierProvider: ProviderId | 'auto';
+  /** 0: no limit, for the user's own tasks. */
   maxAgentSteps: number;
   verbosity: VerbosityLevel;
   skillHubUrl: string;

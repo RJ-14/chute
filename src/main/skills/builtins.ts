@@ -69,7 +69,7 @@ export const BUILTIN_SKILLS: ChuteSkill[] = [
     category: 'game',
     description: 'Play simple browser games (2048, Snake, Wordle, Minesweeper, platformers) using fast clicks and key holds.',
     instructions:
-      'First click inside the game canvas to ensure keyboard focus. Use key_hold for sustained movement (Arrow keys or WASD, 150-500ms) and hotkey for discrete moves (2048/Snake/Wordle). Keep actions short and set done: false so you can observe the new board state after every move.',
+      'First click inside the game canvas to ensure keyboard focus. 2048: use one play_2048 action with the board as you see it; it plays by itself, many moves a second faster than you can. Other games: use key_hold for sustained movement (Arrow keys or WASD, 150-500ms) and hotkey for discrete moves. Every look costs seconds, so plan ahead and put all moves you can predict, usually 3 to 8, in one step, with done: false. Look after a single move only when its result decides the next one.',
     shortcuts: [
       { keys: 'ArrowUp / W', action: 'Move up / jump' },
       { keys: 'ArrowDown / S', action: 'Move down / crouch' },
@@ -77,9 +77,9 @@ export const BUILTIN_SKILLS: ChuteSkill[] = [
       { keys: 'ArrowRight / D', action: 'Move right' },
       { keys: 'Space', action: 'Action / Jump / Pause' },
     ],
-    uiHints: ['Click center of game canvas before sending keys', 'Re-observe board after every 1-2 moves'],
+    uiHints: ['Click center of game canvas before sending keys', 'Several moves in one step; look again when the board can surprise you'],
     author: 'Chute Team',
-    version: '1.0.0',
+    version: '1.1.0',
     enabled: true,
     source: 'builtin',
     downloads: 162,

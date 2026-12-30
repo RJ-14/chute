@@ -127,6 +127,7 @@ The settings read like text. Underlined words can be changed. Type in the bar to
 | Stop at once | `Esc` ends thinking, clicking and talking | 0.1.0 | `src/main/index.ts` |
 | Change your mind halfway | Add a note while it works, or change direction at once | 0.2.0 | `src/main/engine/orchestrator.ts` |
 | Drags and holds keys | For games, drawing and timelines | 0.2.0 | `src/shared/types.ts` |
+| Plays 2048 by itself | The model reads the board once; after that Chute works out every move itself and checks it in a picture, about three moves a second. It stops when something lies over the board, another window comes to the front, or you say something | 0.8.0 | `src/main/play/` |
 | Writes files | Saves summaries and notes as `.md`, `.txt` or `.json` in `Documents/Chute` | 0.2.0 | `src/main/engine/orchestrator.ts` |
 | Asks when it is stuck | A question with answers to click, instead of guessing | 0.2.2 | `src/renderer/components/QuestionCard.tsx` |
 | Opens files | Opens a document it found or made | 0.2.10 | `src/main/engine/orchestrator.ts` |
@@ -263,7 +264,7 @@ The first column is the name in the code (`AppSettings` in `src/shared/types.ts`
 | `activeMode` | It looks at | controls and a picture | *Only a picture* helps in games and drawings, but Chute has to guess where buttons are. *Only the names of controls* is the fastest, sends no picture, and is blind to images |
 | `verifierEnabled` | checks the result / does not check | checks | Without it tasks end sooner, and "done" can be wrong |
 | `verifierProvider` | with (model) | picks one itself | A strong model here catches more mistakes; it has to be able to see pictures |
-| `maxAgentSteps` | It stops after (6 to 20) steps | 12 | More: longer tasks can finish, and one that goes wrong goes on longer and costs more |
+| `maxAgentSteps` | It stops after (6 to 20) steps / goes on without a limit | 12 | More: longer tasks can finish, and one that goes wrong goes on longer and costs more. *No limit* (`0`) opens after ticking three boxes, and counts only for your own tasks; automations, other programs and other people stay at 20 |
 | `learnTasks` | remembers / forgets the steps | remembers | Without it every task starts from nothing. What was learned before is kept but not used |
 | `autoFailover` | Try the next model when one fails | on | Off: a task stops when your first model fails, so nothing goes to another service |
 
@@ -419,7 +420,7 @@ Only if: between two times, on some days, while an app runs or does not, while p
 
 ### What it can do itself
 
-`move`, `click`, `drag`, `key_hold`, `type`, `hotkey`, `scroll`, `focus_window`, `open_url`, `fetch_url`, `clipboard_write`, `save_document`, `open_file`, `remember`, `annotate`, `highlight_element`, `wait`, `speak`, `ask_user`, `mcp_call`, `automate`, `power`, `sign_in`, `sign_up`.
+`move`, `click`, `drag`, `key_hold`, `play_2048`, `type`, `hotkey`, `scroll`, `focus_window`, `open_url`, `fetch_url`, `clipboard_write`, `save_document`, `open_file`, `remember`, `annotate`, `highlight_element`, `wait`, `speak`, `ask_user`, `mcp_call`, `automate`, `power`, `sign_in`, `sign_up`.
 
 ### Services
 

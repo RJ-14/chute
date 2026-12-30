@@ -534,13 +534,16 @@ function buildUserContext(req: PlanRequest): string {
   }
   if (req.previousSteps && req.previousSteps.length > 0) {
     const total = req.previousSteps.length;
-    const compacted = req.previousSteps.map((s, i) => {
+    // A task without a limit can take hundreds of steps, and each of them would make the next one slower.
+    const skipped = Math.max(0, total - MOST_PREVIOUS_STEPS);
+    const compacted = req.previousSteps.flatMap((s, i) => {
+      if (i < skipped) return [];
       const isRecent = i >= total - 3;
       const limit = isRecent ? 2200 : 260;
       const trimmed = s.length > limit ? `${s.slice(0, limit)}…` : s;
       return `${i + 1}. ${trimmed}`;
     });
-    parts.push(`Completed Previous Steps:\n${compacted.join('\n')}`);
+    parts.push(`Completed Previous Steps:\n${skipped ? `(the first ${skipped} are left out)\n` : ''}${compacted.join('\n')}`);
   }
   if (req.a11y?.openWindows && req.a11y.openWindows.length > 0) {
     const windows = req.a11y.openWindows.slice(0, 12).map((w) => [w.processName, w.title.slice(0, 80)]);
@@ -610,6 +613,7 @@ const LOCAL_TIMEOUTS: WireTimeouts = { firstByteMs: 45_000, idleMs: 20_000, tota
 const VERIFY_TIMEOUTS: WireTimeouts = { firstByteMs: 6_000, idleMs: 5_000, totalMs: 10_000 };
 /** Room for hidden reasoning plus a saved document; a tight limit cuts the JSON off half-way. */
 const PLAN_MAX_TOKENS = 8192;
+const MOST_PREVIOUS_STEPS = 60;
 
 /** True once the streamed text holds a whole plan, so nobody waits for trailing chatter. */
 function isCompleteJson(text: string): boolean {

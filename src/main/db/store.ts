@@ -318,6 +318,11 @@ export class LocalStore {
           skill.updatedAt,
         ],
       );
+      // A newer Chute brings better instructions; whether the skill is on stays as it was.
+      this.db.run(
+        `UPDATE skills SET description = ?, instructions = ?, shortcuts_json = ?, ui_hints_json = ?, version = ? WHERE id = ? AND source = 'builtin' AND version <> ?`,
+        [skill.description, skill.instructions, JSON.stringify(skill.shortcuts), JSON.stringify(skill.uiHints ?? []), skill.version, skill.id, skill.version],
+      );
     }
   }
 

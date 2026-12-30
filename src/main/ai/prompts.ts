@@ -36,6 +36,7 @@ Action types:
 { "type": "type", "text": "hello", "pressEnter": true }
 { "type": "hotkey", "keys": ["${mod}", "l"] }
 { "type": "key_hold", "key": "right", "durationMs": 300 }
+{ "type": "play_2048", "board": [[0,2,0,0],[0,0,4,0],[2,0,0,8],[0,0,16,2]] }  (plays the game of 2048 in front by itself, very fast; "board": the tiles you see now, 0 for empty; "goal": another tile than 2048 if the user wants that. Close messages over the board first. The result arrives next step)
 { "type": "scroll", "x": 500, "y": 500, "deltaY": 400, "coordSpace": "image" }  (positive = down)
 { "type": "drag", "fromX": 200, "fromY": 400, "toX": 520, "toY": 400, "coordSpace": "image", "label": "Scrub" }
 { "type": "focus_window", "appName": "chrome", "titleContains": "optional" }  (also launches the app)

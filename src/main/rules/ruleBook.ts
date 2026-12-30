@@ -27,7 +27,7 @@ interface Case {
   needed: number;
 }
 
-const INPUT = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'scroll', 'drag', 'move']);
+const INPUT = new Set<ComputerAction['type']>(['click', 'type', 'hotkey', 'key_hold', 'play_2048', 'scroll', 'drag', 'move']);
 const ABILITY_OF: Record<RiskKind, Ability> = { send: 'send', publish: 'send', pay: 'pay', delete: 'change' };
 /** Publishing has no recipient; this keeps "may post here" apart from "may message anyone here". */
 const EVERYONE = 'everyone';
