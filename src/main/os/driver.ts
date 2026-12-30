@@ -26,6 +26,7 @@ export interface NativeCaptureRequest {
   displayId: number;
   width: number;
   height: number;
+  /** 1 to 100. */
   quality: number;
 }
 

@@ -228,7 +228,7 @@ async function takeShot(windowBounds?: BoundingBox): Promise<Shot | undefined> {
   moveOverlayTo(display);
   if (osDriver.capture) {
     try {
-      const shot = await osDriver.capture({ displayId: display.id, ...size, quality: 0.7 });
+      const shot = await osDriver.capture({ displayId: display.id, ...size, quality: 70 });
       return { base64: shot.base64, geometry: { ...geometry, imageWidth: shot.width, imageHeight: shot.height } };
     } catch {
       // Older macOS, or no Screen Recording permission yet: Electron's capturer also makes macOS ask for it.
