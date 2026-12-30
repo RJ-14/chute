@@ -95,5 +95,8 @@ export interface ExtensionInfo {
   problem?: string;
 }
 
+/** What the settings ask about it. */
+export type ExtensionSettingsRequest = { do: 'state' } | { do: 'on'; on: boolean } | { do: 'open' } | { do: 'disconnect' } | { do: 'remove'; id: string };
+
 /** What the small window of Chute itself shows. `keys`: only when no other program has them. */
 export type BarState = { kind: 'bar'; device: string; keys?: string } | { kind: 'ask'; device: string; pictures: [string, string, string] };

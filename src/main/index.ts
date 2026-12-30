@@ -13,6 +13,7 @@ import {
   nativeImage,
   net,
   powerMonitor,
+  powerSaveBlocker,
   safeStorage,
   screen,
   session,
@@ -57,6 +58,7 @@ import type { Confirmation } from './identity/serve';
 import { setOutgoingFilter } from './ai/wire';
 import type { ItemView } from '../shared/identity';
 import { createOSDriver, OSDriver, PointerStep } from './os/driver';
+import { StayAwake } from './system/stayAwake';
 import { createStaleGrantCleaner } from './system/macPermissions';
 import { RuleBook } from './rules/ruleBook';
 import { RuleInput } from '../shared/rules';
@@ -67,7 +69,7 @@ import { ExtensionHost, registerExtensionScheme } from './extensions/host';
 import { loadExtension } from './extensions/loader';
 import { ExtensionService } from './extensions/service';
 import { SessionBar } from './extensions/sessionBar';
-import { Device, DeviceScreen } from '../shared/extensions';
+import { Device, DeviceScreen, ExtensionSettingsRequest } from '../shared/extensions';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
 import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW, scaleFor, sizeKey } from './hudWindow';
 import { normalizeHotkey } from './os/keys';
@@ -122,6 +124,7 @@ let mcpClient: McpClientManager;
 let mcpServer: ChuteMcpServer;
 let extensions: ExtensionService | undefined;
 let sessionBar: SessionBar | undefined;
+const stayAwake = new StayAwake({ start: () => powerSaveBlocker.start('prevent-display-sleep'), stop: (id) => void powerSaveBlocker.stop(id) }, () => !powerMonitor.isOnBatteryPower());
 
 const isDev = !app.isPackaged;
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
@@ -650,6 +653,14 @@ function registerIpcHandlers(): void {
     levelCarried = false;
     return { rules: permissions.list(), god: permissions.god, ...(carried && { carried }) };
   });
+  ipcMain.handle(IPC_CHANNELS.EXTENSION_SETTINGS, async (ev, request: ExtensionSettingsRequest) => {
+    onlyHud(ev);
+    if (request.do === 'on') extensions?.setOn(Boolean(request.on));
+    else if (request.do === 'open') extensions?.openSettings();
+    else if (request.do === 'disconnect') extensions?.disconnect();
+    else if (request.do === 'remove') extensions?.removeDevice(String(request.id));
+    return extensions?.state() ?? null;
+  });
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_SAVE, async (ev, rule: PermissionInput) => (onlyHud(ev), permissions.save(rule)));
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REMOVE, async (ev, id: string) => (onlyHud(ev), permissions.remove(id)));
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_GOD, async (ev, on: 'hour' | 'forever' | 'off') => {
@@ -695,6 +706,7 @@ function registerIpcHandlers(): void {
     if (typeof patch.launchAtStartup === 'boolean') {
       systemIntegration?.setLaunchAtStartup(patch.launchAtStartup);
     }
+    if (typeof patch.stayAwake === 'boolean') stayAwake.update(patch.stayAwake);
     if (patch.vaultLockMinutes) identities.configure();
     if (patch.size) applySize();
     if (patch.voiceRecognition !== undefined || patch.voiceSeparation !== undefined) void voices.switched();
@@ -1274,6 +1286,8 @@ async function bootstrap(): Promise<void> {
   createSystemTray();
   registerShortcuts();
   extensions.begin();
+  stayAwake.update(store.getSettings().stayAwake);
+  for (const event of ['on-ac', 'on-battery'] as const) powerMonitor.on(event as 'on-ac', () => stayAwake.update());
   extensions.block('locked', screenLocked || powerMonitor.getSystemIdleState(3600) === 'locked');
   updater.startBackgroundSchedule();
   network.begin();
@@ -1400,7 +1414,7 @@ async function createExtensions(userData: string): Promise<ExtensionService> {
       devices: () => store.getSettingValue<Device[]>('extensionDevices', []),
       saveDevices: (devices) => store.setSettingValue('extensionDevices', devices),
     },
-    changed: () => {},
+    changed: () => hudWindow?.webContents.send(IPC_CHANNELS.EXTENSION_CHANGED, service.state()),
     gate: {
       busy: () => orchestrator.busy,
       run: async (prompt, device) => {

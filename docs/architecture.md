@@ -174,7 +174,17 @@ The user's logins live in `identities/identities.vault`, not in SQLite and apart
 - A network is recognized by the hardware address of its router and is asked about first. A device is recognized by its own.
 - `hostsOf` in `permissions/needs.ts` finds the device a link, path or tool goes to, so each device has a permission. `forTask` gives a model only the devices its task is about.
 
-## 9. Frontend Component Architecture
+## 9. Extensions (`src/main/extensions/`, `src/shared/extensions.ts`)
+
+A copy of Chute can hold one signed extension, in `resources/extension`. While developing, `CHUTE_EXTENSION_DIR` and `CHUTE_EXTENSION_KEY` (base64 of a raw Ed25519 public key) point to one of your own; `tests/live/extension` is a small example.
+
+- `loader.ts` reads every file once, checks the signature over all of them, and then the manifest.
+- `gate.ts` decides about each request. It holds the devices, the session, the pause, held buttons and open questions, and knows nothing about windows, so every rule has a test without Electron.
+- `host.ts` and `page.ts` run it in a hidden sandboxed window on `chute-extension://app`. The preload has two functions: `chute.ask(request)` and `chute.on(listener)`.
+- `sessionBar.ts` and `barWindow.ts` draw the bar and the question about a new device.
+- `service.ts` turns it on and off, and starts it again after a crash, at most three times in ten minutes.
+
+## 10. Frontend Component Architecture
 
 - **`HudApp`** (Always-on-top compact floating bar, draggable, frameless):
   - `ModeSelectorPill` — 3-way segmented control (`Hybrid Turbo`, `Live Stream`, `Fast-Path`) with live latency badge

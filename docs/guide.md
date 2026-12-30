@@ -103,6 +103,7 @@ The settings read like text. Underlined words can be changed. Type in the bar to
 | **Connected tools** | Other programs Chute can use (MCP), and letting other programs use Chute |
 | **My network** | Devices on your own network, what they offer, and whether Chute may use them |
 | **Thinking and voice** | The order of models, keys, models on this computer, the microphone filter, the voice |
+| **Extensions** | Only there when your copy of Chute has an extension: turn it on, open its own page, and see, disconnect and remove the devices you added |
 | **This computer** | Updates, starting up, a check whether everything works, speed and tokens, what Chute sees, the tour |
 
 **The parachute** on the left of these pages is a height: pull it up for the overview, down for the details. At the very bottom of the menu is **Quit Chute**.
@@ -312,6 +313,7 @@ The first column is the name in the code (`AppSettings` in `src/shared/types.ts`
 | Setting | On screen | At the start | What changes when you change it |
 |---|---|---|---|
 | `launchAtStartup` | Start Chute automatically | off | Automations and the shortcut only work while Chute runs |
+| `stayAwake` | Keep the screen on while plugged in | off | On: the computer does not lock by itself, unless your system or workplace decides otherwise. Anyone near it can use it |
 | `autoUpdateEnabled` | Updates, Automatic | on | Off: you look for updates yourself |
 | `analyticsEnabled` | Anonymous usage statistics | on | Counts only, never tasks, pictures, keys or files |
 | `mcpServerEnabled`, `mcpServerPort` | Let other programs control Chute | off, 3847 | Programs on this computer can give Chute tasks. They never get more freedom than you gave Chute, and never God mode |

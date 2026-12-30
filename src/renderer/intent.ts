@@ -4,7 +4,7 @@ import type { AppSettings } from '../shared/types';
 import type { SavedLevel } from '../shared/permissions';
 import { readWhen } from '../shared/when';
 
-export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts' | 'network' | 'people';
+export type PanelId = 'none' | 'home' | 'did' | 'skills' | 'known' | 'tools' | 'thinking' | 'computer' | 'automations' | 'accounts' | 'network' | 'people' | 'extensions';
 
 /** What Enter will do. `label` follows "Enter: "; `done` says what happened. */
 export type Intent =

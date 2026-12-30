@@ -55,6 +55,7 @@ export const HudApp: React.FC = () => {
       window.chute?.onVaultChanged?.(applyVault),
       window.chute?.onGodMode?.(applyGod),
       window.chute?.onNetworkChanged?.(applyNetwork),
+      window.chute?.onExtensionChanged?.((extension) => useChuteStore.setState({ extension })),
       window.chute?.onPeopleChanged?.(applyPeople),
       window.chute?.onVoicesChanged?.(applyVoices),
       window.chute?.onSettingsUpdated?.((s) => {

@@ -78,6 +78,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoUpdateEnabled: true,
   analyticsEnabled: true,
   launchAtStartup: false,
+  stayAwake: false,
   mcpServerEnabled: false,
   mcpServerPort: 3847,
   vaultLockMinutes: 10,

@@ -702,6 +702,8 @@ export interface AppSettings extends MicSettings {
   autoUpdateEnabled: boolean;
   analyticsEnabled: boolean;
   launchAtStartup: boolean;
+  /** Keep the screen on while plugged in. */
+  stayAwake: boolean;
   mcpServerEnabled: boolean;
   mcpServerPort: number;
   /** The vault locks after this many minutes without use. */
