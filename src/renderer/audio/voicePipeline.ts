@@ -79,6 +79,10 @@ export interface Heard {
 const LOOK_MS = 50;
 /** Until then Chute only listens how loud the room is. */
 const ROOM_MS = 400;
+/** So many loud looks are remembered while it is not known yet whether they are speech. */
+const MOST_LOOKS = 8;
+/** Noise is not kept for longer than this. */
+const NOISE_MS = 4_000;
 
 /** Listens while Chute speaks, and hands over the microphone with the first words once somebody talks. */
 export class VoiceBargeInMonitor {
@@ -109,6 +113,7 @@ export class VoiceBargeInMonitor {
       this.ctx.createMediaStreamSource(mic.raw).connect(analyser);
       const buf = new Float32Array(analyser.fftSize);
       let voiced = 0;
+      let since = 0;
       let looked = 0;
       let room = 0.003;
       let echo = 0;
@@ -123,20 +128,25 @@ export class VoiceBargeInMonitor {
           opts.own.learn(rms);
           return;
         }
-        // Loud enough to be more than Chute's own voice, and speech.
-        if (rms < Math.max(opts.floor, room * 2.5, mine * 2) || this.sense.speaking === false) {
+        if (rms < Math.max(opts.floor, room * 2.5, mine * 2)) {
           if (mine === 0) room = room * 0.95 + rms * 0.05;
           opts.own.learn(rms);
           voiced = Math.max(0, voiced - 1);
-          if (voiced === 0) echo = 0;
-          if (voiced === 0) this.forget();
-          return;
+          if (voiced === 0) {
+            echo = 0;
+            this.forget();
+          }
+        } else {
+          // Recording starts with the first sound, or the first word would be gone. Long noise is thrown away.
+          if (Date.now() - since > NOISE_MS) this.forget();
+          if (!this.heard) since = Date.now();
+          this.heard ??= this.record(mic);
+          echo = Math.max(echo, opts.own.ratio(rms));
+          voiced = Math.min(MOST_LOOKS, voiced + 1);
         }
-        // Recording starts with the first sound, or the first word would be gone.
-        this.heard ??= this.record(mic);
-        echo = Math.max(echo, opts.own.ratio(rms));
-        // About 200 ms: a cough or a key press is shorter.
-        if (++voiced < 4) return;
+        // About 200 ms: a cough or a key press is shorter. Whether it is speech is known a moment after it is loud,
+        // so only the decision waits for that: what is loud until then is not Chute's own voice.
+        if (voiced < 4 || !this.heard || this.sense.speaking === false) return;
         const { heard, recognition } = this;
         this.heard = null;
         this.mic = null;

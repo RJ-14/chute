@@ -70,7 +70,7 @@ parentPort.on('message', ({ data }) => {
     case 'sense':
       try {
         const vad = new (sherpa().Vad)({
-          sileroVad: { model: m.vad, threshold: 0.5, minSpeechDuration: 0.1, minSilenceDuration: 0.1, windowSize: WINDOW, maxSpeechDuration: 20 },
+          sileroVad: { model: m.vad, threshold: 0.5, minSpeechDuration: 0.05, minSilenceDuration: 0.1, windowSize: WINDOW, maxSpeechDuration: 20 },
           sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: false,
         }, 30);
         turns.set(m.turn, { vad, rest: new Float32Array(0) });
