@@ -8,6 +8,7 @@ files:
   - dist-renderer/**/*
   - build/icon.ico
   - build/icon.png
+  - build/wake-word/**
   - package.json
   # Only what runs the voice model: the rest is for web pages and other processors, 130 MB of it.
   - '!node_modules/onnxruntime-web/{lib,docs,dist}/**'

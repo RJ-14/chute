@@ -43,6 +43,7 @@
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
+    "@livekit/wakeword": "2.2.0",
     "electron-updater": "^6.8.11",
     "imapflow": "^2.15.2",
     "lucide-react": "^1.96.0",

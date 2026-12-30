@@ -51,6 +51,7 @@ import { People } from './people/people';
 import { MemberInput } from '../shared/people';
 import { Profiles } from './voice/profiles';
 import { VoiceService, Voices } from './voice/service';
+import { WakeProcess, WakeService } from './voice/wake';
 import { VoiceRequest } from '../shared/voice';
 import { Person, PERSON_KEYS } from '../shared/person';
 import type { Confirmation } from './identity/serve';
@@ -96,6 +97,7 @@ let identities: VaultClient;
 let osDriver: OSDriver;
 let people: People;
 let voices: VoiceService;
+let wake: WakeService;
 let ruleBook: RuleBook;
 let shield: Shield;
 let automations: AutomationService;
@@ -651,8 +653,8 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (ev, { level, ...rest }: Partial<AppSettings>) => {
-    const { voiceRecognition, voiceListenTo, voiceLearning, voiceSeparation, ...others } = rest;
-    // Whom Chute listens to is chosen in its own window too.
+    const { voiceRecognition, voiceListenTo, voiceLearning, voiceSeparation, wakeWord, wakeWordPaused, wakeMicrophone, ...others } = rest;
+    // Whom Chute listens to, and when, is chosen in its own window too.
     const patch: Partial<AppSettings> = fromHud(ev) ? rest : others;
     // How free Chute is, is chosen in its own window and nowhere else.
     if (level !== undefined && fromHud(ev)) ruleBook.permissions.setLevel(level);
@@ -663,6 +665,10 @@ function registerIpcHandlers(): void {
     if (patch.vaultLockMinutes) identities.configure();
     if (patch.size) applySize();
     if (patch.voiceRecognition !== undefined || patch.voiceSeparation !== undefined) void voices.switched();
+    if (patch.wakeWord !== undefined || patch.wakeWordPaused !== undefined) {
+      wake.again();
+      tray?.setContextMenu(buildTrayMenu());
+    }
     registerShortcuts();
     return updated;
   });
@@ -816,6 +822,27 @@ function registerIpcHandlers(): void {
   });
   ipcMain.on(IPC_CHANNELS.VOICES_HEAR, (ev, turn: string, samples: Float32Array) => {
     if (ev.sender === hudWindow?.webContents) voices.hear(turn, samples);
+  });
+  ipcMain.handle(IPC_CHANNELS.WAKE_STATE, () => wake.state());
+  ipcMain.handle(IPC_CHANNELS.WAKE_LISTEN, (ev, on: boolean) => {
+    onlyHud(ev);
+    const { wakeWord, wakeWordPaused } = store.getSettings();
+    if (on) return wakeWord && !wakeWordPaused && wake.start();
+    wake.stop();
+    return false;
+  });
+  ipcMain.on(IPC_CHANNELS.WAKE_HEAR, (ev, samples: unknown) => {
+    if (ev.sender === hudWindow?.webContents) wake.hear(samples);
+  });
+  ipcMain.handle(IPC_CHANNELS.WAKE_SHOW, (ev, on: boolean) => {
+    onlyHud(ev);
+    if (!hudWindow) return false;
+    const hidden = !hudWindow.isVisible();
+    // The keyboard stays with what the user is doing.
+    if (on && hidden) hudWindow.showInactive();
+    if (on) hudWindow.moveTop();
+    if (!on) hudWindow.hide();
+    return hidden;
   });
 
   ipcMain.handle(IPC_CHANNELS.SKILLS_LIST, async () => {
@@ -1107,6 +1134,17 @@ async function bootstrap(): Promise<void> {
     heard: (heard) => hudWindow?.webContents.send(IPC_CHANNELS.VOICES_HEARD, heard),
     fetch: (url, init) => net.fetch(url as string, init),
   });
+  wake = new WakeService({
+    dir: path.join(app.getAppPath(), 'build', 'wake-word'),
+    fork: () => utilityProcess.fork(path.join(__dirname, 'voice', 'wakeProcess.js'), [], { serviceName: 'Chute waits', stdio: 'ignore' }) as unknown as WakeProcess,
+    locked: powerMonitor.getSystemIdleState(3600) === 'locked',
+    woke: () => hudWindow?.webContents.send(IPC_CHANNELS.WAKE_WOKE),
+    changed: (state) => hudWindow?.webContents.send(IPC_CHANNELS.WAKE_CHANGED, state),
+  });
+  powerMonitor.on('lock-screen', () => wake.away({ locked: true }));
+  powerMonitor.on('unlock-screen', () => wake.away({ locked: false }));
+  powerMonitor.on('suspend', () => wake.away({ asleep: true }));
+  powerMonitor.on('resume', () => wake.away({ asleep: false }));
   void voices.begin().catch((err: unknown) => console.error('[chute] Voices:', err));
   ruleBook = new RuleBook(store);
   const before = store.getSettingValue<{ level?: unknown; confirmRisky?: boolean }>('app_settings', {});
@@ -1412,6 +1450,19 @@ function buildTrayMenu(): Menu {
       },
     },
     { type: 'separator' },
+    ...(settings.wakeWord && wake.state().phrase
+      ? [
+          {
+            label: `${settings.wakeWordPaused ? 'Listen again for' : 'Pause'} "${wake.state().phrase!.say}"`,
+            click: () => {
+              const updated = store.updateSettings({ wakeWordPaused: !settings.wakeWordPaused });
+              if (updated.wakeWordPaused) wake.stop();
+              hudWindow?.webContents.send(IPC_CHANNELS.SETTINGS_UPDATED, updated);
+              tray?.setContextMenu(buildTrayMenu());
+            },
+          },
+        ]
+      : []),
     {
       label: settings.dryRun ? 'Let Chute click and type' : 'Preview only, no clicks',
       click: () => {
@@ -1473,6 +1524,7 @@ app.on('before-quit', () => {
 app.on('will-quit', (event) => {
   network?.end();
   voices?.stop();
+  wake?.stop();
   if (identities?.state.status === 'open') {
     // A copied password still has to be cleared; then this comes round again.
     event.preventDefault();

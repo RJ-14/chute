@@ -50,6 +50,7 @@ import {
 import { NetworkRequest, NetworkState } from '../../shared/network';
 import { Member, MemberInput, nameOf, OWNER, PeopleState, speechOf, UNKNOWN } from '../../shared/people';
 import { VoiceState } from '../../shared/voice';
+import type { WakeState } from '../../shared/wake';
 import { GodMode, LEVELS, PermissionInput, PermissionRule } from '../../shared/permissions';
 import { AppRule, RuleInput, ruleSentence, RuleSuggestion, sameTarget } from '../../shared/rules';
 import { acts, AutomationState, AutomationView, Card, CHECK_FIRST, Draft, inSentence, JournalEntry, Proposal, triggerText } from '../../shared/automation';
@@ -190,6 +191,12 @@ interface ChuteUIState {
   choosePerson: (id: string | null) => Promise<void>;
   applyPeople: (state: PeopleState) => void;
   applyVoices: (state: VoiceState) => void;
+  /** What Chute wakes up for, and whether it can. */
+  wake: WakeState;
+  wakeStatus: 'off' | 'waiting' | 'no-microphone';
+  /** Words that were heard after waking up, without the name in them. They wait in the bar. */
+  offered: string | null;
+  applyWake: (state: WakeState) => void;
   settleDoubt: (mine: boolean) => void;
   deleteMemory: (id: string) => Promise<void>;
   toggleSkill: (id: string, enabled: boolean) => Promise<void>;
@@ -256,7 +263,7 @@ interface ChuteUIState {
   forgetLearned: (id: string) => Promise<void>;
   removeAnswers: (ids: string[]) => Promise<void>;
   setListeningVoice: (listening: boolean) => void;
-  setVoice: (patch: Partial<Pick<ChuteUIState, 'voiceTranscript' | 'voiceLevel' | 'voiceNotice' | 'doubt' | 'otherVoice'>>) => void;
+  setVoice: (patch: Partial<Pick<ChuteUIState, 'voiceTranscript' | 'voiceLevel' | 'voiceNotice' | 'doubt' | 'otherVoice' | 'offered'>>) => void;
   applyStreamEvent: (event: SessionStreamEvent) => void;
   applyUpdateStatus: (state: UpdateState) => void;
   applySettings: (settings: AppSettings) => void;
@@ -317,6 +324,9 @@ const FALLBACK_SETTINGS: AppSettings = {
   voiceListenTo: 'everyone',
   voiceLearning: true,
   voiceSeparation: false,
+  wakeWord: false,
+  wakeWordPaused: false,
+  wakeMicrophone: 'auto',
   ...MIC_DEFAULTS,
   targetFps: 2,
   globalHotkey: 'CommandOrControl+Shift+Space',
@@ -471,6 +481,9 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   otherVoice: false,
   members: [],
   byHand: null,
+  wake: { away: false },
+  wakeStatus: 'off',
+  offered: null,
   voices: { on: false, canKeep: true, model: 'none', separator: 'none', profiles: {} },
   updateState: null,
   systemStatus: null,
@@ -555,6 +568,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     void get().loadPermissions().catch(() => undefined);
     void api.people?.().then((state) => state && get().applyPeople(state), () => undefined);
     void api.voices?.({ do: 'state' }).then((r) => r?.ok && r.state && get().applyVoices(r.state), () => undefined);
+    void api.wakeState?.().then((state) => state && get().applyWake(state), () => undefined);
     void get().askNetwork({ do: 'state' }).catch(() => undefined);
     if (settings.tour === 'new') void get().checkModels();
     if ('vault' in api) void ask({ do: 'state' }).then(get().applyVault, () => undefined);
@@ -783,6 +797,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   },
   applyPeople: ({ members, byHand }) => set({ members, byHand }),
   applyVoices: (voices) => set({ voices }),
+  applyWake: (wake) => set({ wake }),
   settleDoubt: (answer) => set((s) => ({ doubt: s.doubt && { ...s.doubt, answer } })),
 
   deleteMemory: async (id) => {

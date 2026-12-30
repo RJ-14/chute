@@ -26,7 +26,7 @@ export const HudApp: React.FC = () => {
   const {
     settings, status, pendingQuestion, isListeningVoice, expandedPanel, morph, run, notice, cards: said, proposals,
     hydrate, setHudLevel, setExpandedPanel, answerQuestion, interrupt,
-    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god, applyPeople, applyVoices, doubt,
+    applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, god, applyPeople, applyVoices, applyWake, doubt, offered, wake, wakeStatus,
   } = useChuteStore();
   const [input, setInput] = useState('');
   const [showSteps, setShowSteps] = useState(false);
@@ -57,6 +57,7 @@ export const HudApp: React.FC = () => {
       window.chute?.onNetworkChanged?.(applyNetwork),
       window.chute?.onPeopleChanged?.(applyPeople),
       window.chute?.onVoicesChanged?.(applyVoices),
+      window.chute?.onWakeChanged?.(applyWake),
       window.chute?.onSettingsUpdated?.((s) => {
         applySettings(s);
         // Opened with the shortcut or from the menu: ready to type.
@@ -67,7 +68,17 @@ export const HudApp: React.FC = () => {
       }),
     ];
     return () => off.forEach((fn) => fn?.());
-  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, applyPeople, applyVoices]);
+  }, [hydrate, applyStreamEvent, applyLocalModelProgress, applyUpdateStatus, applySettings, applyAutomations, applyVault, applyGod, applyNetwork, applyPeople, applyVoices, applyWake]);
+
+  // Heard after waking up, but without the waking words: only the user knows whether it was meant for Chute.
+  useEffect(() => {
+    if (offered === null) return;
+    useChuteStore.setState({ offered: null });
+    // Never over something being typed, and not where an answer or a password is expected.
+    if (input || busy || pendingQuestion || expandedPanel !== 'none') return;
+    setInput(offered);
+    useChuteStore.setState({ notice: { text: 'Was that for me? Press Enter to start.', choices: [{ label: 'No', go: () => { setInput(''); useChuteStore.setState({ notice: null }); } }] } });
+  }, [offered, input, busy, pendingQuestion, expandedPanel]);
 
   // The window follows the height of the bar: at once when it grows, a moment later when it shrinks.
   useEffect(() => {
@@ -193,6 +204,7 @@ export const HudApp: React.FC = () => {
           hasQuestion={Boolean(pendingQuestion)}
           dryRun={settings.dryRun}
           god={Boolean(god)}
+          waitsFor={wakeStatus === 'waiting' ? wake.phrase?.say : undefined}
           hint={isOrb ? 'Open Chute' : 'Shrink to the orb'}
           onClick={() => void setHudLevel(settings.hudLevel === 'edge-pill' ? 'full' : 'edge-pill')}
         />

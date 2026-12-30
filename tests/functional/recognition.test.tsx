@@ -665,3 +665,58 @@ describe('switched off', () => {
     expect(submit).toHaveBeenCalledWith('Open my calendar', { spoken: true, who: OWNER });
   });
 });
+
+describe('woken by its name', () => {
+  const setupWake = async (o: Parameters<typeof setup>[0] = {}) => {
+    let wake = () => {};
+    Object.assign(window.chute!, { wakeListen: async (on: boolean) => on, hearWake: () => {}, onWoke: (fn: () => void) => ((wake = fn), () => (wake = () => {})), wakeShow: async () => false });
+    await setup({ ...o, settings: { wakeWord: true, ...o.settings } });
+    act(() => useChuteStore.setState({ wake: { phrase: { say: 'Hey Chute', names: ['chute'], threshold: 0.5 }, away: false } }));
+    await pass(200);
+    return async (who: typeof talks) => {
+      await say(who, 700);
+      await pass(200);
+      act(() => wake());
+    };
+  };
+
+  it('my voice counts from the first word, so a short command is recognized too', async () => {
+    words = 'Hey Chute, open my calendar';
+    const wake = await setupWake();
+    await wake('me');
+    await say('me', 600);
+    await pass(2500);
+    expect(submit).toHaveBeenCalledExactlyOnceWith('Open my calendar', { spoken: true, who: OWNER });
+  });
+
+  it('a television that says it starts nothing, and nothing of it is sent', async () => {
+    words = 'Hey Chute, open my calendar';
+    const wake = await setupWake();
+    await wake('tv');
+    await say('tv', 4000);
+    await pass(3000);
+    expect([sent, submit.mock.calls, store().doubt]).toEqual([[], [], null]);
+  });
+
+  it('only the words of me: nothing is sent, also with a television after them', async () => {
+    const wake = await setupWake();
+    await wake('me');
+    await pass(7000);
+    expect([sent, submit.mock.calls, store().isListeningVoice]).toEqual([[], [], false]);
+    await wake('me');
+    await pass(500);
+    await say('tv', 9000);
+    await pass(2000);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('time to think, and then the command', async () => {
+    words = 'Hey Chute. Open my calendar';
+    const wake = await setupWake();
+    await wake('me');
+    await pass(3500);
+    await say('me', 1500);
+    await pass(2500);
+    expect(submit).toHaveBeenCalledExactlyOnceWith('Open my calendar', { spoken: true, who: OWNER });
+  });
+});

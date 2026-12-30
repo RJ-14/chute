@@ -2,7 +2,7 @@ import { SttProviderId, SttTranscribeResult } from '../../shared/types';
 import type { MicSettings } from '../../shared/micFilters';
 import { Microphone, openMicrophone } from './microphone';
 import { OwnVoice } from './ownVoice';
-import { Recognition } from './recognizer';
+import { Recognition, Source } from './recognizer';
 import { cleanTranscript, isStopPhrase } from '../../shared/speech';
 import { UNKNOWN } from '../../shared/people';
 import type { TurnEnd } from '../../shared/voiceTurn';
@@ -69,6 +69,8 @@ export interface Heard {
   echo: number;
   /** Tells whose voice it is. Not there while Chute does not recognize voices. */
   recognition?: Recognition;
+  /** Chute was woken by its name, and this is the sound from the name on. */
+  woken?: { sound: () => Blob; source: Source };
 }
 
 const LOOK_MS = 50;
@@ -180,6 +182,8 @@ export interface VoiceCaptureResult {
   outcome: VoiceCaptureOutcome;
   text: string;
   error?: string;
+  /** Only the waking words, and then nothing. */
+  onlyWoken?: boolean;
   /** Somebody went on talking after Chute's own voice was paused. */
   wentOn?: boolean;
   /** The filter of the microphone could not start. */
@@ -199,6 +203,12 @@ export interface VoiceCaptureResult {
 const FRAME_MS = 60;
 /** A cough or a key press is shorter than this. */
 const MIN_VOICED_MS = 240;
+/** After the waking words even "stop" is short, for part of it was over before they were recognized. */
+const MIN_AFTER_WAKING_MS = 120;
+/** The waking words themselves can still sound for this long. */
+const WAKING_ENDS_MS = 250;
+/** Woken by its name, Chute waits this long for what to do. */
+const NOTHING_AFTER_WAKING_MS = 6_000;
 const NOTHING_HEARD_MS = 8_000;
 /** A paused voice still sounds in the room for this long. */
 const DIES_OUT_MS = 350;
@@ -235,6 +245,8 @@ export class AudioClipRecorder {
     recognition?: Recognition;
     /** In which language this person speaks. */
     languageOf?: (who: string) => string | undefined;
+    /** Leaves out the waking words. */
+    bare?: (text: string) => string;
     /** Something is going on that "stop" would stop. */
     canStop?: () => boolean;
     /** It is the right voice, for a second already. */
@@ -275,10 +287,15 @@ export class AudioClipRecorder {
 
     const { stream, failed } = this.mic;
     const recognition = this.recognition;
-    if (recognition && !opts.heard) {
-      void recognition.open(this.mic);
-      recognition.begin();
+    const woken = opts.heard?.woken;
+    /** Somebody talked over Chute, so it may have been Chute itself. */
+    const over = Boolean(opts.heard) && !woken;
+    if (recognition && !over) {
+      void recognition.open(this.mic, false, woken?.source);
+      recognition.begin(Boolean(woken));
     }
+    const leastMs = woken ? MIN_AFTER_WAKING_MS : MIN_VOICED_MS;
+    const nothingMs = woken ? NOTHING_AFTER_WAKING_MS : NOTHING_HEARD_MS;
     const unfiltered = failed && { unfiltered: true };
     const mimeType = audioType();
     const recorder = opts.heard?.recorder ?? new MediaRecorder(stream, { mimeType });
@@ -286,9 +303,9 @@ export class AudioClipRecorder {
     this.chunks = opts.heard?.chunks ?? [];
 
     const started = Date.now();
-    let voicedMs = opts.heard ? MIN_VOICED_MS : 0;
+    let voicedMs = over ? MIN_VOICED_MS : 0;
     let laterMs = 0;
-    let lastVoicedAt = opts.heard ? started : 0;
+    let lastVoicedAt = over ? started : 0;
     let ambient = 0.005;
     let livePaused = opts.live === false;
     let interim: { at: number; result: Promise<SttTranscribeResult> } | undefined;
@@ -301,7 +318,7 @@ export class AudioClipRecorder {
 
     const send = async (sound: Blob, language = opts.language): Promise<SttTranscribeResult> =>
       api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine });
-    const everything = () => new Blob(this.chunks, { type: mimeType });
+    const everything = () => woken?.sound() ?? new Blob(this.chunks, { type: mimeType });
     const sofar = () => recognition?.sofar() ?? { key: '' };
     const sound = async (of: ReturnType<typeof sofar>) => (await of.sound?.()) ?? everything();
     const transcribe = async (language?: string) => send(await sound(sofar()), language);
@@ -353,7 +370,7 @@ export class AudioClipRecorder {
         opts.onLevel?.(rms);
         const now = Date.now();
         // A fan or a busy street raises the bar, otherwise the turn would never end.
-        if (rms >= Math.max(floor, ambient * 2.5)) {
+        if (rms >= Math.max(floor, ambient * 2.5) && !(woken && now - started < WAKING_ENDS_MS)) {
           voicedMs += FRAME_MS;
           if (now - started > DIES_OUT_MS) laterMs += FRAME_MS;
           lastVoicedAt = now;
@@ -362,7 +379,9 @@ export class AudioClipRecorder {
         }
 
         if (recognition && !recognition.broken) {
-          const { elapsed, quiet, spoken } = recognition;
+          const { elapsed, spoken } = recognition;
+          // After only the waking words the user is still thinking.
+          const quiet = recognition.wentOn ? recognition.quiet : undefined;
           // The voice counts, not the room: a television does not keep a turn open.
           if (quiet !== undefined) lastVoicedAt = now - quiet;
           voicedMs = spoken;
@@ -370,16 +389,16 @@ export class AudioClipRecorder {
             told = true;
             opts.onSure?.();
           }
-          const over = quiet === undefined ? elapsed >= NOTHING_HEARD_MS : quiet >= (opts.heard && laterMs < WENT_ON_MS ? Math.min(silenceMs, IN_DOUBT_MS) : silenceMs);
-          if (now - started >= MAX_TURN_MS || over || (opts.heard && recognition.clearlyOther)) return this.stop();
+          const ended = quiet === undefined ? elapsed >= nothingMs : quiet >= (over && laterMs < WENT_ON_MS ? Math.min(silenceMs, IN_DOUBT_MS) : silenceMs);
+          if (now - started >= MAX_TURN_MS || ended || (opts.heard && recognition.clearlyOther)) return this.stop();
           const fresh = voicedMs - voicedAtInterim;
           const due = fresh >= nextInterimMs || (fresh >= MIN_VOICED_MS && (quiet ?? 0) >= 350);
-          if (!livePaused && interimDone && recognition.maySend && due) startInterim();
+          if (!livePaused && interimDone && recognition.maySend && recognition.wentOn && due) startInterim();
           return;
         }
-        const spoke = voicedMs >= MIN_VOICED_MS;
+        const spoke = voicedMs >= leastMs;
         const quietMs = now - (lastVoicedAt || started);
-        if (now - started >= MAX_TURN_MS || quietMs >= (!spoke ? NOTHING_HEARD_MS : opts.heard && laterMs < WENT_ON_MS ? Math.min(silenceMs, IN_DOUBT_MS) : silenceMs)) {
+        if (now - started >= MAX_TURN_MS || quietMs >= (!spoke ? nothingMs : over && laterMs < WENT_ON_MS ? Math.min(silenceMs, IN_DOUBT_MS) : silenceMs)) {
           this.stop();
           return;
         }
@@ -397,14 +416,18 @@ export class AudioClipRecorder {
     }
     if (recognition) {
       const end = await recognition.finish();
+      if (end && !recognition.wentOn && end.verdict !== 'other') {
+        this.cleanup();
+        return { outcome: 'silent', text: '', onlyWoken: true };
+      }
       if (!end) voicedMs = Math.max(voicedMs, recognition.turn.spoken);
       const said = await this.judged(recognition, end, { voicedMs, lastVoicedAt, interim: interim && { ...interim, cut: interimCut }, transcribe, send, opts });
       this.cleanup();
       if (this.cancelled) return { outcome: 'cancelled', text: '' };
-      return { ...said, ...unfiltered, ...(recognition.others && { others: true }), ...(said.outcome === 'spoken' && opts.heard && laterMs >= WENT_ON_MS && { wentOn: true }) };
+      return { ...said, ...unfiltered, ...(recognition.others && { others: true }), ...(said.outcome === 'spoken' && over && laterMs >= WENT_ON_MS && { wentOn: true }) };
     }
     this.cleanup();
-    if (voicedMs < MIN_VOICED_MS) return { outcome: 'silent', text: '' };
+    if (voicedMs < leastMs) return { outcome: 'silent', text: '', ...(woken && { onlyWoken: true }) };
 
     const covered = interim !== undefined && interim.at >= lastVoicedAt + 150;
     let final = covered ? await interim!.result : await transcribe();
@@ -412,7 +435,7 @@ export class AudioClipRecorder {
     if (this.cancelled) return { outcome: 'cancelled', text: '' };
     if (!final.ok) return { outcome: 'failed', text: '', error: final.error || 'Speech could not be transcribed.' };
     const text = cleanTranscript(final.text);
-    return text ? { outcome: 'spoken', text, ...unfiltered, ...(opts.heard && laterMs >= WENT_ON_MS && { wentOn: true }) } : { outcome: 'silent', text: '' };
+    return text ? { outcome: 'spoken', text, ...unfiltered, ...(over && laterMs >= WENT_ON_MS && { wentOn: true }) } : { outcome: 'silent', text: '' };
   }
 
   /** What becomes of the words, now that it is known whose they are. */
@@ -425,7 +448,7 @@ export class AudioClipRecorder {
       interim?: { at: number; result: Promise<SttTranscribeResult>; cut: string };
       transcribe: (language?: string) => Promise<SttTranscribeResult>;
       send: (sound: Blob, language?: string) => Promise<SttTranscribeResult>;
-      opts: { heard?: Heard; language?: string; languageOf?: (who: string) => string | undefined; canStop?: () => boolean };
+      opts: { heard?: Heard; bare?: (text: string) => string; language?: string; languageOf?: (who: string) => string | undefined; canStop?: () => boolean };
     },
   ): Promise<VoiceCaptureResult> {
     const silent: VoiceCaptureResult = { outcome: 'silent', text: '' };
@@ -436,7 +459,7 @@ export class AudioClipRecorder {
       if (!end.short || !opts.canStop?.()) return other;
       const bits = await send(recognition.only(recognition.turn.bits));
       const text = bits.ok ? cleanTranscript(bits.text) : '';
-      return isStopPhrase(text) ? { outcome: 'spoken', text, who: UNKNOWN } : other;
+      return isStopPhrase(opts.bare?.(text) ?? text) ? { outcome: 'spoken', text, who: UNKNOWN } : other;
     }
 
     const language = end?.verdict === 'mine' ? (opts.languageOf?.(end.who) ?? opts.language) : opts.language;
@@ -447,12 +470,12 @@ export class AudioClipRecorder {
     const text = cleanTranscript(final.text);
     if (!text) return silent;
     // While Chute was speaking its own voice may be in it.
-    const learn = (later: boolean) => (end && !opts.heard ? recognition.learn(end.who, later) : undefined);
+    const learn = (later: boolean) => (end && (!opts.heard || opts.heard.woken) ? recognition.learn(end.who, later) : undefined);
     if (end?.verdict === 'mine') {
       if (recognition.sure) learn(false);
       return { outcome: 'spoken', text, who: end.who, ...(recognition.sure && { sure: true }) };
     }
-    if (isStopPhrase(text)) return { outcome: 'spoken', text, who: UNKNOWN };
+    if (isStopPhrase(opts.bare?.(text) ?? text)) return { outcome: 'spoken', text, who: UNKNOWN };
     const teach = learn(true);
     return { outcome: 'doubt', text, ...(end && { who: end.who }), ...(teach && { teach }), ...(!end && { broken: true }) };
   }

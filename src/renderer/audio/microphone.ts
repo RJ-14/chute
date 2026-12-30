@@ -28,20 +28,20 @@ function wishes({ shape }: MicFilter): MediaTrackConstraints {
 const voices = new Map<string, number>();
 
 /** What the system calls the microphone in use. Undefined when it does not say. */
-export async function microphoneName(): Promise<string | undefined> {
+export async function microphoneName(device = 'default'): Promise<string | undefined> {
   const all = (await navigator.mediaDevices?.enumerateDevices?.().catch(() => [])) ?? [];
   const mics = all.filter((d) => d.kind === 'audioinput');
-  const now = mics.find((d) => d.deviceId === 'default') ?? mics[0];
+  const now = mics.find((d) => d.deviceId === device) ?? mics[0];
   // The name of "default" has an extra word in the language of the system.
   const same = now && mics.find((d) => d.groupId === now.groupId && d.deviceId !== 'default' && now.label.endsWith(d.label));
   return (same ?? now)?.label || undefined;
 }
 
-/** `only` instead of what was chosen for this microphone. */
-export async function openMicrophone(settings: MicSettings, only?: MicFilter): Promise<Microphone> {
-  const name = await microphoneName();
+/** `only` instead of what was chosen for this microphone. `device`: another one than the system has in use. */
+export async function openMicrophone(settings: MicSettings, only?: MicFilter, device?: string): Promise<Microphone> {
+  const name = await microphoneName(device);
   const filter = only ?? filterFor(settings, name);
-  const raw = await navigator.mediaDevices.getUserMedia({ audio: wishes(filter) });
+  const raw = await navigator.mediaDevices.getUserMedia({ audio: { ...wishes(filter), ...(device && { deviceId: { exact: device } }) } });
   const stop = () => raw.getTracks().forEach((t) => t.stop());
   if (typeof filter.shape === 'string') return { raw, stream: raw, filter, failed: false, close: stop };
 
@@ -72,6 +72,6 @@ export async function openMicrophone(settings: MicSettings, only?: MicFilter): P
     // Not hearing the user is worse than hearing them without the filter.
     void ctx?.close().catch(() => {});
     stop();
-    return { ...(await openMicrophone(settings, STANDARD)), failed: true };
+    return { ...(await openMicrophone(settings, STANDARD, device)), failed: true };
   }
 }
