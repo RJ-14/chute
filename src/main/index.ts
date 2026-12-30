@@ -983,7 +983,7 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.TTS_TRANSCRIBE,
     async (
       _ev,
-      req: { audioBase64: string; mimeType: string; language?: string; engine?: SttProviderId },
+      req: { audioBase64: string; mimeType: string; language?: string; engine?: SttProviderId; hint?: string },
     ) => {
       return ttsService.transcribe(req);
     },

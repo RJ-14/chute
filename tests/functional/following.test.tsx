@@ -256,6 +256,12 @@ describe('with the rest of Chute', () => {
     expect(store().sendCommand).toHaveBeenCalledWith('Stop the music', undefined);
   });
 
+  it('what was said in one breath with the command is the first line', async () => {
+    await act(() => obey({ do: 'translate', to: 'es' }, undefined, 'Good morning everybody.'));
+    await pass(50);
+    expect(store().follow!.lines).toMatchObject([{ text: 'Good morning everybody.', translated: 'es:Good morning everybody.' }]);
+  });
+
   it('works typed too, and says what Enter will do', () => {
     const s = store();
     expect(readLine('translate to Spanish', s)).toMatchObject({ kind: 'follow', label: 'translate what is said to Spanish' });

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as player from '../../src/renderer/audio/ttsPlayer';
 import { WakeWordSetting } from '../../src/renderer/components/WakeWordSetting';
+import { closeFollowing } from '../../src/renderer/hud/following';
 import { HudApp } from '../../src/renderer/hud/HudApp';
 import { useVoiceInput } from '../../src/renderer/hud/useVoiceInput';
 import { useChuteStore } from '../../src/renderer/store/useChuteStore';
@@ -196,6 +197,20 @@ describe('waking up', () => {
     expect(numbers).not.toContain(5);
     // And it waits again, with a new microphone.
     expect([mics.filter((m) => m.live).length, waits, store().wakeStatus]).toEqual([1, true, 'waiting']);
+  });
+
+  it('a command starts what it says, and never becomes a task; the speech engine is told what to expect', async () => {
+    words = "Hey Chute. Translate to Dutch out loud. The weather isn't great today.";
+    const asked = vi.spyOn(window.chute!, 'transcribeAudio');
+    Object.assign(window.chute!, { translate: async () => ({ ok: true, text: 'x' }), updateSettings: async (p: object) => ({ ...store().settings, ...p }) });
+    await setup();
+    await heyChute();
+    await say(2, 1500);
+    await pass(2500);
+    expect(submit).not.toHaveBeenCalled();
+    expect(store().follow).toMatchObject({ mode: 'translate', to: 'nl', aloud: true, lines: [{ text: "The weather isn't great today." }] });
+    expect((asked.mock.calls[0][0] as { hint?: string }).hint).toMatch(/Chute, stop/);
+    act(() => closeFollowing());
   });
 
   it('gives time to think after the words', async () => {

@@ -397,6 +397,7 @@ export interface ChuteBridgeAPI {
     mimeType: string;
     language?: string;
     engine?: SttProviderId;
+    hint?: string;
   }) => Promise<SttTranscribeResult>;
   setCaption: (text: string | null, subtitle?: string, speaker?: 'user' | 'chute') => Promise<{ ok: boolean }>;
   openExternal: (url: string) => Promise<{ ok: boolean; error?: string }>;

@@ -20,12 +20,21 @@ describe('commands', () => {
   it.each(['Stop the music', 'Translate this email to Spanish', 'Translate to the client what I said', 'Transcribe the interview in my downloads', 'Write down the address in Notes', 'Listen to my playlist', 'Turn the volume to 30', 'Open Safari', 'Run', ''])('stays a task: %s', (text) => expect(readCommand(text)).toBeUndefined());
 
   it('needs the name, unless nothing else can be meant', () => {
-    expect(commandFor('Chute, stop.', NAMES)).toEqual({ do: 'stop' });
-    expect(commandFor('Shoot, translate to Dutch', NAMES)).toEqual({ do: 'translate', to: 'nl' });
-    expect(commandFor('Hé sjoet, stop met luisteren', NAMES)).toEqual({ do: 'stopListening' });
+    expect(commandFor('Chute, stop.', NAMES)).toEqual({ command: { do: 'stop' } });
+    expect(commandFor('Shoot, translate to Dutch', NAMES)).toEqual({ command: { do: 'translate', to: 'nl' } });
+    expect(commandFor('Hé sjoet, stop met luisteren', NAMES)).toEqual({ command: { do: 'stopListening' } });
     expect(commandFor('Translate to Dutch', NAMES)).toBeUndefined();
-    expect(commandFor('Translate to Dutch', NAMES, true)).toEqual({ do: 'translate', to: 'nl' });
+    expect(commandFor('Translate to Dutch', NAMES, true)).toEqual({ command: { do: 'translate', to: 'nl' } });
     for (const talk of ['Shoot the photo', 'Shoot, I forgot to stop', 'We had to stop', 'Shut the door']) expect(commandFor(talk, NAMES), talk).toBeUndefined();
+  });
+
+  // Both of these used to become tasks for a model.
+  it('as people really say it: with more after it, and with what a speech engine makes of it', () => {
+    expect(commandFor("Shoot. Translate to Dutch out loud. The weather isn't great today.", NAMES)).toEqual({ command: { do: 'translate', to: 'nl', aloud: true }, more: "The weather isn't great today." });
+    expect(commandFor('Shoot translates to Dutch.', NAMES)).toEqual({ command: { do: 'translate', to: 'nl' } });
+    expect(commandFor('Chute, transcribe. Good morning. We begin.', NAMES)).toEqual({ command: { do: 'transcribe' }, more: 'Good morning. We begin.' });
+    expect(commandFor('Chute, open Safari. Stop.', NAMES)).toBeUndefined();
+    expect(commandFor("Stop. I can't.", NAMES)).toBeUndefined();
   });
 
   it('knows a language by its English, Dutch and own name, and every code once', () => {

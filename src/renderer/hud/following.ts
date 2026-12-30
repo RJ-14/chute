@@ -30,7 +30,7 @@ export const phraseNames = (): string[] => [...new Set([...(store().wake.phrase?
 /** Without a voice over it, the original stays as it was. */
 const originalFor = (aloud: boolean) => (aloud ? store().settings.mixOriginal : 1);
 
-export async function startFollowing(mode: Follow['mode'], o: { to?: string; aloud?: boolean; source?: Source } = {}): Promise<void> {
+export async function startFollowing(mode: Follow['mode'], o: { to?: string; aloud?: boolean; source?: Source; first?: { text: string; who?: string } | '' } = {}): Promise<void> {
   const { settings, voices } = store();
   stopFollowing();
   const id = crypto.randomUUID();
@@ -58,6 +58,8 @@ export async function startFollowing(mode: Follow['mode'], o: { to?: string; alo
     },
   });
   follower = here;
+  // Said in one breath with the command. A video has words of its own.
+  if (o.first && source === 'microphone') take({ at: Date.now(), ...o.first });
   clearInterval(saveTimer);
   // A transcript of an hour should survive a power cut.
   saveTimer = setInterval(() => mode === 'transcribe' && void save(), SAVE_MS);
@@ -70,7 +72,7 @@ function take({ at, text, who }: { at: number; text: string; who?: string }): vo
   if (f.source === 'microphone' && f.aloud && recent && isOwnVoice(text, recent)) return;
   if (f.source === 'microphone' && goesOn()) {
     const command = commandFor(text, phraseNames());
-    if (command) return void obey(command);
+    if (command) return void obey(command.command, who, command.more);
   }
   const line = { id: (f.lines.at(-1)?.id ?? 0) + 1, at, text, ...(who && { who }) };
   change({ lines: [...f.lines, line] });
@@ -173,7 +175,7 @@ export function setMix(of: 'original' | 'translation', to: number): void {
 }
 
 /** Does what was asked of Chute itself. */
-export async function obey(command: Command, who?: string): Promise<void> {
+export async function obey(command: Command, who?: string, more?: string): Promise<void> {
   const s = store();
   switch (command.do) {
     case 'stop': {
@@ -194,9 +196,9 @@ export async function obey(command: Command, who?: string): Promise<void> {
     case 'execute':
       return s.sendCommand(command.text, who ? { who } : undefined);
     case 'transcribe':
-      return startFollowing('transcribe', { source: command.from });
+      return startFollowing('transcribe', { source: command.from, first: more && { text: more, who } });
     case 'translate':
-      return startFollowing('translate', { to: command.to, aloud: command.aloud, source: command.from });
+      return startFollowing('translate', { to: command.to, aloud: command.aloud, source: command.from, first: more && { text: more, who } });
     case 'volume': {
       const now = command.of === 'original' ? (s.follow?.original ?? s.settings.mixOriginal) : s.settings.mixTranslation;
       return setMix(command.of, command.to ?? now + (command.by ?? 0));

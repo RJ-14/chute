@@ -245,6 +245,8 @@ export class AudioClipRecorder {
     recognition?: Recognition;
     /** In which language this person speaks. */
     languageOf?: (who: string) => string | undefined;
+    /** Words the speech engine can expect. */
+    hint?: string;
     /** Leaves out the waking words. */
     bare?: (text: string) => string;
     /** Something is going on that "stop" would stop. */
@@ -317,7 +319,7 @@ export class AudioClipRecorder {
     let told = false;
 
     const send = async (sound: Blob, language = opts.language): Promise<SttTranscribeResult> =>
-      api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine });
+      api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine, ...(opts.hint && { hint: opts.hint }) });
     const everything = () => woken?.sound() ?? new Blob(this.chunks, { type: mimeType });
     const sofar = () => recognition?.sofar() ?? { key: '' };
     const sound = async (of: ReturnType<typeof sofar>) => (await of.sound?.()) ?? everything();

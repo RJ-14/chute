@@ -694,6 +694,8 @@ export class TTSService {
     mimeType: string;
     language?: string;
     engine?: SttProviderId;
+    /** Words it can expect, such as a name it does not know. */
+    hint?: string;
   }): Promise<SttTranscribeResult> {
     const settings = this.store.getSettings();
     const engine = this.resolveSttEngine(req.engine ?? settings.voiceSttEngine);
@@ -754,6 +756,7 @@ export class TTSService {
       if (req.language) {
         form.append('language', req.language.split('-')[0]);
       }
+      if (req.hint) form.append('prompt', req.hint);
 
       const headers: Record<string, string> = {};
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;

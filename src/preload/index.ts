@@ -341,6 +341,7 @@ const api: ChuteBridgeAPI = {
     mimeType: string;
     language?: string;
     engine?: SttProviderId;
+    hint?: string;
   }) => ipcRenderer.invoke(CHANNELS.TTS_TRANSCRIBE, req),
   setCaption: (text: string | null, subtitle?: string, speaker?: 'user' | 'chute') =>
     ipcRenderer.invoke(CHANNELS.OVERLAY_SET_CAPTION, text, subtitle, speaker),

@@ -8,7 +8,7 @@ import { Recognition } from '../audio/recognizer';
 import { AudioClipRecorder, Heard, playVoiceChime, VoiceCaptureResult, voiceFloor, VoiceBargeInMonitor } from '../audio/voicePipeline';
 import { OwnVoice } from '../audio/ownVoice';
 import { useWakeWord } from './useWakeWord';
-import { commandFor } from '../../shared/commands';
+import { commandFor, SPEECH_HINT } from '../../shared/commands';
 import { obey, phraseNames, stopFollowing } from './following';
 import { holdSpeech, onOwnVoice, playingLevel, releaseSpeech, speechText, stopSpeechPlayback } from '../audio/ttsPlayer';
 
@@ -71,10 +71,11 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
   /** `named`: it began with Chute's name, which is no longer in the text. */
   const deliver = useCallback(async (text: string, who?: string, named = false) => {
     const s = useChuteStore.getState();
-    const command = commandFor(text, phraseNames(), named);
+    const said = commandFor(text, phraseNames(), named);
+    const command = said?.command;
     // While a question waits, only stopping goes before the answer.
     if (command && (!s.pendingQuestion || command.do === 'stop' || command.do === 'stopListening')) {
-      await obey(command, who);
+      await obey(command, who, said?.more);
     } else if (isStopPhrase(text)) {
       if (isBusy(s.status)) await s.interrupt();
     } else if (s.pendingQuestion?.signIn) {
@@ -135,6 +136,7 @@ export function useVoiceInput(): { toggleVoice: () => void; cancelVoice: () => v
       language: languageOf(expected) ?? 'en-US',
       languageOf,
       bare,
+      hint: SPEECH_HINT,
       canStop: () => Boolean(over) || isBusy(useChuteStore.getState().status),
       onSure: () => waiting && show(),
       silenceMs: cfg.voiceSilenceMs ?? 1300,
