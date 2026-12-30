@@ -277,6 +277,8 @@ export interface AgentQuestion {
   createdAt: number;
   /** Asks for a permission or an approval, so not every voice may say yes. */
   leave?: true;
+  /** The suggestions that save a rule. Those are only for whoever sits at the computer. */
+  lasting?: string[];
   /** Whose task it is, when that is not the owner. */
   by?: string;
   approval?: {
@@ -708,6 +710,8 @@ export interface AppSettings extends MicSettings {
   autoUpdateEnabled: boolean;
   analyticsEnabled: boolean;
   launchAtStartup: boolean;
+  /** Keep the screen on while plugged in. */
+  stayAwake: boolean;
   mcpServerEnabled: boolean;
   mcpServerPort: number;
   /** The vault locks after this many minutes without use. */

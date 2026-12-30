@@ -37,7 +37,7 @@ export const Panel: React.FC<PanelProps> = ({ filter, setFilter, inputRef, onEdi
   // While a task runs, the bar takes notes for it.
   const text = s.status === 'thinking' || s.status === 'acting' ? '' : filter.trim();
 
-  const hits = isHome && text && readLine(text, s).kind === 'task' ? findSetting(text) : null;
+  const hits = isHome && text && readLine(text, s).kind === 'task' ? findSetting(text, Boolean(s.extension)) : null;
   const view = follow(stops, s.heights[panel] ?? [], isHome ? '' : text);
 
   const go = (path: string[]) => {

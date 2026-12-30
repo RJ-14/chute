@@ -1,10 +1,11 @@
 import { A11ySnapshot, ComputerAction, OSCapabilities, OSPlatform } from '../../shared/types';
-import { OSDriver } from './driver';
+import { OSDriver, PointerStep } from './driver';
 
 export class DryRunDriver implements OSDriver {
   readonly platform: OSPlatform =
     process.platform === 'darwin' || process.platform === 'linux' ? process.platform : 'win32';
   public executedActions: ComputerAction[] = [];
+  readonly pointerSteps: PointerStep[] = [];
 
   getCapabilities(): OSCapabilities {
     return {
@@ -68,6 +69,10 @@ export class DryRunDriver implements OSDriver {
         },
       ],
     };
+  }
+
+  async pointer(step: PointerStep): Promise<void> {
+    this.pointerSteps.push(step);
   }
 
   async execute(action: ComputerAction): Promise<void> {

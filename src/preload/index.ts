@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { ExtensionInfo } from '../shared/extensions';
 import type {
   ConfigureProviderRequest,
   ChuteBridgeAPI,
@@ -56,6 +57,8 @@ const CHANNELS = {
   NETWORK_ASK: 'chute:network:ask',
   NETWORK_OPEN: 'chute:network:open',
   NETWORK_CHANGED: 'chute:network:changed',
+  EXTENSION_SETTINGS: 'chute:extension:settings',
+  EXTENSION_CHANGED: 'chute:extension:changed',
   PERMISSIONS_STATE: 'chute:permissions:state',
   PERMISSIONS_SAVE: 'chute:permissions:save',
   PERMISSIONS_REMOVE: 'chute:permissions:remove',
@@ -219,6 +222,12 @@ const api: ChuteBridgeAPI = {
     const listener = (_: unknown, state: NetworkState) => cb(state);
     ipcRenderer.on(CHANNELS.NETWORK_CHANGED, listener);
     return () => ipcRenderer.removeListener(CHANNELS.NETWORK_CHANGED, listener);
+  },
+  extension: (request) => ipcRenderer.invoke(CHANNELS.EXTENSION_SETTINGS, request),
+  onExtensionChanged: (cb) => {
+    const listener = (_: unknown, state: ExtensionInfo | null) => cb(state);
+    ipcRenderer.on(CHANNELS.EXTENSION_CHANGED, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.EXTENSION_CHANGED, listener);
   },
   permissions: () => ipcRenderer.invoke(CHANNELS.PERMISSIONS_STATE),
   savePermission: (rule) => ipcRenderer.invoke(CHANNELS.PERMISSIONS_SAVE, rule),

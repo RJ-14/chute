@@ -1,3 +1,4 @@
+import type { ExtensionInfo, ExtensionSettingsRequest } from './extensions';
 import {
   A11ySnapshot,
   AppSettings,
@@ -77,6 +78,8 @@ export const IPC_CHANNELS = {
   NETWORK_ASK: 'chute:network:ask',
   NETWORK_OPEN: 'chute:network:open',
   NETWORK_CHANGED: 'chute:network:changed',
+  EXTENSION_SETTINGS: 'chute:extension:settings',
+  EXTENSION_CHANGED: 'chute:extension:changed',
   PERMISSIONS_STATE: 'chute:permissions:state',
   PERMISSIONS_SAVE: 'chute:permissions:save',
   PERMISSIONS_REMOVE: 'chute:permissions:remove',
@@ -196,6 +199,8 @@ export interface SendCommandRequest {
 
 export type CommandOrigin =
   | { kind: 'program' }
+  /** The owner, on a device that the extension connected. */
+  | { kind: 'extension'; id: string; device: string }
   /** `trigger`: what set it off. `sendTo`: who it may write to without asking, as it is now. */
   | { kind: 'automation'; automationId: string; name: string; trigger: string; sendTo: () => string[] };
 
@@ -277,6 +282,9 @@ export interface ChuteBridgeAPI {
   /** Opens the page or shared folder of a service. */
   openService: (deviceId: string, index: number) => Promise<void>;
   onNetworkChanged: (callback: (state: NetworkState) => void) => () => void;
+  /** Null when this Chute has no extension. */
+  extension: (request: ExtensionSettingsRequest) => Promise<ExtensionInfo | null>;
+  onExtensionChanged: (callback: (state: ExtensionInfo | null) => void) => () => void;
   permissions: () => Promise<PermissionsView>;
   savePermission: (rule: PermissionInput) => Promise<PermissionRule[]>;
   removePermission: (id: string) => Promise<PermissionRule[]>;

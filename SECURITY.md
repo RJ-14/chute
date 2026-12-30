@@ -31,6 +31,18 @@
 - What devices say is untrusted text: shortened, cleaned, and marked as data for a model. The list stays on the computer.
 - Rules about devices also count while looking around is off.
 
+## Extensions
+
+An extension adds something that is not part of this source code, such as working with Chute from another device. Without one, none of this runs.
+
+- **Only from the makers of the app.** Every file is checked against one signature before anything runs, in memory, from one folder inside the installed app. In a Chute you build yourself no key is filled in, so it accepts none.
+- **Off until you turn it on.** It runs in its own sandboxed window without Node, camera, microphone or files, and can only ask Chute for the things in [`src/shared/extensions.ts`](src/shared/extensions.ts). [`gate.ts`](src/main/extensions/gate.ts) decides about each of them.
+- **You add a device at the computer**, by comparing three pictures. One device at a time is connected, and Chute itself shows a bar with its name. No bar, no connection. **Disconnect** and `Ctrl/Cmd+Alt+Shift+D` end it and stop its task.
+- **A device cannot loosen anything.** Its tasks follow your level and rules, never God mode. It cannot save a rule, change a setting, open the vault, sign in, make an account or add another device. When it adds a note to a task that was started at the computer, that task also loses God mode and signing in. Its clicks go through Chute's own windows, and it cannot press the bar. With *Preview only* it cannot click or type at all.
+- **The picture stops** while the vault is open in Chute and when the computer locks. When the extension does not confirm within half a second, Chute closes it.
+- **What you do yourself on a device is yours.** Your rules limit what Chute does and what models see. They do not black out the live picture on your own device, and they do not stop your own clicks.
+- **A limit.** The page may only reach the addresses in its signed description, but browsers do not hold direct video connections (WebRTC) to such a list. So the signature is what you trust, not the list.
+
 ## The Vault Is a Preview
 
 It has not been reviewed by an independent security expert. Keep your logins in another place too.

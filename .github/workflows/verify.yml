@@ -46,6 +46,9 @@ jobs:
         env:
           CHUTE_LIVE: 1
         run: node tests/live/run.mjs
+      - name: Windows of an extension (Windows)
+        if: runner.os != 'Linux'
+        run: pnpm test:extension
       - name: Live desktop test (Linux, X11)
         if: runner.os == 'Linux'
         env:
@@ -61,7 +64,7 @@ jobs:
             openbox &
             # Draws transparent windows, as every normal desktop does; without it Chute covers the screen in black.
             picom --backend xrender --config /dev/null & sleep 2
-            node tests/live/run.mjs'
+            node tests/live/run.mjs && node_modules/.bin/electron --no-sandbox tests/live/extension/main.cjs'
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -19,6 +19,7 @@ export default defineConfig({
       input: {
         main: path.resolve(import.meta.dirname, 'index.html'),
         overlay: path.resolve(import.meta.dirname, 'overlay.html'),
+        sessionBar: path.resolve(import.meta.dirname, 'session-bar.html'),
       },
     },
   },

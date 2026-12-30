@@ -171,6 +171,20 @@ if (!observeOnly) {
     await act({ type: 'scroll', x: save.x + (bx - sx) * scale, y: save.y + (by - sy) * scale, deltaY: 360 });
     await until(() => state.scroll > 60, () => `scrollTop=${state.scroll}`);
   });
+  await check('drags in separate steps, and lets go', async () => {
+    const from = at('Full name');
+    const seen = state.drag.length;
+    await driver.pointer({ phase: 'down', ...from });
+    for (const i of [1, 2, 3]) {
+      await driver.pointer({ phase: 'move', x: from.x + i * 12, y: from.y });
+      await sleep(60);
+    }
+    await until(() => state.drag.slice(seen).includes('move'), () => `drag=${state.drag.slice(seen)}`);
+    expect(!state.drag.slice(seen).includes('up'), 'let go too early');
+    await driver.pointer({ phase: 'up', x: from.x + 40, y: from.y });
+    await until(() => state.drag.at(-1) === 'up', () => `drag=${state.drag.slice(seen)}`);
+    expect(state.drag[seen] === 'down', `drag=${state.drag.slice(seen)}`);
+  });
   await check('the fingerprint changes when the page does', async () => {
     const before = (await driver.fingerprint()).value;
     await act({ type: 'click', ...at('Save form') });

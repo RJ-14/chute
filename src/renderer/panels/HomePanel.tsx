@@ -5,6 +5,7 @@ import { ChuteOrb, ORB_STYLES } from '../components/ChuteOrb';
 import { PanelId, useChuteStore } from '../store/useChuteStore';
 import { accountNote } from './accounts';
 import { automationNote } from './automations';
+import { extensionNote } from './extensions';
 import { networkNote } from './network';
 import { useListenPhrase } from './listening';
 import { peopleNote } from './members';
@@ -58,7 +59,9 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Connected tools', 'mcp servers', ['tools']],
   ['Devices on your network', 'nas printer router scan discover find ports web server database services', ['network']],
   ['Control Chute from other programs', 'mcp server port', ['tools', 'manage']],
+  ['Extensions', 'extension device connect plugin', ['extensions']],
   ['Updates', 'version', ['computer', 'updates']],
+  ['Keep the screen on while plugged in', 'awake sleep lock display', ['computer', 'awake']],
   ['Start at login', 'startup desktop start menu shortcuts usage statistics analytics', ['computer', 'updates']],
   ['Permissions, microphone and model', 'check test accessibility', ['computer', 'checks']],
   ['Speed and tokens', 'traces statistics', ['computer', 'stats']],
@@ -71,9 +74,10 @@ export interface Hit {
   to: (typeof INDEX)[number][2];
 }
 
-export function findSetting(text: string): Hit[] {
+/** `extension`: whether this Chute has one. */
+export function findSetting(text: string, extension = false): Hit[] {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  return words.length ? INDEX.filter(([title, more]) => words.every((w) => `${title} ${more}`.toLowerCase().includes(w))).map(([title, , to]) => ({ title, to })) : [];
+  return words.length ? INDEX.filter(([title, more, to]) => (extension || to[0] !== 'extensions') && words.every((w) => `${title} ${more}`.toLowerCase().includes(w))).map(([title, , to]) => ({ title, to })) : [];
 }
 
 const LOOKS: Array<Choice & { value: ExecutionModeId }> = [
@@ -177,6 +181,7 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
     ['known', 'What Chute knows', facts ?? 'Nothing yet'],
     ['tools', 'Connected tools', count(s.mcpServers.filter((m) => m.status === 'connected').length, 'connected', 'connected') ?? 'None connected'],
     ['network', 'My network', networkNote(s.network)],
+    ...(s.extension ? [['extensions', 'Extensions', extensionNote(s)] as [PanelId, string, string | undefined]] : []),
     ['thinking', 'Thinking and voice', s.failoverChain.find((e) => e.enabled)?.label],
     ['computer', 'This computer', s.updateState?.currentVersion && `Version ${s.updateState.currentVersion}`],
   ];

@@ -57,6 +57,13 @@ export function normalizeHotkey(keys: string[]): NormalizedHotkey {
   return { modifiers, key };
 }
 
+/** Whether these keys are one of Chute's own shortcuts, which Electron writes as "CommandOrControl+Shift+M". */
+export function sameShortcut(keys: string[], accelerator: string, platform: NodeJS.Platform): boolean {
+  const a = normalizeHotkey(keys);
+  const b = normalizeHotkey([accelerator.replace(/CommandOrControl|CmdOrCtrl/i, platform === 'darwin' ? 'cmd' : 'ctrl')]);
+  return a.key === b.key && a.modifiers.length === b.modifiers.length && a.modifiers.every((m) => b.modifiers.includes(m));
+}
+
 const X11_KEYSYMS: Record<string, string> = {
   return: 'Return', escape: 'Escape', tab: 'Tab', space: 'space', backspace: 'BackSpace', delete: 'Delete',
   up: 'Up', down: 'Down', left: 'Left', right: 'Right', home: 'Home', end: 'End',

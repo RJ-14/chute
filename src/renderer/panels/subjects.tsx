@@ -17,6 +17,7 @@ import { accountStops } from './accounts';
 import { answerStops, automationStops } from './automations';
 import { KeysPanel } from './KeysPanel';
 import { MicFilterPanel } from './MicFilterPanel';
+import { AwakeSetting, extensionStops } from './extensions';
 import { networkStops } from './network';
 import { factStop, ownOf, SORT } from './facts';
 import { memberStops } from './members';
@@ -489,6 +490,7 @@ function computer(s: Store): Subject {
           />
         ),
       },
+      { id: 'awake', title: 'Keep the screen on while plugged in', note: s.settings.stayAwake ? 'On' : 'Off', words: 'sleep lock awake display', body: <AwakeSetting /> },
       { id: 'checks', title: 'Does everything work?', note: 'Permissions, microphone and model', words: 'test check access', body: <SetupCard /> },
       { id: 'stats', title: 'Speed and tokens', words: 'traces', body: <NerdStatsPanel nerdStats={s.nerdStats} metrics={s.metrics} capabilities={s.capabilities} onRefresh={s.refreshNerdStats} /> },
       { id: 'screen', title: 'What Chute sees', note: 'In the window in front', words: 'controls marks', body: <ScreenPanel /> },
@@ -528,6 +530,8 @@ export function useSubject(panel: PanelId, onEdit: (prompt: string) => void): Su
       return known(s);
     case 'network':
       return { title: 'My network', stops: networkStops(s) };
+    case 'extensions':
+      return { title: 'Extensions', stops: extensionStops(s) };
     case 'people':
       return { title: 'People', stops: memberStops(s) };
     case 'automations':

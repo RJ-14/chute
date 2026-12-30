@@ -11,6 +11,9 @@ import { WindowsDriver, materializeWorkerScript } from '../../src/main/os/window
 import { computeCaptureGeometry } from '../../src/main/os/screenGeometry';
 import { NativeWorkerClient } from '../../src/main/os/workerClient';
 import { toOpenableUrl, isOpenableDocument } from '../../src/main/security/urls';
+import { sameShortcut } from '../../src/main/os/keys';
+import { DryRunDriver } from '../../src/main/os/dryrun';
+import { PointerStep } from '../../src/main/os/driver';
 import { ComputerAction } from '../../src/shared/types';
 
 const read = (p: string) => fs.readFileSync(path.resolve('native', p), 'utf8');
@@ -59,7 +62,7 @@ describe('Driver parity', () => {
     const { worker, sent } = fakeWorker();
     const mac = new MacOSDriver(worker);
     for (const a of ACTIONS) await mac.execute(a);
-    const ops = [...new Set(sent.map((s) => String(s.op))), 'inspect', 'fingerprint', 'permissions', 'windows', 'apps', 'awake', 'clipboard_secret', 'clipboard_clear', 'identify', 'fill_secret'];
+    const ops = [...new Set(sent.map((s) => String(s.op))), 'inspect', 'fingerprint', 'permissions', 'windows', 'apps', 'awake', 'clipboard_secret', 'clipboard_clear', 'identify', 'fill_secret', 'pointer'];
     for (const op of ops) {
       expect(read('macos/main.swift'), `macOS ${op}`).toContain(`case "${op}"`);
       expect(read('windows/worker.ps1'), `Windows ${op}`).toContain(`case "${op}"`);
@@ -117,6 +120,59 @@ describe('Driver parity', () => {
       await driver.execute(a);
       expect(ran.length, a.type).toBeGreaterThan(0);
     }
+  });
+
+  describe('press, move and release as separate steps', () => {
+    const STEPS: PointerStep[] = [{ phase: 'down', x: 10, y: 20 }, { phase: 'move', x: 30.4, y: 40 }, { phase: 'up', x: 50, y: 60 }];
+
+    it('macOS and Windows get them one by one', async () => {
+      for (const Driver of [MacOSDriver, WindowsDriver]) {
+        const { worker, sent } = fakeWorker();
+        const driver = new Driver(worker);
+        for (const s of STEPS) await driver.pointer(s);
+        expect(sent).toEqual(STEPS.map((s) => ({ op: 'pointer', ...s })));
+      }
+    });
+
+    it('Linux holds the button in between', async () => {
+      const lines = async (session: 'x11' | 'wayland') => {
+        const { driver, ran } = linux(session);
+        for (const s of STEPS) await driver.pointer(s);
+        return ran.map((r) => r.line);
+      };
+      expect(await lines('x11')).toEqual(['xdotool mousemove 10 20', 'xdotool mousedown 1', 'xdotool mousemove 30 40', 'xdotool mousemove 50 60', 'xdotool mouseup 1']);
+      expect(await lines('wayland')).toEqual(['ydotool mousemove --absolute -x 10 -y 20', 'ydotool click 0x40', 'ydotool mousemove --absolute -x 30 -y 40', 'ydotool mousemove --absolute -x 50 -y 60', 'ydotool click 0x80']);
+    });
+
+    it('Linux releases the button also when the pointer cannot move', async () => {
+      const ran: string[] = [];
+      const driver = new LinuxDriver(fakeWorker().worker, async (cmd, args) => {
+        ran.push(args[0]);
+        if (args[0] === 'mousemove') throw new Error('no');
+        return '';
+      }, { XDG_SESSION_TYPE: 'x11' });
+      await expect(driver.pointer({ phase: 'up', x: 1, y: 1 })).rejects.toThrow('no');
+      expect(ran).toEqual(['mousemove', 'mouseup']);
+    });
+
+    it('the helpers let go when Chute is gone', () => {
+      expect(read('macos/main.swift')).toMatch(/letGo\(\)\s+exit\(0\)/);
+      expect(read('windows/worker.ps1')).toMatch(/if \(line == null\) \{ LetGo\(\); break; \}/);
+    });
+
+    it('a simulation only writes them down', async () => {
+      const driver = new DryRunDriver();
+      for (const s of STEPS) await driver.pointer(s);
+      expect(driver.pointerSteps).toEqual(STEPS);
+      expect(driver.executedActions).toEqual([]);
+    });
+  });
+
+  it('knows the keys of a shortcut however they are written', () => {
+    expect(sameShortcut(['shift', 'control', 'M'], 'CommandOrControl+Shift+M', 'win32')).toBe(true);
+    expect(sameShortcut(['cmd+shift+m'], 'CommandOrControl+Shift+M', 'darwin')).toBe(true);
+    expect(sameShortcut(['ctrl', 'shift', 'm'], 'CommandOrControl+Shift+M', 'darwin')).toBe(false);
+    expect(sameShortcut(['ctrl', 'm'], 'CommandOrControl+Shift+M', 'linux')).toBe(false);
   });
 
   it('Linux uses real key names, the pointer position and the scroll distance', async () => {

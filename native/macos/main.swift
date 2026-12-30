@@ -519,6 +519,35 @@ func drag(_ c: JSON) throws {
     try postMouse(.leftMouseUp, b)
 }
 
+/// Where the button was last held, while it is down.
+var held: CGPoint?
+
+/// One part of a drag that somebody makes live.
+func pointer(_ c: JSON) throws {
+    try requireAccessibility()
+    switch str(c, "phase") {
+    case "down":
+        let p = try point(c)
+        letGo()
+        try postMouse(.mouseMoved, p); usleep(8_000)
+        try postMouse(.leftMouseDown, p); held = p
+    case "move":
+        let p = try point(c)
+        try postMouse(held == nil ? .mouseMoved : .leftMouseDragged, p)
+        if held != nil { held = p }
+    default:
+        if held != nil, let p = try? point(c) { try? postMouse(.leftMouseDragged, p); held = p }
+        letGo()
+    }
+}
+
+/// A button that stays down makes the computer unusable, so this is also done when Chute is gone.
+func letGo() {
+    guard let p = held else { return }
+    held = nil
+    try? postMouse(.leftMouseUp, p)
+}
+
 // MARK: - Signing in
 
 /// The makers' team numbers, as in their Developer ID signatures.
@@ -851,6 +880,7 @@ func handle(_ c: JSON) async throws -> Any? {
     case "key_hold": try pressKeys((c["modifiers"] as? [String]) ?? [], str(c, "key"), holdMs: num(c, "durationMs") ?? 100); return nil
     case "scroll": try scroll(c); return nil
     case "drag": try drag(c); return nil
+    case "pointer": try pointer(c); return nil
     case "clipboard_write": NSPasteboard.general.clearContents(); NSPasteboard.general.setString(str(c, "text"), forType: .string); return nil
     case "clipboard_secret": return copySecret(str(c, "text"))
     case "clipboard_clear":
@@ -892,6 +922,7 @@ DispatchQueue.global(qos: .userInteractive).async {
             DispatchQueue.main.async { Task { @MainActor in await respond(cmd) } }
         }
     }
+    letGo()
     exit(0)  // stdin closed: Chute is gone
 }
 emit(["ready": true])

@@ -47,6 +47,7 @@ import {
   stopSpeechPlayback,
 } from '../audio/ttsPlayer';
 
+import { ExtensionInfo, ExtensionSettingsRequest } from '../../shared/extensions';
 import { NetworkRequest, NetworkState } from '../../shared/network';
 import { Member, MemberInput, nameOf, OWNER, PeopleState, speechOf, UNKNOWN } from '../../shared/people';
 import { VoiceState } from '../../shared/voice';
@@ -127,6 +128,8 @@ interface ChuteUIState {
   heights: Record<string, string[]>;
   rules: AppRule[];
   network: NetworkState;
+  /** Null without one. */
+  extension: ExtensionInfo | null;
   permissions: PermissionRule[];
   god: GodMode | null;
   /** What a typed setting or rule has just changed. */
@@ -224,6 +227,7 @@ interface ChuteUIState {
   setHeight: (subject: string, path: string[]) => void;
   askNetwork: (request: NetworkRequest) => Promise<void>;
   applyNetwork: (state: NetworkState) => void;
+  askExtension: (request: ExtensionSettingsRequest) => Promise<void>;
   openService: (deviceId: string, index: number) => Promise<void>;
   loadPermissions: () => Promise<void>;
   savePermission: (rule: PermissionInput) => Promise<void>;
@@ -334,6 +338,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   autoUpdateEnabled: true,
   analyticsEnabled: true,
   launchAtStartup: false,
+  stayAwake: false,
   mcpServerEnabled: false,
   mcpServerPort: 3847,
   vaultLockMinutes: 10,
@@ -455,6 +460,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   heights: {},
   rules: [],
   network: { on: false, news: false, earlier: [] },
+  extension: null,
   permissions: [],
   god: null,
   notice: null,
@@ -570,6 +576,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     void api.voices?.({ do: 'state' }).then((r) => r?.ok && r.state && get().applyVoices(r.state), () => undefined);
     void api.wakeState?.().then((state) => state && get().applyWake(state), () => undefined);
     void get().askNetwork({ do: 'state' }).catch(() => undefined);
+    void get().askExtension({ do: 'state' }).catch(() => undefined);
     if (settings.tour === 'new') void get().checkModels();
     if ('vault' in api) void ask({ do: 'state' }).then(get().applyVault, () => undefined);
   },
@@ -1309,6 +1316,10 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
     if (network) set({ network });
   },
   applyNetwork: (network) => set({ network }),
+  askExtension: async (request) => {
+    const extension = await window.chute?.extension?.(request);
+    if (extension !== undefined) set({ extension });
+  },
   openService: async (deviceId, index) => void (await window.chute?.openService(deviceId, index)),
 
   loadPermissions: async () => {

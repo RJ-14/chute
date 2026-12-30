@@ -13,6 +13,7 @@ import {
   nativeImage,
   net,
   powerMonitor,
+  powerSaveBlocker,
   safeStorage,
   screen,
   session,
@@ -48,7 +49,7 @@ import { sameOn, SignInDeps } from './identity/pages';
 import { SignIn } from './identity/signIn';
 import { SignUp } from './identity/signUp';
 import { People } from './people/people';
-import { MemberInput } from '../shared/people';
+import { MemberInput, OWNER } from '../shared/people';
 import { Profiles } from './voice/profiles';
 import { VoiceService, Voices } from './voice/service';
 import { WakeProcess, WakeService } from './voice/wake';
@@ -57,14 +58,22 @@ import { Person, PERSON_KEYS } from '../shared/person';
 import type { Confirmation } from './identity/serve';
 import { setOutgoingFilter } from './ai/wire';
 import type { ItemView } from '../shared/identity';
-import { createOSDriver, OSDriver } from './os/driver';
+import { createOSDriver, OSDriver, PointerStep } from './os/driver';
+import { StayAwake } from './system/stayAwake';
 import { createStaleGrantCleaner } from './system/macPermissions';
 import { RuleBook } from './rules/ruleBook';
 import { RuleInput } from '../shared/rules';
 import { PermissionInput } from '../shared/permissions';
+import { openBarWindow } from './extensions/barWindow';
+import { Refused } from './extensions/gate';
+import { ExtensionHost, registerExtensionScheme } from './extensions/host';
+import { loadExtension } from './extensions/loader';
+import { ExtensionService } from './extensions/service';
+import { DISCONNECT_KEYS, SessionBar } from './extensions/sessionBar';
+import { Device, DeviceScreen, ExtensionSettingsRequest } from '../shared/extensions';
 import { blackOut, Shield, toImageAreas } from './rules/shield';
 import { BAR_WIDTH, HudPlacement, isOrb, ORB_WINDOW, scaleFor, sizeKey } from './hudWindow';
-import { normalizeHotkey } from './os/keys';
+import { normalizeHotkey, sameShortcut } from './os/keys';
 import { AutomationService } from './automation/service';
 import { AutomationState, Draft } from '../shared/automation';
 import { AutomationAction } from '../shared/ipc';
@@ -115,6 +124,9 @@ let updater: AutoUpdaterService;
 let systemIntegration: SystemIntegrationService;
 let mcpClient: McpClientManager;
 let mcpServer: ChuteMcpServer;
+let extensions: ExtensionService | undefined;
+let sessionBar: SessionBar | undefined;
+const stayAwake = new StayAwake({ start: () => powerSaveBlocker.start('prevent-display-sleep'), stop: (id) => void powerSaveBlocker.stop(id) }, () => !powerMonitor.isOnBatteryPower());
 
 const isDev = !app.isPackaged;
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
@@ -263,22 +275,48 @@ function setRunActive(active: boolean): void {
 }
 
 let pointerTimer: NodeJS.Timeout | undefined;
+/** A device holds the button down. */
+let buttonHeld = false;
+
+/** Chute's own windows let its clicks through, until a moment after the last one: a click arrives later than it was sent. */
+function clicksPassThrough(on: boolean, fromDevice = false): void {
+  clearTimeout(pointerTimer);
+  const set = (through: boolean) => {
+    hudWindow?.setIgnoreMouseEvents(through);
+    // Somebody at the computer can always press Disconnect, whatever the device does.
+    sessionBar?.passThrough(through && !fromDevice);
+  };
+  if (on) set(true);
+  else if (!buttonHeld) pointerTimer = setTimeout(() => set(false), 120);
+}
+
+/** A part of a drag from a device. */
+async function pointerStep(step: PointerStep): Promise<void> {
+  if (!osDriver.pointer) throw new Error('Not possible on this system.');
+  if (hudWindow?.isFocused()) hudWindow.blur();
+  if (step.phase !== 'move') buttonHeld = step.phase === 'down';
+  clicksPassThrough(true, true);
+  try {
+    await osDriver.pointer(step);
+  } finally {
+    clicksPassThrough(false);
+  }
+}
 
 /** Runs one OS input: the target app needs the keyboard, and Chute's own Esc must not stop the run. */
-async function aroundInput(action: ComputerAction, perform: () => Promise<void>): Promise<void> {
+async function aroundInput(action: ComputerAction, perform: () => Promise<void>, fromDevice = false): Promise<void> {
+  sessionBar?.cancelAsk();
   if (hudWindow?.isFocused()) hudWindow.blur();
   // Chute's window may lie over the very spot it has to click.
   const pointer = action.type === 'click' || action.type === 'scroll' || action.type === 'drag' || action.type === 'move';
-  if (pointer) hudWindow?.setIgnoreMouseEvents(true);
+  if (pointer) clicksPassThrough(true, fromDevice);
   const pressesEscape = action.type === 'hotkey' && normalizeHotkey(action.keys).key === 'escape';
   if (pressesEscape) globalShortcut.unregister('Escape');
   try {
     await perform();
   } finally {
     if (pointer) {
-      clearTimeout(pointerTimer);
-      // The click is delivered a moment after it was sent.
-      pointerTimer = setTimeout(() => hudWindow?.setIgnoreMouseEvents(false), 120);
+      clicksPassThrough(false);
     }
     if (pressesEscape && runActive) globalShortcut.register('Escape', () => orchestrator.interrupt());
   }
@@ -494,6 +532,7 @@ function registerShortcuts(): void {
   } catch {
     // Ignore hotkey conflict
   }
+  sessionBar?.refreshKeys();
 }
 
 /** The old switches allowed more than asking, and became a level at this start. */
@@ -592,6 +631,7 @@ function registerIpcHandlers(): void {
     if (ev.sender !== hudWindow?.webContents) return;
     vaultOnScreen = Boolean(on);
     protectWindows();
+    extensions?.block('vault', vaultOnScreen);
   });
   ipcMain.on(IPC_CHANNELS.AUTOMATIONS_BATTERY, (_ev, percent: number) => batteryHeard?.(percent));
 
@@ -616,6 +656,14 @@ function registerIpcHandlers(): void {
     const carried = levelCarried;
     levelCarried = false;
     return { rules: permissions.list(), god: permissions.god, ...(carried && { carried }) };
+  });
+  ipcMain.handle(IPC_CHANNELS.EXTENSION_SETTINGS, async (ev, request: ExtensionSettingsRequest) => {
+    onlyHud(ev);
+    if (request.do === 'on') extensions?.setOn(Boolean(request.on));
+    else if (request.do === 'open') extensions?.openSettings();
+    else if (request.do === 'disconnect') extensions?.disconnect();
+    else if (request.do === 'remove') extensions?.removeDevice(String(request.id));
+    return extensions?.state() ?? null;
   });
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_SAVE, async (ev, rule: PermissionInput) => (onlyHud(ev), permissions.save(rule)));
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REMOVE, async (ev, id: string) => (onlyHud(ev), permissions.remove(id)));
@@ -662,6 +710,7 @@ function registerIpcHandlers(): void {
     if (typeof patch.launchAtStartup === 'boolean') {
       systemIntegration?.setLaunchAtStartup(patch.launchAtStartup);
     }
+    if (typeof patch.stayAwake === 'boolean') stayAwake.update(patch.stayAwake);
     if (patch.vaultLockMinutes) identities.configure();
     if (patch.size) applySize();
     if (patch.voiceRecognition !== undefined || patch.voiceSeparation !== undefined) void voices.switched();
@@ -1252,6 +1301,7 @@ async function bootstrap(): Promise<void> {
       onSessionEvent: (event) => {
         setRunActive(event.status === 'thinking' || event.status === 'acting');
         hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, event);
+        extensions?.heard(event);
       },
       onOverlayUpdate: (state) => {
         // The bar already shows the words; captions are for when only the orb is there.
@@ -1265,6 +1315,7 @@ async function bootstrap(): Promise<void> {
   );
   automations = createAutomations();
   mcpServer = new ChuteMcpServer(store, osDriver, orchestrator, app.getVersion());
+  extensions = await createExtensions(userData);
 
   // Ready before the first command instead of during it.
   void osDriver.warmUp?.().catch((err: unknown) => console.error('[chute] Native helper:', err));
@@ -1274,6 +1325,10 @@ async function bootstrap(): Promise<void> {
   createHudWindow();
   createSystemTray();
   registerShortcuts();
+  extensions.begin();
+  stayAwake.update(store.getSettings().stayAwake);
+  for (const event of ['on-ac', 'on-battery'] as const) powerMonitor.on(event as 'on-ac', () => stayAwake.update());
+  extensions.block('locked', screenLocked || powerMonitor.getSystemIdleState(3600) === 'locked');
   updater.startBackgroundSchedule();
   network.begin();
   void automations.begin((fn) => {
@@ -1368,15 +1423,109 @@ function createSigning(): { signIn: SignIn; signUp: SignUp } {
   return { signIn: new SignIn(deps), signUp };
 }
 
+/** The screens a device can choose from, the main one first. */
+function deviceScreens(): DeviceScreen[] {
+  const main = screen.getPrimaryDisplay().id;
+  return screen
+    .getAllDisplays()
+    .sort((a, b) => Number(b.id === main) - Number(a.id === main))
+    .map((d, i) => ({ id: String(d.id), name: d.label || `Screen ${i + 1}`, width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) }));
+}
+
+async function createExtensions(userData: string): Promise<ExtensionService> {
+  // The folder in the app itself. While developing, a folder and key of your own.
+  const dir = app.isPackaged ? path.join(process.resourcesPath, 'extension') : process.env.CHUTE_EXTENSION_DIR;
+  const kept = new SecretVault(path.join(userData, 'extension.json'), safeStorage);
+  await kept.load();
+  const preload = (name: string) => path.join(__dirname, '..', 'preload', name);
+  sessionBar = new SessionBar({
+    open: (state, on) =>
+      openBarWindow(state, on, preload('sessionBar.js'), (win) => (isDev ? win.loadURL(`${DEV_SERVER_URL}/session-bar.html`) : win.loadFile(getRendererEntry('session-bar.html')))),
+    register: (keys, fn) => globalShortcut.register(keys, fn),
+    unregister: (keys) => globalShortcut.unregister(keys),
+  });
+  const service = new ExtensionService({
+    load: () => (dir ? loadExtension(dir, app.isPackaged ? undefined : process.env.CHUTE_EXTENSION_KEY) : undefined),
+    createHost: (ext, gate, died) => new ExtensionHost(ext, gate, died, preload('extension.js'), getAppIcon()),
+    bar: sessionBar,
+    settings: {
+      on: () => store.getSettingValue('extensionOn', false),
+      setOn: (on) => store.setSettingValue('extensionOn', on),
+      devices: () => store.getSettingValue<Device[]>('extensionDevices', []),
+      saveDevices: (devices) => store.setSettingValue('extensionDevices', devices),
+    },
+    changed: () => hudWindow?.webContents.send(IPC_CHANNELS.EXTENSION_CHANGED, service.state()),
+    gate: {
+      busy: () => orchestrator.busy,
+      run: async (prompt, device) => {
+        automations.userStarts();
+        const res = await orchestrator.runCommand({ prompt, origin: { kind: 'extension', id: 'extension', device } });
+        return { status: res.status === 'completed' ? 'idle' : res.status, answer: res.answerText || res.summary || res.error, undoable: res.undoable };
+      },
+      note: (text) => orchestrator.queueSteering(text, false, OWNER, true),
+      stop: () => void orchestrator.interrupt(),
+      undo: async () => {
+        const { ok, message } = await orchestrator.undoLastRun();
+        return { ok, message };
+      },
+      answer: (id, answer) => orchestrator.answerQuestion(id, answer, undefined, true),
+      perform: (action) => aroundInput(action, () => osDriver.execute(action), true),
+      pointer: pointerStep,
+      screens: deviceScreens,
+      toScreen: (id, x, y) => {
+        const display = screen.getAllDisplays().find((d) => String(d.id) === id);
+        if (!display) throw new Error('That screen is gone.');
+        const { originX = 0, originY = 0, screenWidth, screenHeight } = geometryOf(display);
+        // The last pixel, not the first one next to the screen.
+        return { x: Math.round(originX + x * (screenWidth - 1)), y: Math.round(originY + y * (screenHeight - 1)) };
+      },
+      covered: (id, x, y) => {
+        const b = screen.getAllDisplays().find((d) => String(d.id) === id)?.bounds;
+        const bar = sessionBar?.bounds();
+        if (!b || !bar) return false;
+        const at = { x: b.x + x * b.width, y: b.y + y * b.height };
+        return at.x >= bar.x && at.y >= bar.y && at.x <= bar.x + bar.width && at.y <= bar.y + bar.height;
+      },
+      ownKeys: (keys) => {
+        const { globalHotkey, modeCycleHotkey } = store.getSettings();
+        return [globalHotkey, modeCycleHotkey, 'CommandOrControl+Shift+Escape', DISCONNECT_KEYS].some((own) => own && sameShortcut(keys, own, process.platform));
+      },
+      previewOnly: () => store.getSettings().dryRun,
+      transcribe: async (audioBase64, mimeType) => {
+        const heard = await ttsService.transcribe({ audioBase64, mimeType });
+        if (!heard.ok) throw new Refused('Chute could not turn this into text. Choose speech recognition in its settings, under Voice.');
+        return heard.text;
+      },
+      scrub: async (text) => (await identities.scrub([text]))[0],
+      secrets: {
+        keys: () => kept.keys(),
+        get: (key) => kept.getSecret(key),
+        set: async (key, value) => {
+          if (value === null) kept.deleteSecret(key);
+          else kept.setSecret(key, value);
+          await kept.flush();
+        },
+      },
+      openLink: (url) => void shell.openExternal(url),
+    },
+  });
+  for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const) screen.on(event as 'display-added', () => service.screensChanged());
+  return service;
+}
+
 const POWER_EVENTS = { locked: 'lock-screen', unlocked: 'unlock-screen', woken: 'resume', plugged: 'on-ac', unplugged: 'on-battery' } as const;
 
 function createAutomations(): AutomationService {
   powerMonitor.on('lock-screen', () => {
     screenLocked = true;
+    extensions?.block('locked', true);
     ruleBook.permissions.locked();
     if (people.state().byHand) people.choose(null);
   });
-  powerMonitor.on('unlock-screen', () => (screenLocked = false));
+  powerMonitor.on('unlock-screen', () => {
+    screenLocked = false;
+    extensions?.block('locked', false);
+  });
   // Everything that listens for these also works on Linux this way.
   if (process.platform === 'linux') watchLock((locked) => void powerMonitor.emit(locked ? 'lock-screen' : 'unlock-screen')).then((stop) => app.once('will-quit', stop), () => undefined);
   return new AutomationService({
@@ -1513,6 +1662,7 @@ if (process.platform === 'win32') {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  registerExtensionScheme();
   app.on('second-instance', () => showHud('full'));
   void app.whenReady().then(bootstrap);
 }
@@ -1521,7 +1671,17 @@ app.on('before-quit', () => {
   isQuitting = true;
 });
 
+let lettingGo = false;
 app.on('will-quit', (event) => {
+  // A button that is held has to be let go first; then this comes round again.
+  const letGo = extensions?.stop();
+  if (letGo && !lettingGo) {
+    // Once: a mouse that does not answer may not keep Chute open.
+    lettingGo = true;
+    event.preventDefault();
+    void Promise.race([letGo, new Promise((r) => setTimeout(r, 1500))]).then(() => app.quit());
+    return;
+  }
   network?.end();
   voices?.stop();
   wake?.stop();

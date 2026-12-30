@@ -55,6 +55,10 @@ export class SecretVault {
     return this.cache.get(key);
   }
 
+  keys(): string[] {
+    return [...this.cache.keys()];
+  }
+
   hasSecret(key: string): boolean {
     return this.cache.has(key);
   }

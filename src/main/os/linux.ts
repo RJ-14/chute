@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { A11ySnapshot, ComputerAction, OSCapabilities } from '../../shared/types';
-import { FocusIdentity, OSDriver, OSPermissions, ScreenFingerprint, ScreenWindow } from './driver';
+import { FocusIdentity, OSDriver, OSPermissions, PointerStep, ScreenFingerprint, ScreenWindow } from './driver';
 import { normalizeHotkey, toX11Combo, toYdotoolKeys } from './keys';
 import { resolveNativeAsset } from './nativeAssets';
 import { failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
@@ -125,6 +125,21 @@ export class LinuxDriver implements OSDriver {
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Missing coordinates');
     const size = await this.worker.send<{ width: number; height: number } | null>({ op: 'screen_size' }).catch(() => null);
     if (size && (x < -1 || y < -1 || x > size.width || y > size.height)) throw new Error(`Point (${px(x)}, ${px(y)}) is outside every display`);
+  }
+
+  private async button(down: boolean): Promise<void> {
+    if (this.wayland) await this.run('ydotool', ['click', down ? '0x40' : '0x80']);
+    else await this.run('xdotool', [down ? 'mousedown' : 'mouseup', '1']);
+  }
+
+  async pointer({ phase, x, y }: PointerStep): Promise<void> {
+    if (phase === 'down') await this.onScreen(x, y);
+    try {
+      await this.moveTo(x, y);
+    } finally {
+      if (phase === 'up') await this.button(false);
+    }
+    if (phase === 'down') await this.button(true);
   }
 
   private async press(keys: string[]): Promise<void> {
@@ -273,11 +288,7 @@ export class LinuxDriver implements OSDriver {
         const steps = 12;
         const pause = Math.max(8, Math.min(1500, action.durationMs ?? 240) / steps);
         await this.moveTo(action.fromX, action.fromY);
-        const button = (press: boolean) =>
-          this.wayland
-            ? this.run('ydotool', ['click', press ? '0x40' : '0x80'])
-            : this.run('xdotool', [press ? 'mousedown' : 'mouseup', '1']);
-        await button(true);
+        await this.button(true);
         try {
           for (let i = 1; i <= steps; i++) {
             await this.moveTo(
@@ -287,7 +298,7 @@ export class LinuxDriver implements OSDriver {
             await sleep(pause);
           }
         } finally {
-          await button(false);
+          await this.button(false);
         }
         return;
       }

@@ -62,6 +62,17 @@ describe('what needs attention', () => {
     for (let i = 0; i < 5000; i++) for (const p of [newPassword('characters'), newPassword('words'), newPassword('characters', 12)]) expect(isWeak(p)).toBe(false);
   });
 
+  it('draws again when chance makes a password that looks like a word with something behind it', () => {
+    const all = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!#%+:=?@-_*';
+    const drawn = [...'Rabbitsun23#', ...'r2Tq#w9Kx+mD'].map((c) => all.indexOf(c));
+    const chance = vi.spyOn(crypto, 'randomInt').mockImplementation((() => drawn.shift()!) as never);
+    try {
+      expect(newPassword('characters', 12)).toBe('r2Tq#w9Kx+mD');
+    } finally {
+      chance.mockRestore();
+    }
+  });
+
   it('asks about leaks with five characters of a fingerprint and nothing else', async () => {
     const hash = crypto.createHash('sha1').update('planted-pass').digest('hex').toUpperCase();
     const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(`${'0'.repeat(35)}:0\r\n${hash.slice(5)}:42\r\n`));

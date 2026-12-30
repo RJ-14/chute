@@ -75,11 +75,20 @@ export interface OSPermissions {
  * Contract every platform implements identically (see tests/driver-parity.test.ts).
  * Coordinates are in the platform's native input space: points on macOS, physical pixels on Windows and Linux.
  */
+/** One part of a drag. Not an action: a model cannot ask for it, so no button stays down because of one. */
+export interface PointerStep {
+  phase: 'down' | 'move' | 'up';
+  x: number;
+  y: number;
+}
+
 export interface OSDriver {
   readonly platform: OSPlatform;
   getCapabilities(): OSCapabilities;
   inspectA11yTree(): Promise<A11ySnapshot>;
   execute(action: ComputerAction): Promise<void>;
+  /** The left button, in the coordinates of a click. `up` always lets go, also when the pointer cannot get there. */
+  pointer?(step: PointerStep): Promise<void>;
   dispose(): void;
   /** Starts the native helper ahead of the first command so nobody waits for it. */
   warmUp?(): Promise<void>;
