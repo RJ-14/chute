@@ -70,6 +70,44 @@ describe('Live transcription', () => {
     expect(transcribe.mock.calls.length).toBeLessThanOrEqual(3);
   });
 
+  it('does not ask again for every breath, and only one request of a sentence is not for live words', async () => {
+    transcribe.mockResolvedValue(ok('Look for the best watering can and put it in the basket'));
+    const pending = new AudioClipRecorder().recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'groq-whisper', silenceMs: 1300 });
+    // Ten seconds of talking, with a short breath after every second.
+    for (let i = 0; i < 10; i++) {
+      level = 0.2;
+      await vi.advanceTimersByTimeAsync(1000);
+      level = 0;
+      await vi.advanceTimersByTimeAsync(400);
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await pending).toMatchObject({ outcome: 'spoken' });
+    expect(transcribe.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+
+  it('keeps the sentence when the engine is full for a moment, and says that it waits', async () => {
+    const full = { ok: false, text: '', providerUsed: 'groq-whisper', latencyMs: 1, error: 'full', retryInMs: 6000 };
+    transcribe.mockImplementation(async (r: { live?: boolean }) => (r.live || transcribe.mock.calls.filter(([q]) => !q.live).length === 1 ? full : ok('Open my calendar')));
+    const waits: number[] = [];
+    const pending = new AudioClipRecorder().recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'groq-whisper', silenceMs: 1000, onWait: (ms) => waits.push(ms) });
+    level = 0.2;
+    await vi.advanceTimersByTimeAsync(2000);
+    level = 0;
+    await vi.advanceTimersByTimeAsync(8500);
+    expect(await pending).toEqual({ outcome: 'spoken', text: 'Open my calendar' });
+    expect(waits).toEqual([6000]);
+  });
+
+  it('does not wait for an engine that is full for the rest of the day', async () => {
+    transcribe.mockResolvedValue({ ok: false, text: '', providerUsed: 'groq-whisper', latencyMs: 1, error: 'Try again in 3 hours', retryInMs: 3 * 3_600_000 });
+    const pending = new AudioClipRecorder().recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'groq-whisper', silenceMs: 1000 });
+    level = 0.2;
+    await vi.advanceTimersByTimeAsync(2000);
+    level = 0;
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await pending).toEqual({ outcome: 'failed', text: '', error: 'Try again in 3 hours' });
+  });
+
   it('sends nothing when nobody spoke, or only a click was heard', async () => {
     const pending = new AudioClipRecorder().recordAndTranscribe({ mic: MIC_DEFAULTS, engine: 'auto' });
     await vi.advanceTimersByTimeAsync(100);
