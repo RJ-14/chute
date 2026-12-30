@@ -1042,7 +1042,7 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.TTS_TRANSCRIBE,
     async (
       _ev,
-      req: { audioBase64: string; mimeType: string; language?: string; engine?: SttProviderId; hint?: string },
+      req: { audioBase64: string; mimeType: string; language?: string; engine?: SttProviderId; hint?: string; live?: boolean },
     ) => {
       return ttsService.transcribe(req);
     },

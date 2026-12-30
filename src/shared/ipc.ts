@@ -406,6 +406,8 @@ export interface ChuteBridgeAPI {
     language?: string;
     engine?: SttProviderId;
     hint?: string;
+    /** Only for words that show while somebody still talks. */
+    live?: boolean;
   }) => Promise<SttTranscribeResult>;
   setCaption: (text: string | null, subtitle?: string, speaker?: 'user' | 'chute') => Promise<{ ok: boolean }>;
   openExternal: (url: string) => Promise<{ ok: boolean; error?: string }>;

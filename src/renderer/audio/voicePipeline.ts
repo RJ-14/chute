@@ -201,6 +201,11 @@ export interface VoiceCaptureResult {
 }
 
 const FRAME_MS = 60;
+/** The first live words, and how long a pause has to be before it can be the end. An engine on this computer has no limit. */
+const LIVE = { limited: { firstMs: 1200, grows: 2, pauseMs: 600 }, own: { firstMs: 900, grows: 1.6, pauseMs: 350 } };
+/** A speech engine that is full for longer than this is not waited for. */
+const WORTH_WAITING_MS = 25_000;
+const MOST_WAITS = 3;
 /** A cough or a key press is shorter than this. */
 const MIN_VOICED_MS = 240;
 /** After the waking words even "stop" is short, for part of it was over before they were recognized. */
@@ -229,7 +234,7 @@ export async function toBase64(blob: Blob): Promise<string> {
 /**
  * Records one spoken turn and transcribes it while the user is still talking.
  * Speech engines here take whole clips, so the live text comes from re-sending the clip so far, at growing
- * intervals (free Groq keys allow 20 requests a minute). When nothing was said after the last of those,
+ * intervals: a free key allows 20 requests a minute, and a breath between two words is no reason for one. When nothing was said after the last of those,
  * it already is the final text and the user does not wait for another request.
  */
 export class AudioClipRecorder {
@@ -264,6 +269,8 @@ export class AudioClipRecorder {
     onLevel?: (rms: number) => void;
     onPartial?: (text: string) => void;
     onStopped?: () => void;
+    /** The speech engine is full; what was said is sent again after so many ms. */
+    onWait?: (ms: number) => void;
   }): Promise<VoiceCaptureResult> {
     const api = window.chute;
     this.mic = opts.heard?.mic ?? null;
@@ -312,14 +319,25 @@ export class AudioClipRecorder {
     let livePaused = opts.live === false;
     let interim: { at: number; result: Promise<SttTranscribeResult> } | undefined;
     let interimDone = true;
-    let nextInterimMs = 900;
+    const pace = opts.engine === 'local-whisper' ? LIVE.own : LIVE.limited;
+    let nextInterimMs = pace.firstMs;
     let voicedAtInterim = 0;
     /** Which parts the last request left out. */
     let interimCut = '';
     let told = false;
 
-    const send = async (sound: Blob, language = opts.language): Promise<SttTranscribeResult> =>
-      api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine, ...(opts.hint && { hint: opts.hint }) });
+    const ask = async (sound: Blob, language = opts.language, live = false): Promise<SttTranscribeResult> =>
+      api.transcribeAudio({ audioBase64: await toBase64(sound), mimeType: sound.type || mimeType, language, engine: opts.engine, ...(opts.hint && { hint: opts.hint }), ...(live && { live }) });
+    /** For a finished sentence: nobody wants to say it again because the engine was full for a moment. */
+    const send = async (sound: Blob, language = opts.language): Promise<SttTranscribeResult> => {
+      let res = await ask(sound, language);
+      for (let n = 0; n < MOST_WAITS && !res.ok && res.retryInMs !== undefined && res.retryInMs <= WORTH_WAITING_MS && !this.cancelled; n++) {
+        opts.onWait?.(res.retryInMs);
+        for (const until = Date.now() + res.retryInMs; Date.now() < until && !this.cancelled; ) await new Promise((r) => setTimeout(r, Math.min(200, until - Date.now())));
+        if (!this.cancelled) res = await ask(sound, language);
+      }
+      return res;
+    };
     const everything = () => woken?.sound() ?? new Blob(this.chunks, { type: mimeType });
     const sofar = () => recognition?.sofar() ?? { key: '' };
     const sound = async (of: ReturnType<typeof sofar>) => (await of.sound?.()) ?? everything();
@@ -329,9 +347,9 @@ export class AudioClipRecorder {
       interimDone = false;
       voicedAtInterim = voicedMs;
       // The first word appears after a second; later updates come less often.
-      nextInterimMs = Math.min(8_000, Math.round(nextInterimMs * 1.6));
+      nextInterimMs = Math.min(8_000, Math.round(nextInterimMs * pace.grows));
       interimCut = sofar().key;
-      const result = transcribe().catch(
+      const result = sound(sofar()).then((s) => ask(s, opts.language, true)).catch(
         (err: unknown): SttTranscribeResult => ({
           ok: false,
           text: '',
@@ -394,7 +412,7 @@ export class AudioClipRecorder {
           const ended = quiet === undefined ? elapsed >= nothingMs : quiet >= (over && laterMs < WENT_ON_MS ? Math.min(silenceMs, IN_DOUBT_MS) : silenceMs);
           if (now - started >= MAX_TURN_MS || ended || (opts.heard && recognition.clearlyOther)) return this.stop();
           const fresh = voicedMs - voicedAtInterim;
-          const due = fresh >= nextInterimMs || (fresh >= MIN_VOICED_MS && (quiet ?? 0) >= 350);
+          const due = fresh >= nextInterimMs || (fresh >= MIN_VOICED_MS && (quiet ?? 0) >= pace.pauseMs);
           if (!livePaused && interimDone && recognition.maySend && recognition.wentOn && due) startInterim();
           return;
         }
@@ -405,7 +423,7 @@ export class AudioClipRecorder {
           return;
         }
         const fresh = voicedMs - voicedAtInterim;
-        const due = fresh >= nextInterimMs || (fresh >= MIN_VOICED_MS && quietMs >= 350);
+        const due = fresh >= nextInterimMs || (fresh >= MIN_VOICED_MS && quietMs >= pace.pauseMs);
         // Broken in the middle: then nobody knows whose words these are, and that is asked first.
         if (!livePaused && interimDone && spoke && due && !recognition) startInterim();
       }, FRAME_MS);

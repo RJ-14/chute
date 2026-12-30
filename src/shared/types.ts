@@ -500,6 +500,8 @@ export interface SttTranscribeResult {
   providerUsed: SttProviderId;
   latencyMs: number;
   error?: string;
+  /** It takes no more for now: ask again after so many ms. */
+  retryInMs?: number;
 }
 
 export interface TtsVoiceOption {
