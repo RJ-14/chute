@@ -107,7 +107,7 @@ describe('requests', () => {
 });
 
 describe('devices', () => {
-  const add = (more = {}): ExtensionRequest => ({ do: 'addDevice', id: 'phone-0002', name: 'New one', pictures: ['🍎', '🚲', '🌙'], ...more });
+  const add = (more = {}): ExtensionRequest => ({ do: 'addDevice', id: 'device-0002', name: 'New one', pictures: ['🍎', '🚲', '🌙'], ...more });
 
   it('are added after a yes at the computer', async () => {
     const s = start();
@@ -127,7 +127,7 @@ describe('devices', () => {
     let answer: (yes: boolean) => void = () => {};
     const two = start({ askDevice: () => new Promise((r) => (answer = r)) });
     const first = two.ask(add());
-    no(await two.ask(add({ id: 'phone-0003' })));
+    no(await two.ask(add({ id: 'device-0003' })));
     answer(true);
     yes(await first);
     const full = start();
@@ -144,7 +144,7 @@ describe('devices', () => {
     const s = start();
     await s.ask(add({ name: ' My\u202E\u0000 tablet\n' }));
     expect(s.called).toEqual(['ask My tablet']);
-    no(await s.ask(add({ id: 'phone-0004', name: '\u200B' })));
+    no(await s.ask(add({ id: 'device-0004', name: '\u200B' })));
   });
   it('that are removed lose their connection first', async () => {
     const s = start();
