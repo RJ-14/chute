@@ -37,6 +37,7 @@
     "test:live": "node tests/live/run.mjs",
     "test:extension": "electron tests/live/extension/main.cjs",
     "test:watch": "vitest",
+    "bench:browsing": "node scripts/bench-browsing.mjs",
     "package:win": "pnpm build && electron-builder --win --publish never",
     "package:mac": "pnpm build && electron-builder --mac --publish never",
     "package:linux": "pnpm build && electron-builder --linux --publish never",

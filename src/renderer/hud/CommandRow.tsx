@@ -196,6 +196,11 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
             </button>
           </>
         )}
+        {control === 'controlling' && busy && (
+          <button type="button" className="btn" title="Pause anything that would fight you for the mouse and keyboard" onClick={() => void takeControl()}>
+            Take back control
+          </button>
+        )}
         {background && (
           <>
             <span role="status" className="text-[13px] text-slate-300">You have control — Chute works in the background only.</span>
@@ -215,17 +220,23 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
         {(status === 'paused' || userControl) && (
           <>
             <span role="status" className="text-[13px] text-slate-300">
-              You have control — Chute paused anything that would interfere. Should it keep working in the background on things that won’t interfere with you?
+              {settings.backgroundWork === 'never'
+                ? 'You have control — Chute is paused and will not work in the background.'
+                : 'You have control — Chute paused anything that would interfere. Should it keep working in the background on things that won’t interfere with you?'}
             </span>
             <button type="button" className="btn-primary" title="Chute will take the mouse and keyboard again" onClick={() => void resumeControl()}>
               Give Chute back control
             </button>
-            <button type="button" className="btn" title="Chute keeps thinking, fetching and reading, but never touches mouse, keyboard or windows" onClick={() => void setBackgroundWork(true)}>
-              Work in background
-            </button>
-            <button type="button" className="btn" title="Chute does nothing until you give control back" onClick={() => void setBackgroundWork(false)}>
-              Not now
-            </button>
+            {settings.backgroundWork !== 'never' && (
+              <>
+                <button type="button" className="btn" title="Chute keeps thinking, fetching and reading, but never touches mouse, keyboard or windows" onClick={() => void setBackgroundWork(true)}>
+                  Work in background
+                </button>
+                <button type="button" className="btn" title="Chute does nothing until you give control back" onClick={() => void setBackgroundWork(false)}>
+                  Not now
+                </button>
+              </>
+            )}
             <button type="button" className="btn" onClick={() => void interrupt()}>
               <Square className="h-3.5 w-3.5 fill-current" /> Stop
             </button>

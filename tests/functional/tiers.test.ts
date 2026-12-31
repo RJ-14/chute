@@ -77,7 +77,7 @@ describe('Tier 1: one thing at once', () => {
     expect(desktop.missed).toEqual([]);
   });
 
-  it('opens a page without paying for a second opinion', async () => {
+  it('opens a literal page with no model call at all', async () => {
     const desktop = new SimDesktop([shop()]);
     const s = await startSim({
       desktop,
@@ -85,7 +85,8 @@ describe('Tier 1: one thing at once', () => {
       verifier: { achieved: true },
     });
     await s.orchestrator.runCommand(run('Open example.com'));
-    expect(s.calls).toHaveLength(1);
+    // A literal address is deterministic: no actor call, no verifier call.
+    expect(s.calls).toHaveLength(0);
     expect(desktop.front.url).toBe('https://example.com');
   });
 

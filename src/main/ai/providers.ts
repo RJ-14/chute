@@ -22,6 +22,7 @@ import { LocalStore } from '../db/store';
 import { formatSkillForPrompt } from '../skills/workflow';
 import { buildSystemPrompt, VERIFIER_SYSTEM_PROMPT } from './prompts';
 import { selectPromptNodes } from './promptNodes';
+import { compressPreviousSteps, dietMemories, dietSkills, dietTools, diffNodes } from './promptDiet';
 import { sendWireRequest, WireResult, WireTimeouts } from './wire';
 import { PlanStream } from './planStream';
 
@@ -58,6 +59,14 @@ export interface PlanRequest {
   asksBeforeRisk?: boolean;
   /** Something went wrong before this step, so thinking about it is worth the seconds. */
   careful?: boolean;
+  /** The previous step's snapshot, so the node list can be sent as a diff when little changed. */
+  previousA11y?: A11ySnapshot;
+  /** Prompt diet on/off (settings.promptDiet); undefined means on. */
+  diet?: boolean;
+  /** Node-list diffs on/off (settings.snapshotDiff), separate from the diet; undefined means on. */
+  snapshotDiff?: boolean;
+  /** Fetch-first browsing guidance (settings.fetchFirst); undefined means on. */
+  fetchFirst?: boolean;
   signal: AbortSignal;
 }
 
@@ -104,6 +113,8 @@ export interface PlanResponse {
   tokensEstimated?: boolean;
   /** Time until the model produced its first token, when the provider streams. */
   firstTokenMs?: number;
+  /** Characters of user-context prompt sent, for prompt-diet comparisons. */
+  promptChars?: number;
 }
 
 export interface FailoverPlanResult extends PlanResponse {
@@ -468,7 +479,7 @@ export const DEFAULT_FREE_FAILOVER_CHAIN: FailoverChainEntry[] = [
 
 const FAILOVER_STORE_KEY = 'failover_chain_v2';
 
-function buildUserContext(req: PlanRequest): string {
+export function buildUserContext(req: PlanRequest): string {
   const parts: string[] = [
     `Execution Mode: ${req.mode}`,
     `Step: ${req.stepNumber ?? 1}`,
@@ -497,9 +508,18 @@ function buildUserContext(req: PlanRequest): string {
   if (req.verifierFeedback) {
     parts.push(`SUPERVISOR VERIFIER STEERING (IMPORTANT - FOLLOW THIS TO FINISH THE TASK):\n${req.verifierFeedback}`);
   }
+  const diet = req.diet !== false;
+  const dietCtx = {
+    goal: req.prompt,
+    windowTitle: req.a11y?.windowTitle,
+    processName: req.a11y?.processName,
+    activeUrl: req.a11y?.activeUrl,
+    recentText: (req.previousSteps ?? []).slice(-3).join(' '),
+  };
   if (req.activeSkills && req.activeSkills.length > 0) {
-    const skillText = req.activeSkills.map((sk) => formatSkillForPrompt(sk)).join('\n');
-    parts.push(`ACTIVE APP SKILLS:\n${skillText}`);
+    const { kept, omitted } = diet ? dietSkills(req.activeSkills, dietCtx) : { kept: req.activeSkills, omitted: 0 };
+    const skillText = kept.map((sk) => formatSkillForPrompt(sk)).join('\n');
+    parts.push(`ACTIVE APP SKILLS:\n${skillText}${omitted ? `\n(${omitted} less relevant skill(s) left out)` : ''}`);
   }
   if (req.mcpTools && req.mcpTools.length > 0) {
     const formatSchema = (schema?: Record<string, unknown>): string => {
@@ -516,35 +536,43 @@ function buildUserContext(req: PlanRequest): string {
       return `arguments({${formatted.join(', ')}})`;
     };
 
-    const toolLines = req.mcpTools
-      .slice(0, 28)
+    const { kept: keptTools, omitted: omittedTools } = diet
+      ? dietTools(req.mcpTools, dietCtx)
+      : { kept: req.mcpTools.slice(0, 28), omitted: Math.max(0, req.mcpTools.length - 28) };
+    const toolLines = keptTools
       .map(
         (t) =>
           `- [${t.serverId}] ${t.name} ${formatSchema(t.inputSchema)} — ${(t.description || '').slice(0, 64)}`,
       )
       .join('\n');
-    parts.push(`CONNECTED MCP TOOLS (use "mcp_call" with serverId in [...], toolName, and "arguments"; "*"=required):\n${toolLines}`);
+    parts.push(`CONNECTED MCP TOOLS (use "mcp_call" with serverId in [...], toolName, and "arguments"; "*"=required):\n${toolLines}${omittedTools ? `\n(${omittedTools} less relevant tool(s) left out)` : ''}`);
   }
   if (req.memories && req.memories.length > 0) {
+    const { kept, omitted } = diet
+      ? dietMemories(req.memories, dietCtx)
+      : { kept: req.memories.slice(0, 12), omitted: Math.max(0, req.memories.length - 12) };
     parts.push(
-      `USER MEMORY & PREFERENCES:\n${req.memories
-        .slice(0, 12)
+      `USER MEMORY & PREFERENCES:\n${kept
         .map((m) => `- (${m.category}${m.appScope ? `/${m.appScope}` : ''}) ${m.content}`)
-        .join('\n')}`,
+        .join('\n')}${omitted ? `\n(${omitted} less relevant memor${omitted === 1 ? 'y' : 'ies'} left out)` : ''}`,
     );
   }
   if (req.previousSteps && req.previousSteps.length > 0) {
-    const total = req.previousSteps.length;
-    // A task without a limit can take hundreds of steps, and each of them would make the next one slower.
-    const skipped = Math.max(0, total - MOST_PREVIOUS_STEPS);
-    const compacted = req.previousSteps.flatMap((s, i) => {
-      if (i < skipped) return [];
-      const isRecent = i >= total - 3;
-      const limit = isRecent ? 2200 : 260;
-      const trimmed = s.length > limit ? `${s.slice(0, limit)}…` : s;
-      return `${i + 1}. ${trimmed}`;
-    });
-    parts.push(`Completed Previous Steps:\n${skipped ? `(the first ${skipped} are left out)\n` : ''}${compacted.join('\n')}`);
+    if (diet) {
+      parts.push(`Completed Previous Steps:\n${compressPreviousSteps(req.previousSteps)}`);
+    } else {
+      const total = req.previousSteps.length;
+      // A task without a limit can take hundreds of steps, and each of them would make the next one slower.
+      const skipped = Math.max(0, total - MOST_PREVIOUS_STEPS);
+      const compacted = req.previousSteps.flatMap((s, i) => {
+        if (i < skipped) return [];
+        const isRecent = i >= total - 3;
+        const limit = isRecent ? 2200 : 260;
+        const trimmed = s.length > limit ? `${s.slice(0, limit)}…` : s;
+        return `${i + 1}. ${trimmed}`;
+      });
+      parts.push(`Completed Previous Steps:\n${skipped ? `(the first ${skipped} are left out)\n` : ''}${compacted.join('\n')}`);
+    }
   }
   if (req.a11y?.openWindows && req.a11y.openWindows.length > 0) {
     const windows = req.a11y.openWindows.slice(0, 12).map((w) => [w.processName, w.title.slice(0, 80)]);
@@ -564,7 +592,8 @@ function buildUserContext(req: PlanRequest): string {
     parts.push(`Active Window: "${req.a11y.windowTitle}" (${req.a11y.processName})`);
   }
   if (req.a11y && req.a11y.nodes.length > 0) {
-    const compact = selectPromptNodes(req.a11y.nodes, req.prompt).map((n) => {
+    const selected = selectPromptNodes(req.a11y.nodes, req.prompt);
+    const rowOf = (n: (typeof selected)[number]) => {
       const c = screenToImage(n.bounds.x + n.bounds.width / 2, n.bounds.y + n.bounds.height / 2, g);
       const row: Array<string | number> = [n.id, n.role, n.name.slice(0, 60), c.x, c.y];
       const state = [n.value && `value=${n.value.slice(0, 40)}`, n.checked !== undefined && (n.checked ? 'checked' : 'unchecked'), n.focused && 'focused', n.enabled === false && 'disabled']
@@ -572,8 +601,25 @@ function buildUserContext(req: PlanRequest): string {
         .join(' ');
       if (state) row.push(state);
       return row;
-    });
-    parts.push(`UI Nodes [id,role,name,cx,cy,state?]: ${JSON.stringify(compact)}`);
+    };
+    // Same window, most nodes unchanged: send only what changed. Ids are
+    // stable across snapshots, so unchanged nodes keep the id and
+    // coordinates from the previous step. The model can ask for the full
+    // list in its summary (no actions) and gets it next step.
+    const diff =
+      req.snapshotDiff !== false && req.previousA11y
+        ? diffNodes(req.previousA11y, selectPromptNodes(req.previousA11y.nodes, req.prompt), req.a11y, selected)
+        : undefined;
+    if (diff?.useDiff) {
+      const touched = [...diff.added, ...diff.changed].map(rowOf);
+      parts.push(
+        `UI Nodes changed since last step [id,role,name,cx,cy,state?]: ${JSON.stringify(touched)}` +
+          `${diff.removedIds.length ? `\nUI Nodes gone: ${JSON.stringify(diff.removedIds)}` : ''}` +
+          `\n(${diff.unchangedCount} other UI Nodes are unchanged from last step, same ids and coordinates. If you need the full node list, say "full node list" in your summary and take no action.)`,
+      );
+    } else {
+      parts.push(`UI Nodes [id,role,name,cx,cy,state?]: ${JSON.stringify(selected.map(rowOf))}`);
+    }
   } else if (req.a11y?.accessibilityDenied) {
     parts.push('UI Nodes: unavailable, the user has not granted Accessibility access. Only answers from the screenshot are possible.');
   }
@@ -1897,7 +1943,7 @@ export class AIProviderRegistry {
 
     const seesScreen = Boolean(req.screenshotBase64) && this.modelSupportsVision(providerId, model);
     const userContext = buildUserContext(seesScreen ? req : { ...req, screenshotBase64: undefined });
-    const systemPrompt = buildSystemPrompt(req.a11y?.platform ?? hostPlatform(), req.asksBeforeRisk);
+    const systemPrompt = buildSystemPrompt(req.a11y?.platform ?? hostPlatform(), req.asksBeforeRisk, req.fetchFirst !== false);
     const started = performance.now();
     const stream = new PlanStream();
     const handed: ComputerAction[] = [];
@@ -1951,6 +1997,7 @@ export class AIProviderRegistry {
         tokensEst: promptTokens + completionTokens,
         tokensEstimated: estimated,
         firstTokenMs: out.firstTokenMs,
+        promptChars: userContext.length,
       };
     } catch (err) {
       if (handed.length > 0 && !req.signal.aborted) {

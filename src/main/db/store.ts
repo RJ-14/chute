@@ -41,6 +41,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dryRun: true,
   level: 'sensible',
   learnTasks: true,
+  screenshotPolicy: 'adaptive',
+  deterministicShortcuts: true,
+  promptDiet: true,
+  snapshotDiff: true,
+  fetchCache: true,
+  fetchFirst: true,
+  controlWarning: true,
+  backgroundWork: 'ask',
+  controlIndicator: 'clear',
+  readWorkers: 2,
   setupDone: false,
   tour: 'new',
   askedLater: [],
@@ -372,6 +382,15 @@ export class LocalStore {
           else if (!isLevel(merged.level) || (merged.level as string) === 'god') merged.level = DEFAULT_SETTINGS.level;
           for (const gone of ['confirmRisky', 'guardrailsEnabled']) delete (merged as unknown as Record<string, unknown>)[gone];
           if (saved.tour === undefined) merged.tour = saved.setupDone ? 'news' : 'new';
+          // Browsing/control switches: a saved choice stands, a value that
+          // makes no sense falls back to the (new-behaviour) default.
+          if (!['adaptive', 'always', 'never'].includes(merged.screenshotPolicy)) merged.screenshotPolicy = DEFAULT_SETTINGS.screenshotPolicy;
+          if (!['ask', 'always', 'never'].includes(merged.backgroundWork)) merged.backgroundWork = DEFAULT_SETTINGS.backgroundWork;
+          if (!['clear', 'subtle'].includes(merged.controlIndicator)) merged.controlIndicator = DEFAULT_SETTINGS.controlIndicator;
+          merged.readWorkers = merged.readWorkers === 1 ? 1 : DEFAULT_SETTINGS.readWorkers;
+          for (const key of ['deterministicShortcuts', 'promptDiet', 'snapshotDiff', 'fetchCache', 'fetchFirst', 'controlWarning'] as const) {
+            if (typeof merged[key] !== 'boolean') merged[key] = DEFAULT_SETTINGS[key];
+          }
           // Up to 0.6.0 hiding the bar during a task was the default, and saved as if it had been chosen.
           if (saved.barPosition === undefined) merged.autoOrbMode = DEFAULT_SETTINGS.autoOrbMode;
         } catch {

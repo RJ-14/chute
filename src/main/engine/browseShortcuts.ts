@@ -21,6 +21,9 @@ const SEARCH_TEMPLATES: Record<string, string> = {
 
 const DOMAIN = /^(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?:\/\S*)?$/i;
 
+/** "open report.md" names a file, not a website, however domain-shaped it looks. */
+const FILE_EXTENSION = /\.(md|markdown|txt|pdf|docx?|xlsx?|pptx?|csv|json|ya?ml|toml|png|jpe?g|gif|webp|svg|mp3|mp4|wav|zip|tar|gz|exe|dmg|pkg|msi|html?|css|js|ts|py|rs|go|java|c|cpp|h|sh|log)$/i;
+
 /** A direct URL for a literal browsing ask, or undefined when judgment is needed. */
 export function browseShortcut(prompt: string): string | undefined {
   const text = prompt.trim().replace(/[.!?]+$/, '');
@@ -34,7 +37,7 @@ export function browseShortcut(prompt: string): string | undefined {
   // "open example.com", "go to https://…", or a bare address as the whole ask.
   const open = /^(?:please\s+)?(?:open|go\s+to|visit|browse\s+to)\s+(\S+)$/i.exec(text);
   const candidate = open?.[1] ?? (/^\S+$/.test(text) ? text : undefined);
-  if (candidate && DOMAIN.test(candidate)) {
+  if (candidate && DOMAIN.test(candidate) && !FILE_EXTENSION.test(candidate)) {
     return /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
   }
   return undefined;

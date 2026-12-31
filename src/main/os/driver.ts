@@ -93,6 +93,8 @@ export interface OSDriver {
   dispose(): void;
   /** Starts the native helper ahead of the first command so nobody waits for it. */
   warmUp?(): Promise<void>;
+  /** Parallel read-only helpers; 1 restores the older serial behaviour. */
+  setReadWorkers?(count: number): void;
   /** Milliseconds, not tens of milliseconds: used to poll for the effect of an action. */
   fingerprint?(): Promise<ScreenFingerprint>;
   /** Screenshot without Chute's own windows. Absent where Electron's capturer is used instead. */
