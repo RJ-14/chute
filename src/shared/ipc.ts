@@ -63,6 +63,9 @@ export const IPC_CHANNELS = {
   SESSION_STEER: 'chute:session:steer',
   SESSION_ANSWER_QUESTION: 'chute:session:answer-question',
   SESSION_INTERRUPT: 'chute:session:interrupt',
+  SESSION_RESUME: 'chute:session:resume',
+  SESSION_TAKE_CONTROL: 'chute:session:take-control',
+  SESSION_BACKGROUND: 'chute:session:background',
   SESSION_EVENT: 'chute:session:event',
   SESSION_UNDO: 'chute:session:undo',
   PEOPLE_STATE: 'chute:people:state',
@@ -281,6 +284,12 @@ export interface ChuteBridgeAPI {
   /** `spoken`: said, not clicked or typed. */
   answerQuestion: (questionId: string, answer: string, spoken?: { who?: string }) => Promise<{ ok: boolean }>;
   interrupt: () => Promise<{ ok: boolean }>;
+  /** Give control back to Chute after taking it; the click is the consent. */
+  resumeControl: () => Promise<{ ok: boolean }>;
+  /** Take control from Chute: interfering work pauses, background work is asked about. */
+  takeControl: () => Promise<{ ok: boolean }>;
+  /** Answer the background-work ask while the user has control. */
+  setBackgroundWork: (allowed: boolean) => Promise<{ ok: boolean }>;
   /** Without an id: everything that can be put back. */
   undoLastRun: (changeId?: string) => Promise<UndoResult>;
   /** The user's own and learned rules; the built-in ones are in shared/rules.ts. */

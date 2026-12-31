@@ -57,7 +57,33 @@ export const OverlayApp: React.FC = () => {
 
   return (
     <div className="fixed inset-0 pointer-events-none overflow-hidden">
-      <div className="chute-aura" data-visible={working} />
+      <div
+        className="chute-aura"
+        data-visible={working && (state.control === 'controlling' || state.control === 'warned')}
+        data-control={state.control}
+      />
+      {working && state.control === 'controlling' && (
+        <div aria-live="polite" className="fixed top-3 left-1/2 -translate-x-1/2 rounded-full bg-slate-950/90 px-4 py-1.5 text-sm font-medium text-slate-50 shadow-[0_4px_16px_rgb(10_15_25/0.45)]">
+          Chute is controlling this PC · Esc stops
+        </div>
+      )}
+      {working && state.control === 'warned' && (
+        <div aria-live="assertive" className="fixed top-3 left-1/2 -translate-x-1/2 rounded-2xl bg-amber-400 px-5 py-2.5 text-center text-slate-950 shadow-[0_4px_16px_rgb(10_15_25/0.45)]">
+          <p className="text-base font-semibold">I’m working — leave me alone, or take back control</p>
+          <p className="text-sm">Chute keeps working. Use “Take back control” in the Chute bar to pause it · Esc stops</p>
+        </div>
+      )}
+      {state.control === 'user-control' && (
+        <div aria-live="assertive" className="fixed top-3 left-1/2 -translate-x-1/2 rounded-2xl bg-amber-400 px-5 py-2.5 text-center text-slate-950 shadow-[0_4px_16px_rgb(10_15_25/0.45)]">
+          <p className="text-base font-semibold">You have control — Chute paused anything that would interfere</p>
+          <p className="text-sm">In the Chute bar: “Give Chute back control”, or let it work in the background on things that won’t interfere with you.</p>
+        </div>
+      )}
+      {state.control === 'background' && (
+        <div aria-live="polite" className="fixed top-3 left-1/2 -translate-x-1/2 rounded-full bg-slate-950/90 px-4 py-1.5 text-sm font-medium text-slate-50 shadow-[0_4px_16px_rgb(10_15_25/0.45)]">
+          You have control — Chute is working in the background only
+        </div>
+      )}
       {countdown && <Countdown key={countdown.id} card={countdown} />}
 
       {/* SVG Annotations / Element Highlight Boxes */}

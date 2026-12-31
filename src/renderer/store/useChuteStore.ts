@@ -19,6 +19,7 @@ import {
   MemoryItem,
   ModeLatencySummary,
   NerdStatsSummary,
+  OverlayState,
   OSCapabilities,
   ProviderConfig,
   ProviderId,
@@ -119,6 +120,8 @@ interface ChuteUIState {
   metrics: ModeLatencySummary[];
   nerdStats: NerdStatsSummary | null;
   pendingQuestion: AgentQuestion | null;
+  /** Control handover state from run events; undefined when no run controls the PC. */
+  control: OverlayState['control'];
   sessions: SessionRecord[];
   sessionDetails: Record<string, { interactions: InteractionRecord[]; actions: StoredActionRecord[] }>;
   status: SessionStatus;
@@ -276,6 +279,12 @@ interface ChuteUIState {
   answerQuestion: (questionId: string, answer: string, spoken?: { who?: string }) => Promise<void>;
   refreshNerdStats: () => Promise<void>;
   interrupt: () => Promise<void>;
+  /** Give control back to Chute after taking it. */
+  resumeControl: () => Promise<void>;
+  /** Take control from Chute (the button in the "I'm working" warning). */
+  takeControl: () => Promise<void>;
+  /** Answer whether Chute may do non-interfering background work while the user has control. */
+  setBackgroundWork: (allowed: boolean) => Promise<void>;
   clearOverlay: () => Promise<void>;
   inspectA11y: () => Promise<void>;
   /** Opens a panel, or closes it when it is already open. */
@@ -480,6 +489,7 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
   metrics: [],
   nerdStats: null,
   pendingQuestion: null,
+  control: undefined,
   sessions: [],
   sessionDetails: {},
   status: 'idle',
@@ -1294,7 +1304,20 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       statusMessage: 'Interrupted immediately.',
       isListeningVoice: false,
       pendingQuestion: null,
+      control: undefined,
     });
+  },
+
+  resumeControl: async () => {
+    await window.chute?.resumeControl();
+  },
+
+  takeControl: async () => {
+    await window.chute?.takeControl();
+  },
+
+  setBackgroundWork: async (allowed) => {
+    await window.chute?.setBackgroundWork(allowed);
   },
 
   answerQuestion: async (questionId, answer, spoken) => {
@@ -1759,6 +1782,9 @@ export const useChuteStore = create<ChuteUIState>((set, get) => ({
       lastFailoverUsed: event.failoverUsed ?? state.lastFailoverUsed,
       pendingQuestion:
         'pendingQuestion' in event ? (event.pendingQuestion ?? null) : state.pendingQuestion,
+      control:
+        event.control ??
+        (event.status === 'idle' || event.status === 'interrupted' || event.status === 'error' ? undefined : state.control),
       settings:
         event.mode !== state.settings.activeMode
           ? { ...state.settings, activeMode: event.mode }
