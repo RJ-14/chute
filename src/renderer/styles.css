@@ -37,6 +37,9 @@
 .chute-aura[data-visible='true'] {
   opacity: 1;
 }
+.chute-aura[data-indicator='subtle'][data-control='controlling'] {
+  box-shadow: inset 0 0 0 1px rgb(126 162 255 / 0.35);
+}
 .chute-aura[data-control='warned'] {
   box-shadow:
     inset 0 0 0 3px rgb(251 191 36 / 0.9),

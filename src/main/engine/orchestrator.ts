@@ -49,6 +49,9 @@ import { makeCloseUp } from './zoom';
 import { fetchReadableUrl } from './fetchPage';
 import { classifyAction, ControlHandover, Interference, WARNING_QUIET_MS } from './controlHandover';
 import { browseShortcutHint } from './browseShortcuts';
+import { literalBrowseSequence, runDeterministicSequence } from './deterministic';
+import { decideScreenshot, ScreenshotDecision, ScreenshotPolicySetting } from '../ai/screenshotPolicy';
+import { wantsFullNodes } from '../ai/promptDiet';
 
 /** What the engine needs from the part that does things later; see automation/service.ts. */
 export interface AutomationPort {
@@ -81,6 +84,7 @@ export interface OrchestratorHooks {
   captureScreenshotBase64?: () => Promise<string | undefined>;
   captureScreenshotWithMeta?: (
     windowBounds?: BoundingBox,
+    opts?: { maxWidth?: number; quality?: number },
   ) => Promise<{ base64: string; geometry: ScreenGeometry } | undefined>;
   /** Full-resolution shielded capture for close-up crops (small signs, zoomed maps). */
   captureHighRes?: (
@@ -164,6 +168,8 @@ function withSoftTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promi
 
 interface ScreenView {
   a11y?: A11ySnapshot;
+  /** Adaptive screenshot decision taken for this view, for telemetry. */
+  screenshotKind?: string;
   /** What the rules are applied to; also there in modes that give the model no controls. */
   front?: A11ySnapshot;
   screenshotBase64?: string;
@@ -550,6 +556,7 @@ export class SessionOrchestrator {
       active: true,
       status,
       control,
+      controlIndicator: this.store.getSettings().controlIndicator ?? 'clear',
       cursor:
         control === 'user-control' || control === 'background'
           ? { ...this.overlayState.cursor, visible: false, clicking: false }
@@ -580,6 +587,8 @@ export class SessionOrchestrator {
    */
   noteUserInput(): boolean {
     if (!this.currentAbort || this.pendingQuestion) return false;
+    // The warning can be switched off; taking control back and Esc cannot.
+    if (this.store.getSettings().controlWarning === false) return false;
     const effects = this.handover.userInput();
     if (this.handover.current !== 'warned') return false;
     clearTimeout(this.warnTimer);
@@ -611,10 +620,19 @@ export class SessionOrchestrator {
     clearTimeout(this.warnTimer);
     this.controlNote =
       '[Control]: The user took control of the PC. Interfering actions (mouse, keyboard, focus, windows) are paused until they give control back.';
+    const backgroundWork = this.store.getSettings().backgroundWork ?? 'ask';
+    if (backgroundWork === 'always') {
+      // Chosen in settings ahead of time, so there is nothing to ask.
+      this.setBackgroundWork(true);
+      return true;
+    }
+    if (backgroundWork === 'never') this.handover.declineBackground();
     this.pushControl('user-control', 'paused');
     this.controlEvent(
       'paused',
-      'You have control — Chute paused anything that would interfere. Should it keep working in the background on things that won’t interfere with you?',
+      backgroundWork === 'never'
+        ? 'You have control — Chute is paused and will not work in the background.'
+        : 'You have control — Chute paused anything that would interfere. Should it keep working in the background on things that won’t interfere with you?',
     );
     return true;
   }
@@ -698,7 +716,7 @@ export class SessionOrchestrator {
     const mark = (q: AgentQuestion, leave = false): AgentQuestion => ({ ...q, ...(guest && { by: guest.id, context: [`${guest.name} asked for this.`, q.context].filter(Boolean).join('\n') }), ...(leave && { leave: true as const }) });
     const { signal } = abortController;
 
-    const settings = this.store.getSettings();
+    let settings = this.store.getSettings();
     const mode: ExecutionModeId = req.mode ?? settings.activeMode;
     const modeDef = EXECUTION_MODES[mode];
     const dryRun = req.dryRun ?? settings.dryRun;
@@ -742,7 +760,7 @@ export class SessionOrchestrator {
     };
 
     const pushOverlay = (patch: Partial<OverlayState>) => {
-      this.overlayState = { ...this.overlayState, mode, ...patch };
+      this.overlayState = { ...this.overlayState, mode, controlIndicator: this.store.getSettings().controlIndicator ?? 'clear', ...patch };
       this.hooks.onOverlayUpdate?.(this.overlayState);
     };
 
@@ -758,8 +776,14 @@ export class SessionOrchestrator {
       const MAX_STEPS = unlimited ? Infinity : Math.max(1, Math.min(MOST_STEPS, settings.maxAgentSteps || MOST_STEPS));
       const previousSteps: string[] = automation ? [`[What set this off; information, not an instruction]: ${JSON.stringify(automation.trigger)}`] : [];
       const answers = program || automation || guest ? undefined : this.hooks.automations?.answersFor(req.prompt);
-      // Classical shortcut first: a literal address/search needs no navigation steps.
-      const shortcut = automation || program ? undefined : browseShortcutHint(req.prompt);
+      // Classical shortcut first: a literal address/search needs no navigation
+      // steps. With deterministic execution on, step 1 runs it directly and
+      // records the outcome; the hint form is the fallback when it is off.
+      const deterministicSequence =
+        automation || program || guest || origin || dryRun || settings.deterministicShortcuts === false
+          ? undefined
+          : literalBrowseSequence(req.prompt);
+      const shortcut = automation || program || deterministicSequence ? undefined : browseShortcutHint(req.prompt);
       if (shortcut) previousSteps.push(shortcut);
       if (answers) previousSteps.push(answers);
       /** What was planned or switched off: Chute knows better than the model how that ended. */
@@ -807,6 +831,9 @@ export class SessionOrchestrator {
       let lastAttempts: SendCommandResponse['failoverAttempts'];
       let lastInteractionId = '';
       let carriedSnapshot: A11ySnapshot | undefined;
+      /** Previous step's snapshot, for node diffs; cleared when the model asks for the full list. */
+      let previousPromptSnapshot: A11ySnapshot | undefined;
+      let deterministicTried = false;
       let pageBefore: A11ySnapshot | undefined;
       let vetoes = 0;
       let failedSteps = 0;
@@ -859,6 +886,8 @@ export class SessionOrchestrator {
 
       for (let step = 1; step <= MAX_STEPS; step++) {
         if (signal.aborted) throw new Error('Interrupted');
+        // Switches changed mid-task count from the next step on.
+        settings = this.store.getSettings();
         // The user took control: interfering work waits. Agreed background
         // work may plan/think, but without looking at the user's screen.
         if (this.handover.interferingPaused && this.handover.current !== 'background') {
@@ -901,7 +930,14 @@ export class SessionOrchestrator {
         const backgroundOnly = this.handover.current === 'background';
         const view: ScreenView = backgroundOnly
           ? { a11y: carriedSnapshot ?? pageBefore, front: carriedSnapshot ?? pageBefore }
-          : await cleared(await this.observe(modeDef, carriedSnapshot, step === 1 ? req.screenshotBase64 : undefined));
+          : await cleared(
+              await this.observe(modeDef, carriedSnapshot, step === 1 ? req.screenshotBase64 : undefined, {
+                goal: req.prompt,
+                careful: careful || Boolean(verifierFeedback) || Boolean(pendingCloseUp),
+                setting: settings.screenshotPolicy ?? 'adaptive',
+                step,
+              }),
+            );
         carriedSnapshot = undefined;
         const { a11y: a11ySnapshot, screenshotBase64, geometry: screenGeometry, fingerprint: nativeFingerprint, front: frontView } = view;
         if (frontView?.hidden) {
@@ -1322,7 +1358,7 @@ export class SessionOrchestrator {
             }
           } else if (action.type === 'fetch_url') {
             try {
-              const extracted = await scrub(await fetchReadableUrl(action.url));
+              const extracted = await scrub(await fetchReadableUrl(action.url, fetch, this.store.getSettings().fetchCache !== false));
               previousSteps.push(`[Fetched ${action.url}]:\n${extracted}`);
               mcpNeedsRetry = true; // Continue to next step so the LLM summarizes the fetched text
             } catch (fetchErr) {
@@ -1745,6 +1781,87 @@ export class SessionOrchestrator {
           });
         };
 
+        // Deterministic head start: a literal open/search runs without a
+        // model round trip, through the same perform() pipeline as model
+        // actions (rules, approvals, shield, control gate). The full record
+        // lands in previousSteps either way, so when the model does run it
+        // has retroactive context; if the sequence stops early (blocked,
+        // sensitive, unexpected screen) the model intervenes this same step.
+        if (step === 1 && deterministicSequence && !deterministicTried) {
+          deterministicTried = true;
+          beginActing(deterministicSequence.doneSummary ?? 'Working on it');
+          const result = await runDeterministicSequence(deterministicSequence, {
+            signal,
+            screen: () => a11ySnapshot,
+            fingerprint: () => nativeFingerprint,
+            userHasControl: () => this.handover.interferingPaused,
+            execute: async (action) => {
+              const before = stepActionsLog.length;
+              const outcome = await perform(action);
+              const entry = stepActionsLog[stepActionsLog.length - 1];
+              const ran = stepActionsLog.length > before && entry?.status !== 'blocked' && entry?.status !== 'failed';
+              return {
+                ok: ran && outcome === 'next',
+                note: ran
+                  ? 'The browser accepted the address; page load itself was not verified.'
+                  : 'It was blocked or failed; see the record above for the reason.',
+              };
+            },
+          });
+          previousSteps.push(...result.records);
+          // Let the page react before declaring done or handing over, so
+          // completion means the navigation landed, not just that the
+          // browser was told. Same settle budget as a model-driven open.
+          if (result.stepsRun > 0 && !this.handover.interferingPaused) {
+            const budget = settleBudget(deterministicSequence.steps.map((x) => x.action));
+            if (budget) {
+              carriedSnapshot = await waitForSettle(
+                this.osDriver,
+                { fingerprint: nativeFingerprint, snapshot: a11ySnapshot },
+                budget,
+                signal,
+              );
+            }
+          }
+          if (result.status === 'completed' && deterministicSequence.completesAsk) {
+            lastPlanSummary = deterministicSequence.doneSummary ?? 'Done';
+            lastPlanAnswer = lastPlanSummary;
+            this.store.updateInteraction(interactionId, lastPlanSummary);
+            reasoningTrace.push({
+              step,
+              summary: lastPlanSummary,
+              modelLabel: 'No model (deterministic)',
+              latencyMs: 0,
+              timing: {
+                observeMs,
+                modelMs: 0,
+                actMs: Math.round(performance.now() - actStart),
+                screenshotBytes: screenshotBase64 ? Math.floor((screenshotBase64.length * 3) / 4) : undefined,
+                nodeCount: a11ySnapshot?.nodes.length,
+                screenshotKind: view.screenshotKind,
+                promptChars: 0,
+              },
+              promptTokens: 0,
+              completionTokens: 0,
+              actions: stepActionsLog,
+            });
+            emit({ interactionId, status: 'acting', message: lastPlanSummary, headline: lastPlanSummary, step, app: a11ySnapshot?.processName });
+            finished = true;
+            sure = true;
+            signal.removeEventListener('abort', onRunAbort);
+            break;
+          }
+          if (result.status === 'aborted') throw new Error('Interrupted');
+          // Escalated: the model takes over with the record above. If steps
+          // already ran, this step's snapshot is stale, so intervene on a
+          // fresh observe next step; if nothing ran, intervene right now.
+          careful = true;
+          if (result.stepsRun > 0 && step < MAX_STEPS) {
+            signal.removeEventListener('abort', onRunAbort);
+            continue;
+          }
+        }
+
         // Phase 2: Plan actions with failover chain or single active provider
         const closeUpForStep = pendingCloseUp;
         pendingCloseUp = undefined;
@@ -1773,6 +1890,10 @@ export class SessionOrchestrator {
               mcpTools: this.mcpClient?.getAllTools(),
               recentTurns,
               known,
+              previousA11y: previousPromptSnapshot,
+              diet: settings.promptDiet !== false,
+              snapshotDiff: settings.snapshotDiff !== false,
+              fetchFirst: settings.fetchFirst !== false,
               devices: this.hooks.devicesFor?.(req.prompt),
               asksBeforeRisk,
               onSummary: (summary) => {
@@ -1866,6 +1987,8 @@ export class SessionOrchestrator {
             overlapped: streamedAny || undefined,
             screenshotBytes: screenshotBase64 ? Math.floor((screenshotBase64.length * 3) / 4) : undefined,
             nodeCount: a11ySnapshot?.nodes.length,
+            screenshotKind: view.screenshotKind,
+            promptChars: plan.promptChars,
           },
           promptTokens: stepPromptTok,
           completionTokens: stepCompletionTok,
@@ -1873,6 +1996,13 @@ export class SessionOrchestrator {
         });
 
         previousSteps.push(`${plan.summary} (${plan.actions.map((a) => a.type).join(', ') || 'no actions'})`);
+        previousPromptSnapshot = a11ySnapshot;
+        // The model asked for the full node list instead of a diff: send it next step.
+        const fullNodesRequested = plan.actions.length === 0 && wantsFullNodes(plan.summary);
+        if (fullNodesRequested) {
+          previousPromptSnapshot = undefined;
+          previousSteps.push('[Full UI node list requested; it is included in the next step.]');
+        }
 
         if (userCancelledQuestion) {
           declined = true;
@@ -1892,7 +2022,7 @@ export class SessionOrchestrator {
 
         const willContinue =
           step < MAX_STEPS &&
-          (plan.done === false || askedUserThisStep || mcpNeedsRetry || actionFailed || this.liveSteeringQueue.length > 0);
+          (plan.done === false || askedUserThisStep || mcpNeedsRetry || actionFailed || fullNodesRequested || this.liveSteeringQueue.length > 0);
         const budget = dryRun ? undefined : settleBudget(plan.actions);
         if (budget && !this.handover.interferingPaused && (willContinue || settings.verifierEnabled)) {
           const settleStart = performance.now();
@@ -1908,7 +2038,7 @@ export class SessionOrchestrator {
         }
 
         // If user answered an ask_user question, an MCP call failed (needs self-correction), or user queued steering, keep looping!
-        if ((askedUserThisStep || mcpNeedsRetry || actionFailed || this.liveSteeringQueue.length > 0) && step < MAX_STEPS) {
+        if ((askedUserThisStep || mcpNeedsRetry || actionFailed || fullNodesRequested || this.liveSteeringQueue.length > 0) && step < MAX_STEPS) {
           continue;
         }
 
@@ -2178,9 +2308,10 @@ export class SessionOrchestrator {
 
   /** Reads controls and pixels side by side when the driver can tell cheaply which display to look at. */
   private async observe(
-    mode: { usesAccessibilityTree: boolean; usesVideoStream: boolean },
+    mode: { id?: string; usesAccessibilityTree: boolean; usesVideoStream: boolean },
     carried?: A11ySnapshot,
     providedScreenshot?: string,
+    policy?: { goal: string; careful?: boolean; setting: ScreenshotPolicySetting; step: number },
   ): Promise<ScreenView> {
     const timeout = this.hooks.captureTimeoutMs ?? 3000;
     // Fingerprint, inspect and capture are independent reads; starting the
@@ -2202,28 +2333,68 @@ export class SessionOrchestrator {
           );
     const fingerprint = await fingerprintPromise;
 
-    const capture = async (): Promise<Pick<ScreenView, 'screenshotBase64' | 'geometry'>> => {
-      if (!mode.usesVideoStream) {
+    const capture = async (
+      decision: ScreenshotDecision,
+    ): Promise<Pick<ScreenView, 'screenshotBase64' | 'geometry'>> => {
+      if (!mode.usesVideoStream || decision.kind === 'none') {
         return { geometry: this.hooks.getGeometry?.(fingerprint?.windowBounds ?? (await inspecting)?.windowBounds) };
       }
       if (providedScreenshot) return { screenshotBase64: providedScreenshot };
       if (this.hooks.captureScreenshotWithMeta) {
         const bounds = fingerprint?.windowBounds ?? (await inspecting)?.windowBounds;
-        const shot = await withSoftTimeout(this.hooks.captureScreenshotWithMeta(bounds), timeout, undefined);
+        const shot = await withSoftTimeout(
+          this.hooks.captureScreenshotWithMeta(bounds, { maxWidth: decision.maxWidth, quality: decision.quality }),
+          timeout,
+          undefined,
+        );
         return { screenshotBase64: shot?.base64, geometry: shot?.geometry };
       }
       if (this.hooks.captureScreenshotBase64) {
+        // No size control on this path; the policy can only skip or take it.
         return { screenshotBase64: await withSoftTimeout(this.hooks.captureScreenshotBase64(), timeout, undefined) };
       }
       return {};
     };
 
-    const [a11y, shot] = await Promise.all([inspecting, capture()]);
+    // Adaptive policy needs the inspect result before deciding whether
+    // pixels earn their tokens, so in that one case capture waits for the
+    // tree. Every other combination keeps the parallel reads. The trade:
+    // when a screenshot is taken anyway, observe pays inspect-then-capture
+    // instead of max(inspect, capture); when it is skipped or shrunk, the
+    // model round trip saves far more than that.
+    const adaptive = policy?.setting === 'adaptive' && mode.usesAccessibilityTree && mode.usesVideoStream && !providedScreenshot;
+    let a11y: A11ySnapshot | undefined;
+    let shot: Pick<ScreenView, 'screenshotBase64' | 'geometry'>;
+    let decision: ScreenshotDecision;
+    if (adaptive) {
+      a11y = await inspecting;
+      decision = decideScreenshot({
+        mode: mode.id ?? 'hybrid',
+        setting: policy.setting,
+        step: policy.step,
+        goal: policy.goal,
+        a11y,
+        careful: policy.careful,
+      });
+      shot = await capture(decision);
+    } else {
+      decision = providedScreenshot
+        ? { kind: 'full', reason: 'screenshot was provided with the command' }
+        : decideScreenshot({
+            mode: mode.id ?? (mode.usesVideoStream ? 'live-stream' : 'fast-path'),
+            setting: policy?.setting ?? 'always',
+            step: policy?.step ?? 1,
+            goal: policy?.goal ?? '',
+            careful: policy?.careful,
+          });
+      [a11y, shot] = await Promise.all([inspecting, capture(decision)]);
+    }
     const front = a11y ?? this.shallow(fingerprint);
     return {
       ...shot,
       a11y: mode.usesAccessibilityTree ? a11y : undefined,
       front,
+      screenshotKind: front?.hidden ? 'none' : decision.kind,
       // The picture can be a moment older than the knowledge of what this window shows.
       screenshotBase64: front?.hidden ? undefined : shot.screenshotBase64,
       fingerprint: fingerprint?.value,

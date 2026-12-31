@@ -6,6 +6,7 @@ import { resolveNativeAsset } from './nativeAssets';
 import { failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
 import { toOpenableUrl } from '../security/urls';
 import { NativeWorkerClient } from './workerClient';
+import { ParallelWorkerClient, WorkerLike } from './workerPool';
 
 export const isWayland = (env: NodeJS.ProcessEnv = process.env): boolean => env.XDG_SESSION_TYPE === 'wayland' || (Boolean(env.WAYLAND_DISPLAY) && env.XDG_SESSION_TYPE !== 'x11');
 
@@ -57,11 +58,14 @@ export class LinuxDriver implements OSDriver {
   readonly identify?: () => Promise<FocusIdentity | null>;
 
   constructor(
-    private readonly worker = new NativeWorkerClient('Linux', () => ({
-      command: 'python3',
-      args: ['-u', resolveNativeAsset('linux/helper.py')],
-      env: { ...process.env, CHUTE_OWN_PIDS: String(process.pid) },
-    })),
+    private readonly worker: WorkerLike = new ParallelWorkerClient(
+      () =>
+        new NativeWorkerClient('Linux', () => ({
+          command: 'python3',
+          args: ['-u', resolveNativeAsset('linux/helper.py')],
+          env: { ...process.env, CHUTE_OWN_PIDS: String(process.pid) },
+        })),
+    ),
     private readonly run: RunTool = runTool,
     env: NodeJS.ProcessEnv = process.env,
   ) {
@@ -84,6 +88,10 @@ export class LinuxDriver implements OSDriver {
 
   async warmUp(): Promise<void> {
     await this.worker.ensure();
+  }
+
+  setReadWorkers(count: number): void {
+    this.worker.setReadWorkers?.(count);
   }
 
   async permissions(): Promise<OSPermissions> {

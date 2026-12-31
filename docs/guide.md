@@ -259,6 +259,14 @@ The first column is the name in the code (`AppSettings` in `src/shared/types.ts`
 
 ### Safety and how it works
 
+The browsing and control switches each stand on their own, with the new
+behaviour as the default. "Restore defaults" sets them all to the
+recommended values; "Classic behaviour" sets them all to how it worked
+before, and each can still be changed separately afterwards. A value
+already saved is never overwritten by an update. Changes count from the
+next step of a task (literal asks from the next task). Esc and approvals
+cannot be switched off.
+
 | Setting | On screen | At the start | What changes when you change it |
 |---|---|---|---|
 | `dryRun` | clicks and types for you / only shows what it would do | only shows | Real clicks, or a rehearsal. The first thing to look at when "nothing happens" |
@@ -268,6 +276,16 @@ The first column is the name in the code (`AppSettings` in `src/shared/types.ts`
 | `verifierProvider` | with (model) | picks one itself | A strong model here catches more mistakes; it has to be able to see pictures |
 | `maxAgentSteps` | It stops after (6 to 20) steps / goes on without a limit | 12 | More: longer tasks can finish, and one that goes wrong goes on longer and costs more. *No limit* (`0`) opens after ticking three boxes, and counts only for your own tasks; automations, other programs and other people stay at 20 |
 | `learnTasks` | remembers / forgets the steps | remembers | Without it every task starts from nothing. What was learned before is kept but not used |
+| `deterministicShortcuts` | Browsing and control: runs at once / goes to the model first | runs at once | Literal asks like "open example.com" or "search X on youtube" run at once without a model round trip. Rules and approvals still apply, and anything sensitive still goes through the model. Off sends every ask to the model, as before. Counts from the next task |
+| `screenshotPolicy` | Browsing and control: pictures sent only when they help / every step / never | only when they help | In the mixed mode, adaptive skips or shrinks the screenshot when the control list is rich, and sends a full one when it is sparse or a step failed. `always` is how it worked before; `never` sends none |
+| `promptDiet` | Browsing and control: only what fits the task / everything | only what fits | Sends only the memories, skills and tools that fit the task, and shorter history. Off sends everything, as before, at higher cost per step |
+| `snapshotDiff` | Browsing and control: only says what changed / sent in full | only what changed | The list of controls names only what changed since the last step; the model can ask for the full list. Off sends the full list every step, as before |
+| `fetchFirst` | Browsing and control: read directly / opened and scrolled | read directly | Public information is read without opening the page, and search/deep links are opened directly. Off opens pages and reads them there, as before |
+| `fetchCache` | Browsing and control: remembered briefly / fetched again | remembered | A page read moments ago is reused for five minutes. Off fetches every read again, as before. Permission checks run either way |
+| `readWorkers` | Browsing and control: two looks at once / one look at a time | two | Read-only native helpers (inspect, fingerprint, capture) run in parallel; clicks and typing stay serial and in order. `1` is the older serial way. Applies at once |
+| `controlIndicator` | Browsing and control: shown clearly / faint border | clearly | A border and "Chute is controlling this PC" label while Chute has the mouse and keyboard. `subtle` is quieter, like before; warnings and "you have control" still show clearly |
+| `controlWarning` | Browsing and control: says "I'm working" / says nothing | says it | Touching the mouse or keyboard while Chute controls the PC shows "I'm working — leave me alone, or take back control"; Chute keeps working and only the button pauses it. Off hides the warning; the button and Esc always stay |
+| `backgroundWork` | Browsing and control: asked about first / just goes on / stops too | asked | After taking control back, non-interfering work (thinking, fetching, reading) is asked about, always allowed, or never done. `never` is how it worked before. Interfering work always waits for control back |
 | `autoFailover` | Try the next model when one fails | on | Off: a task stops when your first model fails, so nothing goes to another service |
 
 ### How it looks

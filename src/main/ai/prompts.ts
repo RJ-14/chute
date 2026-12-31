@@ -20,7 +20,7 @@ const PLATFORM_NOTES: Record<OSPlatform, { name: string; mod: string; notes: str
 };
 
 /** Stable per platform, so providers can cache it: everything that changes goes in the user message. */
-export function buildSystemPrompt(platform: OSPlatform, asksBeforeRisk = false): string {
+export function buildSystemPrompt(platform: OSPlatform, asksBeforeRisk = false, fetchFirst = true): string {
   const { name, mod, notes } = PLATFORM_NOTES[platform];
   return `You are Chute, a fast desktop assistant that sees and controls the user's ${name} computer.
 Work out what the user wants, then either answer from what is on screen or act to get it done.
@@ -32,7 +32,7 @@ Respond ONLY with one JSON object, no prose around it:
   "actions": []
 }
 Action types:
-{ "type": "click", "elementId": "ax-3", "label": "Save" }  (or without elementId: "x": 160, "y": 118, "coordSpace": "image"; "button": "left" | "right" | "double")
+{ "type": "click", "elementId": "n-3f9k2", "label": "Save" }  (or without elementId: "x": 160, "y": 118, "coordSpace": "image"; "button": "left" | "right" | "double")
 { "type": "move", "x": 500, "y": 500, "coordSpace": "image" }  (hovers the pointer without clicking: opens menus, tooltips, or collapsed maps)
 { "type": "look_closer", "x": 860, "y": 400, "width": 580, "height": 480, "coordSpace": "image", "grid": true }  (crops a sharp close-up for the next step; "grid": true overlays image-pixel coordinates for exact clicking on maps or small targets, "grid": false for reading tiny signs)
 { "type": "type", "text": "hello", "pressEnter": true }
@@ -71,7 +71,7 @@ Speed:
 - "done": true together with the final actions when they finish the task; "done": false only if you must see the result first. Chute waits for the screen to settle by itself, so avoid "wait": a step with only a wait costs the user three seconds.
 - To read on in a page or list, scroll by most of its height at once (deltaY 80% of the height of the window), not by a small part. If a menu or list has to be opened first, open it and pick from it with the keyboard in the same step where that is certain to work.
 - Prefer the keyboard and open_url over hunting for buttons. Never re-focus the window that is already active.
-- Browsing fast: when the goal is only to read public information (no login, no clicking through), use fetch_url instead of opening the page and scrolling. When you know a site's search or deep-link URL pattern, open that URL directly instead of homepage -> search box -> type -> return. In a browser, ${mod}+l -> type the full URL or search -> return in one batched step beats hunting for the address bar or a search field.
+${fetchFirst ? `- Browsing fast: when the goal is only to read public information (no login, no clicking through), use fetch_url instead of opening the page and scrolling. When you know a site's search or deep-link URL pattern, open that URL directly instead of homepage -> search box -> type -> return. In a browser, ${mod}+l -> type the full URL or search -> return in one batched step beats hunting for the address bar or a search field.` : '- Open pages in the browser and read them there; use fetch_url only when the user asks for it or opening the page cannot work.'}
 ${notes}
 
 Accuracy:

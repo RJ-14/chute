@@ -15,6 +15,31 @@ export interface RawSnapshot {
   openWindows?: OpenWindowInfo[];
 }
 
+/**
+ * Stable node ids. The native helpers number nodes by position ("ax-3"),
+ * so inserting one control renumbers everything after it and an id from
+ * the previous step silently points at a different control. Deriving the
+ * id from role + name + approximate position keeps it the same across
+ * snapshots while the control stays put, which is what makes snapshot
+ * diffing safe: an unchanged node can be referred to by the id the model
+ * already saw. Identical twins get an occurrence suffix, stable as long
+ * as their relative order is.
+ */
+export function stableNodeIds(nodes: A11yNode[]): A11yNode[] {
+  const seen = new Map<string, number>();
+  return nodes.map((node) => {
+    const cx = Math.round((node.bounds.x + node.bounds.width / 2) / 16);
+    const cy = Math.round((node.bounds.y + node.bounds.height / 2) / 16);
+    const key = `${node.role}|${node.name}|${cx},${cy}`;
+    let hash = 5381;
+    for (let i = 0; i < key.length; i++) hash = ((hash << 5) + hash + key.charCodeAt(i)) >>> 0;
+    const base = `n-${hash.toString(36)}`;
+    const occurrence = (seen.get(base) ?? 0) + 1;
+    seen.set(base, occurrence);
+    return { ...node, id: occurrence === 1 ? base : `${base}-${occurrence}` };
+  });
+}
+
 export function toSnapshot(platform: OSPlatform, data: RawSnapshot | undefined, startedAt: number): A11ySnapshot {
   return {
     platform,
@@ -27,7 +52,7 @@ export function toSnapshot(platform: OSPlatform, data: RawSnapshot | undefined, 
     accessibilityDenied: data?.trusted === false || undefined,
     capturedAt: Date.now(),
     captureDurationMs: Math.max(1, Math.round(performance.now() - startedAt)),
-    nodes: Array.isArray(data?.nodes) ? data.nodes : [],
+    nodes: Array.isArray(data?.nodes) ? stableNodeIds(data.nodes) : [],
     openWindows: Array.isArray(data?.openWindows) ? data.openWindows : [],
   };
 }
@@ -43,7 +68,7 @@ export function failedSnapshot(platform: OSPlatform, err: unknown, startedAt: nu
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Maps an action to the worker protocol. macOS and Windows share it, so they cannot drift apart. */
-export async function executeViaWorker(worker: NativeWorkerClient, action: ComputerAction): Promise<void> {
+export async function executeViaWorker(worker: Pick<NativeWorkerClient, 'send'>, action: ComputerAction): Promise<void> {
   switch (action.type) {
     case 'move':
       await worker.send({ op: 'move', x: action.x, y: action.y });

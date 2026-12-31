@@ -458,7 +458,7 @@ export interface ReasoningStepRecord {
   actions: Array<{ type: string; status: string; durationMs: number; label?: string; error?: string }>;
   verifierNote?: string;
   /** Where the time of this step went. */
-  timing?: { observeMs: number; modelMs: number; firstTokenMs?: number; actMs: number; settleMs?: number; /** Actions ran while the model was still answering, so modelMs and actMs overlap. */ overlapped?: boolean; /** Size of what the model was shown this step, for speed work. */ screenshotBytes?: number; nodeCount?: number };
+  timing?: { observeMs: number; modelMs: number; firstTokenMs?: number; actMs: number; settleMs?: number; /** Actions ran while the model was still answering, so modelMs and actMs overlap. */ overlapped?: boolean; /** Size of what the model was shown this step, for speed work. */ screenshotBytes?: number; nodeCount?: number; /** Adaptive screenshot decision for this step: none/small/full. */ screenshotKind?: string; /** Characters of prompt context sent this step, for diet comparisons. */ promptChars?: number };
 }
 
 export interface RunTelemetryRecord {
@@ -646,6 +646,8 @@ export interface OverlayState {
    * or the user in control while Chute does agreed background work only.
    */
   control?: 'controlling' | 'warned' | 'user-control' | 'background';
+  /** How prominent the controlling border/pill is; warnings stay clear either way. */
+  controlIndicator?: 'clear' | 'subtle';
 }
 
 export type ProviderApiProtocol = 'chat-completions' | 'messages' | 'responses' | 'gemini';
@@ -764,6 +766,26 @@ export interface AppSettings extends MicSettings {
   level: SavedLevel;
   /** Remember the steps of tasks that worked, and use them again. */
   learnTasks: boolean;
+  /** Hybrid mode screenshots: adaptive (skip/shrink when the node list is rich), always, or never. */
+  screenshotPolicy: 'adaptive' | 'always' | 'never';
+  /** Run literal open/search asks without a model round trip (rules/approvals still apply). */
+  deterministicShortcuts: boolean;
+  /** Send only relevant memories/skills/tools, compressed history and node diffs. */
+  promptDiet: boolean;
+  /** Send only the controls that changed since the last step. Off: the full list every step. */
+  snapshotDiff: boolean;
+  /** Reuse a page read moments ago instead of fetching it again. */
+  fetchCache: boolean;
+  /** Prefer reading public pages directly over opening and scrolling them. */
+  fetchFirst: boolean;
+  /** Warn "I'm working" when the user touches mouse/keyboard while Chute controls the PC. */
+  controlWarning: boolean;
+  /** After the user takes control: ask about background work, always do it, or never. */
+  backgroundWork: 'ask' | 'always' | 'never';
+  /** How clearly the screen shows that Chute is controlling the PC. */
+  controlIndicator: 'clear' | 'subtle';
+  /** Native helper processes that only look at the screen, in parallel. 1 is the older serial way. */
+  readWorkers: number;
   /** The first-run check of permissions, microphone and model has been completed or skipped. */
   setupDone: boolean;
   /** new: show the tour; news: one line on what changed; done: neither. */

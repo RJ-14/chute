@@ -61,8 +61,9 @@ export const OverlayApp: React.FC = () => {
         className="chute-aura"
         data-visible={working && (state.control === 'controlling' || state.control === 'warned')}
         data-control={state.control}
+        data-indicator={state.controlIndicator ?? 'clear'}
       />
-      {working && state.control === 'controlling' && (
+      {working && state.control === 'controlling' && state.controlIndicator !== 'subtle' && (
         <div aria-live="polite" className="fixed top-3 left-1/2 -translate-x-1/2 rounded-full bg-slate-950/90 px-4 py-1.5 text-sm font-medium text-slate-50 shadow-[0_4px_16px_rgb(10_15_25/0.45)]">
           Chute is controlling this PC · Esc stops
         </div>

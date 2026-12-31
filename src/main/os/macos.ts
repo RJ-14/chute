@@ -3,16 +3,20 @@ import { NativeCapture, NativeCaptureRequest, FocusIdentity, OSDriver, OSPermiss
 import { resolveNativeAsset } from './nativeAssets';
 import { executeViaWorker, failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
 import { NativeWorkerClient } from './workerClient';
+import { ParallelWorkerClient, WorkerLike } from './workerPool';
 
 /** Talks to native/macos/main.swift: Accessibility API, CGEvent and ScreenCaptureKit in one warm process. */
 export class MacOSDriver implements OSDriver {
   readonly platform = 'darwin' as const;
 
   constructor(
-    private readonly worker = new NativeWorkerClient('macOS', () => ({
-      command: resolveNativeAsset('bin/chute-mac-helper'),
-      args: [],
-    })),
+    private readonly worker: WorkerLike = new ParallelWorkerClient(
+      () =>
+        new NativeWorkerClient('macOS', () => ({
+          command: resolveNativeAsset('bin/chute-mac-helper'),
+          args: [],
+        })),
+    ),
   ) {}
 
   getCapabilities(): OSCapabilities {
@@ -28,6 +32,10 @@ export class MacOSDriver implements OSDriver {
 
   async warmUp(): Promise<void> {
     await this.worker.ensure();
+  }
+
+  setReadWorkers(count: number): void {
+    this.worker.setReadWorkers?.(count);
   }
 
   async permissions(): Promise<OSPermissions> {

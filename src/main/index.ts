@@ -185,7 +185,7 @@ function displayFor(bounds?: BoundingBox): Electron.Display {
   return screen.getDisplayMatching(bounds);
 }
 
-function geometryOf(display: Electron.Display): ScreenGeometry {
+function geometryOf(display: Electron.Display, maxWidth?: number): ScreenGeometry {
   return computeCaptureGeometry(
     {
       bounds: display.bounds,
@@ -193,6 +193,7 @@ function geometryOf(display: Electron.Display): ScreenGeometry {
       physicalBounds: process.platform === 'win32' ? screen.dipToScreenRect(null, display.bounds) : undefined,
     },
     osDriver.platform,
+    maxWidth,
   );
 }
 
@@ -207,13 +208,17 @@ function moveOverlayTo(display: Electron.Display): void {
 type Shot = { base64: string; geometry: ScreenGeometry };
 
 /** The only way to a screenshot: what the user's rules hide is painted black before anything else sees it. */
-async function captureScreen(windowBounds?: BoundingBox, highRes = false): Promise<Shot | undefined> {
+async function captureScreen(
+  windowBounds?: BoundingBox,
+  highRes = false,
+  opts?: { maxWidth?: number; quality?: number },
+): Promise<Shot | undefined> {
   // Linux cannot leave one window out.
   if (vaultOnScreen && process.platform === 'linux') return undefined;
   // The before/after union covers windows that move or close mid-capture;
   // running the first check alongside the capture keeps that coverage
   // without putting a window-list round trip in front of every screenshot.
-  const [before, shot] = await Promise.all([shield.areas(), takeShot(windowBounds, highRes)]);
+  const [before, shot] = await Promise.all([shield.areas(), takeShot(windowBounds, highRes, opts)]);
   if (!before || !shot) return undefined;
   // A window can move or open while the picture is taken.
   const after = shot && (await shield.areas());
@@ -224,12 +229,16 @@ async function captureScreen(windowBounds?: BoundingBox, highRes = false): Promi
   const bitmap = nativeImage.createFromBuffer(Buffer.from(shot.base64, 'base64')).toBitmap();
   if (bitmap.length !== width * height * 4) return undefined;
   blackOut(bitmap, width, height, areas);
-  return { ...shot, base64: nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(highRes ? 85 : 70).toString('base64') };
+  return { ...shot, base64: nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(highRes ? 85 : (opts?.quality ?? 70)).toString('base64') };
 }
 
-async function takeShot(windowBounds?: BoundingBox, highRes = false): Promise<Shot | undefined> {
+async function takeShot(
+  windowBounds?: BoundingBox,
+  highRes = false,
+  opts?: { maxWidth?: number; quality?: number },
+): Promise<Shot | undefined> {
   const display = displayFor(windowBounds);
-  const geometry = geometryOf(display);
+  const geometry = geometryOf(display, opts?.maxWidth);
   let size = { width: geometry.imageWidth, height: geometry.imageHeight };
   if (highRes) {
     const scale = display.scaleFactor || 1;
@@ -238,7 +247,7 @@ async function takeShot(windowBounds?: BoundingBox, highRes = false): Promise<Sh
     const ratio = Math.min(1, 3200 / Math.max(1, nativeW));
     size = { width: Math.round(nativeW * ratio), height: Math.round(nativeH * ratio) };
   }
-  const quality = highRes ? 85 : 70;
+  const quality = highRes ? 85 : (opts?.quality ?? 70);
   moveOverlayTo(display);
   if (osDriver.capture) {
     try {
@@ -791,6 +800,7 @@ function registerIpcHandlers(): void {
       systemIntegration?.setLaunchAtStartup(patch.launchAtStartup);
     }
     if (typeof patch.stayAwake === 'boolean') stayAwake.update(patch.stayAwake);
+    if (patch.readWorkers !== undefined) osDriver?.setReadWorkers?.(updated.readWorkers);
     if (patch.vaultLockMinutes) identities.configure();
     if (patch.size) applySize();
     if (patch.voiceRecognition !== undefined || patch.voiceSeparation !== undefined) void voices.switched();
@@ -1477,7 +1487,7 @@ async function bootstrap(): Promise<void> {
     {
       people,
       captureScreenshotBase64: capturePrimaryScreenBase64,
-      captureScreenshotWithMeta: captureScreen,
+      captureScreenshotWithMeta: (bounds, opts) => captureScreen(bounds, false, opts),
       captureHighRes: (bounds) => captureScreen(bounds, true),
       getGeometry: (bounds) => geometryOf(displayFor(bounds)),
       pixelsOf: (shot) => {
@@ -1542,6 +1552,7 @@ async function bootstrap(): Promise<void> {
   mcpServer = new ChuteMcpServer(store, osDriver, orchestrator, app.getVersion());
   extensions = await createExtensions(userData);
 
+  osDriver.setReadWorkers?.(store.getSettings().readWorkers ?? 2);
   // Ready before the first command instead of during it.
   void osDriver.warmUp?.().catch((err: unknown) => console.error('[chute] Native helper:', err));
 

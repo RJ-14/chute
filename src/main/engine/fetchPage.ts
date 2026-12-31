@@ -82,12 +82,12 @@ export function extractReadableText(raw: string, base: URL): string {
   return `${cleaned.slice(0, 2000)}${linksSection}`.slice(0, 2600);
 }
 
-export async function fetchReadableUrl(rawUrl: string, fetchFn: typeof fetch = fetch): Promise<string> {
+export async function fetchReadableUrl(rawUrl: string, fetchFn: typeof fetch = fetch, useCache = true): Promise<string> {
   let parsed = new URL(rawUrl);
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('fetch_url only supports http:// and https:// URLs');
   }
-  const cached = cache.get(parsed.toString());
+  const cached = useCache ? cache.get(parsed.toString()) : undefined;
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.text;
 
   const controller = new AbortController();
@@ -117,8 +117,10 @@ export async function fetchReadableUrl(rawUrl: string, fetchFn: typeof fetch = f
       throw new Error(`HTTP ${res.status} fetching ${parsed.toString()}`);
     }
     const text = extractReadableText(await readBodyCapped(res), parsed);
-    if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value!);
-    cache.set(parsed.toString(), { text, at: Date.now() });
+    if (useCache) {
+      if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value!);
+      cache.set(parsed.toString(), { text, at: Date.now() });
+    }
     return text;
   } finally {
     clearTimeout(timer);

@@ -7,6 +7,7 @@ import { FocusIdentity, OSDriver, OSPermissions, PointerStep, ScreenFingerprint,
 import { resolveNativeAsset } from './nativeAssets';
 import { executeViaWorker, failedSnapshot, RawSnapshot, toSnapshot } from './snapshot';
 import { NativeWorkerClient, WorkerCommand } from './workerClient';
+import { ParallelWorkerClient, WorkerLike } from './workerPool';
 
 /**
  * Writes the worker next to its content hash and returns the path.
@@ -44,7 +45,11 @@ export class WindowsDriver implements OSDriver {
   /** The first look loads all of Windows' accessibility, which takes a slow computer some seconds. */
   private looked = false;
 
-  constructor(private readonly worker = new NativeWorkerClient('Windows', () => windowsCommand(), 25_000)) {}
+  constructor(
+    private readonly worker: WorkerLike = new ParallelWorkerClient(
+      () => new NativeWorkerClient('Windows', () => windowsCommand(), 25_000),
+    ),
+  ) {}
 
   getCapabilities(): OSCapabilities {
     return {
@@ -59,6 +64,10 @@ export class WindowsDriver implements OSDriver {
 
   async warmUp(): Promise<void> {
     await this.worker.ensure();
+  }
+
+  setReadWorkers(count: number): void {
+    this.worker.setReadWorkers?.(count);
   }
 
   async permissions(): Promise<OSPermissions> {

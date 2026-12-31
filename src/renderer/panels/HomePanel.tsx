@@ -16,6 +16,7 @@ import { StepsChoices, stepsWords } from './StepLimit';
 import { useMicFilter } from './MicFilterPanel';
 import { RuleSentences } from './RuleSentences';
 import { Choice, Phrase, Sentence } from './Sentence';
+import { browsingPresetOf, CLASSIC_BROWSING_SETTINGS, RECOMMENDED_BROWSING_SETTINGS } from '../../shared/browsingSettings';
 
 /** Everything that can be changed, so it can be found by typing. A phrase name, or a place in a subject. */
 const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...string[]]]> = [
@@ -60,6 +61,8 @@ const INDEX: Array<[title: string, words: string, to: string | [PanelId, ...stri
   ['Memory', 'remember knows facts', ['known']],
   ['Tasks Chute learned', 'steps workflow faster improve', ['known', 'learned']],
   ['Learning from tasks', 'remember steps workflow improve', 'Learning'],
+  ['Browsing speed', 'fast browsing shortcuts screenshot adaptive prompt diet snapshot diff fetch cache read workers classic recommended defaults restore', 'Browsing speed'],
+  ['Who is in control', 'control warning leave me alone take back control background work indicator border handover', 'Who is in control'],
   ['Connected tools', 'mcp servers', ['tools']],
   ['Devices on your network', 'nas printer router scan discover find ports web server database services', ['network']],
   ['Control Chute from other programs', 'mcp server port', ['tools', 'manage']],
@@ -237,6 +240,128 @@ export const HomePanel: React.FC<{ hits: Hit[] | null; onHit: (hit: Hit) => void
             '.',
           ]}
         />
+      </section>
+      <section>
+        <Heading>Browsing and control</Heading>
+        <Sentence
+          openName={wanted}
+          parts={[
+            'Browsing speed uses ',
+            {
+              name: 'Browsing speed',
+              label:
+                browsingPresetOf(settings) === 'recommended'
+                  ? 'the recommended settings'
+                  : browsingPresetOf(settings) === 'classic'
+                    ? 'the classic settings'
+                    : 'my own mix',
+              value: browsingPresetOf(settings),
+              choices: [
+                { value: 'recommended', label: 'the recommended settings', note: 'The faster, clearer way below. This is the default.' },
+                { value: 'classic', label: 'the classic settings', note: 'Every switch below set to how it worked before. You can still change each one after.' },
+                ...(browsingPresetOf(settings) === 'custom'
+                  ? [{ value: 'custom', label: 'my own mix', note: 'The switches below, as you set them.' }]
+                  : []),
+              ],
+              onChange: (v) =>
+                void save(v === 'classic' ? CLASSIC_BROWSING_SETTINGS : v === 'recommended' ? RECOMMENDED_BROWSING_SETTINGS : {}),
+            },
+            '. A literal ask like “open example.com” ',
+            yesNo('Literal asks', settings.deterministicShortcuts !== false, 'runs at once', 'goes to the model first', (deterministicShortcuts) => void save({ deterministicShortcuts }), [
+              'No waiting for the model. Rules and approvals still apply, and anything sensitive still goes through the model.',
+              'How it worked before: the model decides every step.',
+            ]),
+            '. Pictures of the screen are ',
+            {
+              name: 'Pictures of the screen',
+              label: settings.screenshotPolicy === 'always' ? 'sent every step' : settings.screenshotPolicy === 'never' ? 'never sent' : 'sent only when they help',
+              value: settings.screenshotPolicy ?? 'adaptive',
+              choices: [
+                { value: 'adaptive', label: 'sent only when they help', note: 'Skipped or smaller when the list of controls is rich; a full picture when it is sparse or a step failed. The default.' },
+                { value: 'always', label: 'sent every step', note: 'How it worked before: a full picture with every step.' },
+                { value: 'never', label: 'never sent', note: 'Only the names of controls. Fastest, blind to images.' },
+              ],
+              onChange: (v) => void save({ screenshotPolicy: v as typeof settings.screenshotPolicy }),
+            },
+            '. What is sent to the model is ',
+            yesNo('What is sent to the model', settings.promptDiet !== false, 'only what fits the task', 'everything, every step', (promptDiet) => void save({ promptDiet }), [
+              'Relevant memories, skills and tools, and shorter history. Cheaper and faster per step.',
+              'How it worked before, at higher cost per step.',
+            ]),
+            ', and the list of controls ',
+            yesNo('List of controls', settings.snapshotDiff !== false, 'only says what changed', 'is sent in full every step', (snapshotDiff) => void save({ snapshotDiff }), [
+              'Unchanged controls keep their names from the last step. The model can ask for the full list.',
+              'How it worked before.',
+            ]),
+            '. Pages it reads ',
+            yesNo('Pages it reads', settings.fetchFirst !== false, 'are read directly when that is enough', 'are opened and scrolled', (fetchFirst) => void save({ fetchFirst }), [
+              'Reading public information without opening the page, and going straight to search or deep links.',
+              'How it worked before: open the page and look at it.',
+            ]),
+            ', and a page read a moment ago ',
+            yesNo('Reading a page again', settings.fetchCache !== false, 'is remembered briefly', 'is fetched again', (fetchCache) => void save({ fetchCache }), [
+              'Kept for five minutes, so reading the same page twice is instant.',
+              'How it worked before: every read goes to the network.',
+            ]),
+            '. Looking at the screen happens ',
+            {
+              name: 'Looking at the screen',
+              label: settings.readWorkers === 1 ? 'one look at a time' : 'with two looks at once',
+              value: String(settings.readWorkers ?? 2),
+              choices: [
+                { value: '2', label: 'with two looks at once', note: 'Inspecting, fingerprints and pictures overlap. Clicks and typing still happen one at a time, in order. The default.' },
+                { value: '1', label: 'one look at a time', note: 'How it worked before: one helper does everything in turn.' },
+              ],
+              onChange: (v) => void save({ readWorkers: Number(v) }),
+            },
+            '.',
+          ]}
+        />
+        <Sentence
+          openName={wanted}
+          parts={[
+            'While Chute controls this computer, that is shown ',
+            {
+              name: 'Who is in control',
+              label: settings.controlIndicator === 'subtle' ? 'with a faint border' : 'clearly, with a border and a label',
+              value: settings.controlIndicator ?? 'clear',
+              choices: [
+                { value: 'clear', label: 'clearly, with a border and a label', note: '“Chute is controlling this PC”, so nobody has to guess. The default.' },
+                { value: 'subtle', label: 'with a faint border', note: 'Quieter, like before. Warnings and “you have control” still show clearly either way.' },
+              ],
+              onChange: (v) => void save({ controlIndicator: v as typeof settings.controlIndicator }),
+            },
+            '. If you touch the mouse or keyboard meanwhile, Chute ',
+            yesNo('Touching the mouse meanwhile', settings.controlWarning !== false, 'says “I’m working” and keeps going', 'says nothing and keeps going', (controlWarning) => void save({ controlWarning }), [
+              'With a “Take back control” button in the bar. Only that button pauses it.',
+              'No warning. “Take back control” is still in the bar, and Esc still stops everything.',
+            ]),
+            '. When you take control back, background work that cannot interfere ',
+            {
+              name: 'Background work',
+              label: settings.backgroundWork === 'always' ? 'just goes on' : settings.backgroundWork === 'never' ? 'stops too' : 'is asked about first',
+              value: settings.backgroundWork ?? 'ask',
+              choices: [
+                { value: 'ask', label: 'is asked about first', note: '“Should it keep working in the background on things that won’t interfere with you?” The default.' },
+                { value: 'always', label: 'just goes on', note: 'Thinking, fetching and reading continue; mouse, keyboard and windows are never touched.' },
+                { value: 'never', label: 'stops too', note: 'How it worked before: everything waits until you give control back.' },
+              ],
+              onChange: (v) => void save({ backgroundWork: v as typeof settings.backgroundWork }),
+            },
+            '.',
+          ]}
+        />
+        <p className="pt-1 text-[13px] leading-snug text-slate-400">
+          Changes count from the next step of a task, except literal asks, which count from the next task. Esc and approvals cannot be switched off.
+        </p>
+        <div className="flex flex-wrap gap-2 pt-2">
+          <button type="button" className="btn" onClick={() => void save(RECOMMENDED_BROWSING_SETTINGS)}>
+            Restore defaults
+          </button>
+          <button type="button" className="btn" onClick={() => void save(CLASSIC_BROWSING_SETTINGS)}>
+            Classic behaviour
+          </button>
+        </div>
       </section>
       <section>
         <Heading>How it looks and sounds</Heading>
