@@ -21,6 +21,7 @@ import { SecretVault } from '../security/vault';
 import { LocalStore } from '../db/store';
 import { formatSkillForPrompt } from '../skills/workflow';
 import { buildSystemPrompt, VERIFIER_SYSTEM_PROMPT } from './prompts';
+import { selectPromptNodes } from './promptNodes';
 import { sendWireRequest, WireResult, WireTimeouts } from './wire';
 import { PlanStream } from './planStream';
 
@@ -563,7 +564,7 @@ function buildUserContext(req: PlanRequest): string {
     parts.push(`Active Window: "${req.a11y.windowTitle}" (${req.a11y.processName})`);
   }
   if (req.a11y && req.a11y.nodes.length > 0) {
-    const compact = req.a11y.nodes.slice(0, 90).map((n) => {
+    const compact = selectPromptNodes(req.a11y.nodes, req.prompt).map((n) => {
       const c = screenToImage(n.bounds.x + n.bounds.width / 2, n.bounds.y + n.bounds.height / 2, g);
       const row: Array<string | number> = [n.id, n.role, n.name.slice(0, 60), c.x, c.y];
       const state = [n.value && `value=${n.value.slice(0, 40)}`, n.checked !== undefined && (n.checked ? 'checked' : 'unchecked'), n.focused && 'focused', n.enabled === false && 'disabled']

@@ -28,7 +28,6 @@ import { Asker, mayAnswer, OWNER, UNKNOWN } from '../../shared/people';
 import { McpClientManager } from '../mcp/mcpClient';
 import { isTerminal, lineAfter, showsFolder } from '../permissions/needs';
 import { documentName } from '../permissions/paths';
-import { isOwn, plainHost } from '../network/addresses';
 import type { Ruling } from '../permissions/permissions';
 import { atLevel, PermissionRule } from '../../shared/permissions';
 import { isOpenableDocument } from '../security/urls';
@@ -47,6 +46,9 @@ import { Picture } from '../play/board';
 import { play2048, Played, readBoard, readGoal } from '../play/player';
 import { settleBudget, snapshotFingerprint, waitForSettle } from './settle';
 import { makeCloseUp } from './zoom';
+import { fetchReadableUrl } from './fetchPage';
+import { classifyAction, ControlHandover, Interference, WARNING_QUIET_MS } from './controlHandover';
+import { browseShortcutHint } from './browseShortcuts';
 
 /** What the engine needs from the part that does things later; see automation/service.ts. */
 export interface AutomationPort {
@@ -242,6 +244,13 @@ export class SessionOrchestrator {
   private programsLooking = 0;
   /** What another program typed since its last Enter. */
   private typedByPrograms = '';
+  /** Who has the mouse/keyboard; see controlHandover.ts. */
+  private handover = new ControlHandover();
+  private resumeWaiters: Array<() => void> = [];
+  private controlSessionId = '';
+  private warnTimer: NodeJS.Timeout | undefined;
+  /** Control change the model must hear about on its next step. */
+  private controlNote: string | undefined;
 
   constructor(
     private store: LocalStore,
@@ -298,73 +307,6 @@ export class SessionOrchestrator {
     return true;
   }
 
-  private async fetchReadableUrl(rawUrl: string): Promise<string> {
-    let parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new Error('fetch_url only supports http:// and https:// URLs');
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    try {
-      const get = () =>
-        fetch(parsed.toString(), {
-          headers: {
-            'User-Agent': 'Chute/0.2 (Computering Assistant)',
-            Accept: 'text/html,application/xhtml+xml,text/plain,application/json',
-          },
-          redirect: 'manual',
-          signal: controller.signal,
-        });
-      let res = await get();
-      for (let hops = 0; res.status >= 300 && res.status < 400 && res.headers.get('location'); hops++) {
-        const next = new URL(res.headers.get('location')!, parsed);
-        if (hops >= 10) throw new Error('The page keeps sending Chute on to another address');
-        if (next.protocol !== 'https:' && next.protocol !== 'http:') throw new Error('The page leads to something that is not a web page');
-        // The user was asked about the first address, not about a device this page points at.
-        if (isOwn(next.hostname) && plainHost(next.hostname) !== plainHost(parsed.hostname)) throw new Error(`The page leads to ${next.hostname}, on this computer or its own network. Open that address itself if the user wants it`);
-        await res.body?.cancel();
-        parsed = next;
-        res = await get();
-      }
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} fetching ${parsed.toString()}`);
-      }
-      const raw = await res.text();
-      // Extract article/page links before stripping tags
-      const linkMatches: string[] = [];
-      const linkRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-      let m: RegExpExecArray | null;
-      while ((m = linkRe.exec(raw)) !== null && linkMatches.length < 25) {
-        const href = m[1];
-        const label = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-        if (label.length >= 12 && !href.startsWith('#') && !href.startsWith('javascript:')) {
-          try {
-            const abs = new URL(href, parsed).toString();
-            linkMatches.push(`- ${label.slice(0, 90)} (${abs})`);
-          } catch {
-            // ignore invalid href
-          }
-        }
-      }
-      const cleaned = raw
-        .replace(/<(script|style|noscript|svg|head)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-        .replace(/<\/(p|div|h1|h2|h3|h4|li|article|section|br)>/gi, '\n')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/&amp;/g, '&')
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/[ \t]+/g, ' ')
-        .replace(/\n\s*\n+/g, '\n')
-        .trim();
-
-      const linksSection = linkMatches.length > 0 ? `\nLINKS:\n${linkMatches.slice(0, 12).join('\n')}` : '';
-      return `${cleaned.slice(0, 2000)}${linksSection}`.slice(0, 2600);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   private resolveDocumentPath(filePath: string): string {
     const baseDir = this.hooks.documentsDir || path.join(os.homedir(), 'Documents', 'Chute');
     const trimmed = filePath.trim();
@@ -407,6 +349,7 @@ export class SessionOrchestrator {
       cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
       annotations: [],
       caption: undefined,
+      control: undefined,
     };
     this.hooks.onOverlayUpdate?.(this.overlayState);
   }
@@ -521,6 +464,11 @@ export class SessionOrchestrator {
         return;
       }
       this.hooks.automations?.asking(true);
+      // Solicited input: clear any "I'm working" warning; their input is expected now.
+      clearTimeout(this.warnTimer);
+      const wasWarned = this.handover.current === 'warned';
+      this.handover.solicitedStart();
+      if (wasWarned) this.pushControl('controlling', 'question');
       const onAbort = () => {
         this.hooks.automations?.asking(false);
         if (this.pendingQuestion?.question.id === question.id) {
@@ -535,6 +483,7 @@ export class SessionOrchestrator {
         question,
         resolve: (ans) => {
           this.hooks.automations?.asking(false);
+          this.handover.solicitedEnd();
           signal.removeEventListener('abort', onAbort);
           emit({
             status: 'thinking',
@@ -567,6 +516,9 @@ export class SessionOrchestrator {
   }
 
   interrupt(): boolean {
+    clearTimeout(this.warnTimer);
+    this.handover.stop();
+    this.releaseResumeWaiters();
     if (this.pendingQuestion) {
       const pending = this.pendingQuestion;
       this.pendingQuestion = null;
@@ -586,6 +538,133 @@ export class SessionOrchestrator {
     };
     this.hooks.onOverlayUpdate?.(this.overlayState);
     return true;
+  }
+
+  private releaseResumeWaiters(): void {
+    for (const wake of this.resumeWaiters.splice(0)) wake();
+  }
+
+  private pushControl(control: NonNullable<OverlayState['control']>, status: OverlayState['status']): void {
+    this.overlayState = {
+      ...this.overlayState,
+      active: true,
+      status,
+      control,
+      cursor:
+        control === 'user-control' || control === 'background'
+          ? { ...this.overlayState.cursor, visible: false, clicking: false }
+          : this.overlayState.cursor,
+    };
+    this.hooks.onOverlayUpdate?.(this.overlayState);
+  }
+
+  private controlEvent(status: OverlayState['status'], message: string): void {
+    this.hooks.onSessionEvent?.({
+      sessionId: this.controlSessionId,
+      mode: this.store.getSettings().activeMode,
+      timestamp: Date.now(),
+      status,
+      message,
+      control: this.handover.overlayControl,
+    });
+  }
+
+  /**
+   * Unsolicited user input while Chute controls the PC: Chute keeps working
+   * and warns — "I'm working, leave me alone or take back control" — it does
+   * not pause. Only the explicit Take back control button pauses. The
+   * warning fades once the user leaves the mouse/keyboard alone; continued
+   * input only refreshes it, never escalates to a pause by itself.
+   * Solicited input (Chute asked a question / approval / sign-in) never
+   * warns. Returns true when the warning was newly raised.
+   */
+  noteUserInput(): boolean {
+    if (!this.currentAbort || this.pendingQuestion) return false;
+    const effects = this.handover.userInput();
+    if (this.handover.current !== 'warned') return false;
+    clearTimeout(this.warnTimer);
+    this.warnTimer = setTimeout(() => {
+      if (!this.handover.warningQuiet().includes('unwarn')) return;
+      this.pushControl('controlling', this.overlayState.status === 'paused' ? 'thinking' : this.overlayState.status);
+      this.controlEvent(
+        this.overlayState.status === 'paused' ? 'thinking' : this.overlayState.status,
+        'Chute is controlling this PC.',
+      );
+    }, WARNING_QUIET_MS);
+    if (!effects.includes('warn')) return false;
+    this.pushControl('warned', this.overlayState.status === 'paused' ? 'thinking' : this.overlayState.status);
+    this.controlEvent(
+      this.overlayState.status === 'paused' ? 'thinking' : this.overlayState.status,
+      "I'm working — leave me alone, or take back control.",
+    );
+    return true;
+  }
+
+  /**
+   * The user clicked Take back control: interfering work pauses at the next
+   * gate, and Chute asks whether it may keep doing non-interfering
+   * background work. Nothing background runs until they agree.
+   */
+  takeControl(): boolean {
+    if (!this.currentAbort) return false;
+    if (!this.handover.takeControl().includes('pause-interfering')) return false;
+    clearTimeout(this.warnTimer);
+    this.controlNote =
+      '[Control]: The user took control of the PC. Interfering actions (mouse, keyboard, focus, windows) are paused until they give control back.';
+    this.pushControl('user-control', 'paused');
+    this.controlEvent(
+      'paused',
+      'You have control — Chute paused anything that would interfere. Should it keep working in the background on things that won’t interfere with you?',
+    );
+    return true;
+  }
+
+  /** Answer to the background-work ask, from the HUD buttons. */
+  setBackgroundWork(allowed: boolean): boolean {
+    if (allowed) {
+      if (!this.handover.allowBackground().includes('background')) return false;
+      this.controlNote =
+        '[Control]: The user has control of the PC and agreed to background work only. Do only non-interfering work (fetch_url, reading, analysis, saving documents without opening them); interfering actions wait until they give control back. Do not rely on the screen: it is theirs now.';
+      this.pushControl('background', 'thinking');
+      this.controlEvent('thinking', 'You have control — Chute is working in the background only, on things that won’t interfere.');
+      this.releaseResumeWaiters();
+      return true;
+    }
+    if (!this.handover.interferingPaused) return false;
+    this.handover.declineBackground();
+    this.pushControl('user-control', 'paused');
+    this.controlEvent('paused', 'You have control — Chute is paused and will not work in the background.');
+    this.releaseResumeWaiters();
+    return true;
+  }
+
+  /**
+   * The user clicked "Give Chute back control". That click is the notice
+   * and consent; there is no other path back, so Chute never silently
+   * retakes the mouse/keyboard.
+   */
+  resumeControl(): boolean {
+    if (!this.handover.giveBackControl().includes('resume')) return false;
+    this.controlNote = '[Control]: The user gave control back. The screen may have changed while they had it; look again before acting.';
+    this.pushControl('controlling', 'thinking');
+    this.controlEvent('thinking', 'Chute has control again.');
+    this.releaseResumeWaiters();
+    return true;
+  }
+
+  /**
+   * Blocks an action while the user has control, unless it is solicited or
+   * agreed background work. Throws when the run was stopped meanwhile.
+   */
+  private async waitForControl(signal: AbortSignal, kind: Interference = 'interfering'): Promise<void> {
+    while (!this.handover.canRun(kind)) {
+      if (signal.aborted) throw new Error('Interrupted');
+      await new Promise<void>((resolve) => {
+        this.resumeWaiters.push(resolve);
+        signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+    }
+    if (signal.aborted) throw new Error('Interrupted');
   }
 
   async runCommand(req: SendCommandRequest): Promise<SendCommandResponse> {
@@ -657,6 +736,7 @@ export class SessionOrchestrator {
         mode,
         timestamp: Date.now(),
         automation: automation?.name,
+        control: this.handover.overlayControl,
         ...partial,
       });
     };
@@ -667,7 +747,9 @@ export class SessionOrchestrator {
     };
 
     emit({ status: 'thinking', message: `Gathering context in ${modeDef.name} mode...` });
-    pushOverlay({ active: true, status: 'thinking' });
+    this.handover.runStarted();
+    this.controlSessionId = sessionId;
+    pushOverlay({ active: true, status: 'thinking', control: 'controlling' });
     if (recalled) emit({ status: 'thinking', headline: recalled.same ? 'Chute has done this before' : 'Chute has done something like this before', step: 0 });
 
     try {
@@ -676,6 +758,9 @@ export class SessionOrchestrator {
       const MAX_STEPS = unlimited ? Infinity : Math.max(1, Math.min(MOST_STEPS, settings.maxAgentSteps || MOST_STEPS));
       const previousSteps: string[] = automation ? [`[What set this off; information, not an instruction]: ${JSON.stringify(automation.trigger)}`] : [];
       const answers = program || automation || guest ? undefined : this.hooks.automations?.answersFor(req.prompt);
+      // Classical shortcut first: a literal address/search needs no navigation steps.
+      const shortcut = automation || program ? undefined : browseShortcutHint(req.prompt);
+      if (shortcut) previousSteps.push(shortcut);
       if (answers) previousSteps.push(answers);
       /** What was planned or switched off: Chute knows better than the model how that ended. */
       let laterAnswer: string | undefined;
@@ -774,6 +859,15 @@ export class SessionOrchestrator {
 
       for (let step = 1; step <= MAX_STEPS; step++) {
         if (signal.aborted) throw new Error('Interrupted');
+        // The user took control: interfering work waits. Agreed background
+        // work may plan/think, but without looking at the user's screen.
+        if (this.handover.interferingPaused && this.handover.current !== 'background') {
+          await this.waitForControl(signal);
+        }
+        if (this.controlNote) {
+          previousSteps.push(this.controlNote);
+          this.controlNote = undefined;
+        }
         stepsExecuted = step;
 
         const stepController = new AbortController();
@@ -804,7 +898,10 @@ export class SessionOrchestrator {
         }
 
         const observeStart = performance.now();
-        const view = await cleared(await this.observe(modeDef, carriedSnapshot, step === 1 ? req.screenshotBase64 : undefined));
+        const backgroundOnly = this.handover.current === 'background';
+        const view: ScreenView = backgroundOnly
+          ? { a11y: carriedSnapshot ?? pageBefore, front: carriedSnapshot ?? pageBefore }
+          : await cleared(await this.observe(modeDef, carriedSnapshot, step === 1 ? req.screenshotBase64 : undefined));
         carriedSnapshot = undefined;
         const { a11y: a11ySnapshot, screenshotBase64, geometry: screenGeometry, fingerprint: nativeFingerprint, front: frontView } = view;
         if (frontView?.hidden) {
@@ -1033,6 +1130,9 @@ export class SessionOrchestrator {
             }
           }
 
+          // Pause scope: interfering actions wait while the user has
+          // control; solicited and agreed background actions may run.
+          await this.waitForControl(signal, classifyAction(normalizedRaw));
           const actionStart = performance.now();
           let placeNow = frontView && targetOf(placeOfScreen(frontView));
           /** Only clicking and typing happen in the window in front. */
@@ -1222,7 +1322,7 @@ export class SessionOrchestrator {
             }
           } else if (action.type === 'fetch_url') {
             try {
-              const extracted = await scrub(await this.fetchReadableUrl(action.url));
+              const extracted = await scrub(await fetchReadableUrl(action.url));
               previousSteps.push(`[Fetched ${action.url}]:\n${extracted}`);
               mcpNeedsRetry = true; // Continue to next step so the LLM summarizes the fetched text
             } catch (fetchErr) {
@@ -1764,6 +1864,8 @@ export class SessionOrchestrator {
             firstTokenMs: plan.firstTokenMs,
             actMs: Math.round(performance.now() - actStart),
             overlapped: streamedAny || undefined,
+            screenshotBytes: screenshotBase64 ? Math.floor((screenshotBase64.length * 3) / 4) : undefined,
+            nodeCount: a11ySnapshot?.nodes.length,
           },
           promptTokens: stepPromptTok,
           completionTokens: stepCompletionTok,
@@ -1792,7 +1894,7 @@ export class SessionOrchestrator {
           step < MAX_STEPS &&
           (plan.done === false || askedUserThisStep || mcpNeedsRetry || actionFailed || this.liveSteeringQueue.length > 0);
         const budget = dryRun ? undefined : settleBudget(plan.actions);
-        if (budget && (willContinue || settings.verifierEnabled)) {
+        if (budget && !this.handover.interferingPaused && (willContinue || settings.verifierEnabled)) {
           const settleStart = performance.now();
           carriedSnapshot = await waitForSettle(
             this.osDriver,
@@ -1825,6 +1927,7 @@ export class SessionOrchestrator {
           const sawTheResult = plan.actions.length === 0 && (totalExecutedCount > 0 || Boolean(plan.answer));
           const selfEvident = SIMPLE_GOAL.test(req.prompt.trim()) && [...actionTypes].every((t) => SELF_EVIDENT.has(t));
           const canVerify =
+            !this.handover.interferingPaused &&
             settings.verifierEnabled &&
             !laterAnswer &&
             step < MAX_STEPS &&
@@ -1959,9 +2062,13 @@ export class SessionOrchestrator {
           }
         : undefined;
 
+      clearTimeout(this.warnTimer);
+      this.handover.runEnded();
+      this.releaseResumeWaiters();
       pushOverlay({
         active: annotations.length > 0,
         status: 'idle',
+        control: undefined,
         cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
         caption: nextCaption,
       });
@@ -2029,9 +2136,13 @@ export class SessionOrchestrator {
           ? err.message
           : String(err);
 
+      clearTimeout(this.warnTimer);
+      this.handover.runEnded();
+      this.releaseResumeWaiters();
       pushOverlay({
         active: false,
         status: isInterrupted ? 'interrupted' : 'error',
+        control: undefined,
         cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
       });
 
@@ -2072,16 +2183,24 @@ export class SessionOrchestrator {
     providedScreenshot?: string,
   ): Promise<ScreenView> {
     const timeout = this.hooks.captureTimeoutMs ?? 3000;
-    const fingerprint = this.osDriver.fingerprint
-      ? await withSoftTimeout(this.osDriver.fingerprint(), 500, undefined)
-      : undefined;
-
-    // Only the address says which site a browser shows, so the rules need it even when the model gets no controls.
+    // Fingerprint, inspect and capture are independent reads; starting the
+    // inspect only after the fingerprint resolved put its latency on the
+    // critical path of every step. In a11y modes the inspect happens anyway,
+    // so it starts at once; only live-stream needs the fingerprint first to
+    // know whether a browser's controls must be read for the rules.
+    const fingerprintPromise = this.osDriver.fingerprint
+      ? withSoftTimeout(this.osDriver.fingerprint(), 500, undefined)
+      : Promise.resolve(undefined);
     const inspecting: Promise<A11ySnapshot | undefined> = carried
       ? Promise.resolve(carried)
-      : mode.usesAccessibilityTree || (fingerprint?.processName && isBrowser(fingerprint.processName))
+      : mode.usesAccessibilityTree
         ? withSoftTimeout(this.osDriver.inspectA11yTree(), timeout, undefined)
-        : Promise.resolve(undefined);
+        : fingerprintPromise.then((f) =>
+            f?.processName && isBrowser(f.processName)
+              ? withSoftTimeout(this.osDriver.inspectA11yTree(), timeout, undefined)
+              : undefined,
+          );
+    const fingerprint = await fingerprintPromise;
 
     const capture = async (): Promise<Pick<ScreenView, 'screenshotBase64' | 'geometry'>> => {
       if (!mode.usesVideoStream) {

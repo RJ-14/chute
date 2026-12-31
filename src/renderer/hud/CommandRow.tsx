@@ -22,10 +22,13 @@ interface CommandRowProps {
 export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRef, toggleVoice, showSteps, onToggleSteps, panelKeys, enterLabel }) => {
   const {
     settings, status, statusMessage, run, shortcuts, isListeningVoice, isSpeaking, voiceTranscript, voiceNotice, pendingQuestion, expandedPanel, automations,
-    god, setGodMode, updateState, sendCommand, submit: submitLine, steerSession, interrupt, stopSpeaking, setExpandedPanel, openAt, updateSettings, installUpdateNow, vault, vaultStep, members, byHand, choosePerson, otherVoice, follow,
+    god, setGodMode, updateState, sendCommand, submit: submitLine, steerSession, interrupt, resumeControl, takeControl, setBackgroundWork, control, stopSpeaking, setExpandedPanel, openAt, updateSettings, installUpdateNow, vault, vaultStep, members, byHand, choosePerson, otherVoice, follow,
   } = useChuteStore();
   const [noting, setNoting] = useState(false);
   const busy = status === 'thinking' || status === 'acting';
+  const warned = control === 'warned';
+  const userControl = control === 'user-control';
+  const background = control === 'background';
   // Then what the user says is a task of their own, which stops the automation.
   const automation = busy && Boolean(run?.automation);
   const voice = isListeningVoice || Boolean(voiceTranscript) || Boolean(voiceNotice);
@@ -185,10 +188,48 @@ export const CommandRow: React.FC<CommandRowProps> = ({ input, setInput, inputRe
             {isListeningVoice ? 'Send now' : otherVoice ? <UserRoundX aria-hidden="true" className="h-5 w-5 text-amber-300" /> : <Mic className="h-5 w-5" />}
           </button>
         )}
+        {warned && (
+          <>
+            <span role="status" className="text-[13px] text-amber-200">I’m working — leave me alone, or take back control.</span>
+            <button type="button" className="btn-primary" title="Pause anything that would fight you for the mouse and keyboard" onClick={() => void takeControl()}>
+              Take back control
+            </button>
+          </>
+        )}
+        {background && (
+          <>
+            <span role="status" className="text-[13px] text-slate-300">You have control — Chute works in the background only.</span>
+            <button type="button" className="btn-primary" title="Chute will take the mouse and keyboard again" onClick={() => void resumeControl()}>
+              Give Chute back control
+            </button>
+            <button type="button" className="btn" title="Stop background work too; Chute waits for control back" onClick={() => void setBackgroundWork(false)}>
+              Stop background work
+            </button>
+          </>
+        )}
         {busy && (
           <button type="button" className="btn" onClick={() => void interrupt()}>
             <Square className="h-3.5 w-3.5 fill-current" /> Stop
           </button>
+        )}
+        {(status === 'paused' || userControl) && (
+          <>
+            <span role="status" className="text-[13px] text-slate-300">
+              You have control — Chute paused anything that would interfere. Should it keep working in the background on things that won’t interfere with you?
+            </span>
+            <button type="button" className="btn-primary" title="Chute will take the mouse and keyboard again" onClick={() => void resumeControl()}>
+              Give Chute back control
+            </button>
+            <button type="button" className="btn" title="Chute keeps thinking, fetching and reading, but never touches mouse, keyboard or windows" onClick={() => void setBackgroundWork(true)}>
+              Work in background
+            </button>
+            <button type="button" className="btn" title="Chute does nothing until you give control back" onClick={() => void setBackgroundWork(false)}>
+              Not now
+            </button>
+            <button type="button" className="btn" onClick={() => void interrupt()}>
+              <Square className="h-3.5 w-3.5 fill-current" /> Stop
+            </button>
+          </>
         )}
         {!busy && !voice && input.trim() && (
           <button type="submit" className="btn-primary px-2.5" aria-label="Send command" title="Send">

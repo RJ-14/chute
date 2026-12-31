@@ -6,12 +6,18 @@ export interface SettleBudget {
   changeMs: number;
   /** How long the screen must stay the same afterwards. */
   stableMs: number;
+  /**
+   * Longest wait after the first change, even if the screen keeps changing.
+   * Pages with spinners, ads or live counters never go quiet; without this cap
+   * every navigation burned the full maxMs before the next step could look.
+   */
+  busyMs: number;
   maxMs: number;
 }
 
-const PAGE_LOAD: SettleBudget = { changeMs: 1500, stableMs: 350, maxMs: 3000 };
-const CLICK: SettleBudget = { changeMs: 400, stableMs: 120, maxMs: 1200 };
-const INPUT: SettleBudget = { changeMs: 150, stableMs: 60, maxMs: 500 };
+const PAGE_LOAD: SettleBudget = { changeMs: 1500, stableMs: 200, busyMs: 900, maxMs: 2200 };
+const CLICK: SettleBudget = { changeMs: 300, stableMs: 80, busyMs: 500, maxMs: 1000 };
+const INPUT: SettleBudget = { changeMs: 150, stableMs: 40, busyMs: 250, maxMs: 500 };
 
 const isEnter = (k: string) => /^(enter|return)$/i.test(k.trim());
 
@@ -56,9 +62,10 @@ export async function waitForSettle(
 
   if (driver.fingerprint) {
     let last = before.fingerprint;
+    let firstChangeAt: number | undefined;
     let changedAt: number | undefined;
     while (!signal.aborted && elapsed() < budget.maxMs) {
-      await pause(30);
+      await pause(20);
       let now: string;
       try {
         now = (await driver.fingerprint()).value;
@@ -68,8 +75,13 @@ export async function waitForSettle(
       if (now !== last) {
         last = now;
         changedAt = elapsed();
+        firstChangeAt ??= changedAt;
       }
-      if (changedAt === undefined ? elapsed() >= budget.changeMs : elapsed() - changedAt >= budget.stableMs) return undefined;
+      if (changedAt === undefined) {
+        if (elapsed() >= budget.changeMs) return undefined;
+      } else if (elapsed() - changedAt >= budget.stableMs || elapsed() - (firstChangeAt ?? changedAt) >= budget.busyMs) {
+        return undefined;
+      }
     }
     return undefined;
   }

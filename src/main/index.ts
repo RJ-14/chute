@@ -90,6 +90,7 @@ import { LocalModelManager } from './ai/localModels';
 import { TTSService } from './ai/tts';
 import { SkillManager } from './skills/manager';
 import { SessionOrchestrator } from './engine/orchestrator';
+import { UserInputWatcher } from './engine/controlHandover';
 import { NetworkService, Scanner } from './network/service';
 import { toOpenableUrl } from './security/urls';
 import { callIt, deviceTarget, NetworkRequest } from '../shared/network';
@@ -209,9 +210,11 @@ type Shot = { base64: string; geometry: ScreenGeometry };
 async function captureScreen(windowBounds?: BoundingBox, highRes = false): Promise<Shot | undefined> {
   // Linux cannot leave one window out.
   if (vaultOnScreen && process.platform === 'linux') return undefined;
-  const before = await shield.areas();
-  if (!before) return undefined;
-  const shot = await takeShot(windowBounds, highRes);
+  // The before/after union covers windows that move or close mid-capture;
+  // running the first check alongside the capture keeps that coverage
+  // without putting a window-list round trip in front of every screenshot.
+  const [before, shot] = await Promise.all([shield.areas(), takeShot(windowBounds, highRes)]);
+  if (!before || !shot) return undefined;
   // A window can move or open while the picture is taken.
   const after = shot && (await shield.areas());
   if (!after) return undefined;
@@ -282,15 +285,53 @@ function protectWindows(): void {
 }
 
 /** While Chute works, Esc stops it from any app; the rest of the time Esc belongs to the user. */
+const inputWatcher = new UserInputWatcher();
+let inputTimer: NodeJS.Timeout | undefined;
+
+/**
+ * While Chute controls the PC, watch for the user moving the mouse or
+ * pressing a key: Chute keeps working and warns ("I'm working — leave me
+ * alone, or take back control"); only the explicit button pauses it (see
+ * controlHandover.ts). Chute's own input is reported via aroundInput so it
+ * is never mistaken for the user's. Needs on-device verification: synthetic
+ * input resets the OS idle timer on some platforms, hence the quiet window.
+ */
+function watchUserInput(on: boolean): void {
+  clearInterval(inputTimer);
+  inputTimer = undefined;
+  if (!on) return;
+  inputWatcher.noteOwnInput(Date.now(), screen.getCursorScreenPoint());
+  inputTimer = setInterval(() => {
+    const kind = inputWatcher.sample({
+      at: Date.now(),
+      cursor: screen.getCursorScreenPoint(),
+      idleSeconds: powerMonitor.getSystemIdleTime(),
+    });
+    if (kind) orchestrator.noteUserInput();
+  }, 200);
+}
+
 function setRunActive(active: boolean): void {
   if (active === runActive) return;
   runActive = active;
+  protectWindows();
+}
+
+/**
+ * Plain Esc and the input watcher belong to Chute only while it actually
+ * controls the PC (including warned). While the user has control — paused
+ * or background-only — Esc is theirs again; Cmd/Ctrl+Shift+Esc still stops.
+ */
+let controlActive = false;
+function setControlActive(active: boolean): void {
+  if (active === controlActive) return;
+  controlActive = active;
   if (active) {
     globalShortcut.register('Escape', () => orchestrator.interrupt());
   } else {
     globalShortcut.unregister('Escape');
   }
-  protectWindows();
+  watchUserInput(active);
 }
 
 let pointerTimer: NodeJS.Timeout | undefined;
@@ -324,6 +365,7 @@ async function pointerStep(step: PointerStep): Promise<void> {
 
 /** Runs one OS input: the target app needs the keyboard, and Chute's own Esc must not stop the run. */
 async function aroundInput(action: ComputerAction, perform: () => Promise<void>, fromDevice = false): Promise<void> {
+  inputWatcher.noteOwnInput(Date.now());
   sessionBar?.cancelAsk();
   if (hudWindow?.isFocused()) hudWindow.blur();
   // Chute's window may lie over the very spot it has to click.
@@ -337,7 +379,8 @@ async function aroundInput(action: ComputerAction, perform: () => Promise<void>,
     if (pointer) {
       clicksPassThrough(false);
     }
-    if (pressesEscape && runActive) globalShortcut.register('Escape', () => orchestrator.interrupt());
+    if (pressesEscape && controlActive) globalShortcut.register('Escape', () => orchestrator.interrupt());
+    inputWatcher.noteOwnInput(Date.now(), screen.getCursorScreenPoint());
   }
 }
 
@@ -592,6 +635,19 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.SESSION_INTERRUPT, async () => {
     return { ok: orchestrator.interrupt() };
+  });
+
+  // Giving control back to Chute; the click is the notice and consent.
+  ipcMain.handle(IPC_CHANNELS.SESSION_RESUME, async () => {
+    return { ok: orchestrator.resumeControl() };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SESSION_TAKE_CONTROL, async () => {
+    return { ok: orchestrator.takeControl() };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SESSION_BACKGROUND, async (_ev, allowed: boolean) => {
+    return { ok: orchestrator.setBackgroundWork(Boolean(allowed)) };
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_UNDO, async (_ev, changeId?: string) => orchestrator.undoLastRun(changeId));
@@ -1465,7 +1521,10 @@ async function bootstrap(): Promise<void> {
         answersFor: (prompt) => automations.answersFor(prompt),
       },
       onSessionEvent: (event) => {
-        setRunActive(event.status === 'thinking' || event.status === 'acting');
+        setRunActive(event.status === 'thinking' || event.status === 'acting' || event.status === 'paused' || event.status === 'question');
+        if (event.control !== undefined || event.status === 'idle' || event.status === 'interrupted' || event.status === 'error') {
+          setControlActive(event.control === 'controlling' || event.control === 'warned');
+        }
         hudWindow?.webContents.send(IPC_CHANNELS.SESSION_EVENT, event);
         extensions?.heard(event);
       },

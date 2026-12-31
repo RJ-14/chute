@@ -165,6 +165,7 @@ export type SessionStatus =
   | 'thinking'
   | 'acting'
   | 'question'
+  | 'paused'
   | 'speaking'
   | 'interrupted'
   | 'error';
@@ -457,7 +458,7 @@ export interface ReasoningStepRecord {
   actions: Array<{ type: string; status: string; durationMs: number; label?: string; error?: string }>;
   verifierNote?: string;
   /** Where the time of this step went. */
-  timing?: { observeMs: number; modelMs: number; firstTokenMs?: number; actMs: number; settleMs?: number; /** Actions ran while the model was still answering, so modelMs and actMs overlap. */ overlapped?: boolean };
+  timing?: { observeMs: number; modelMs: number; firstTokenMs?: number; actMs: number; settleMs?: number; /** Actions ran while the model was still answering, so modelMs and actMs overlap. */ overlapped?: boolean; /** Size of what the model was shown this step, for speed work. */ screenshotBytes?: number; nodeCount?: number };
 }
 
 export interface RunTelemetryRecord {
@@ -639,6 +640,12 @@ export interface OverlayState {
   };
   annotations: OverlayAnnotation[];
   caption?: LiveCaptionState;
+  /**
+   * Who has the mouse/keyboard: Chute controlling, Chute controlling but the
+   * user is interfering (warned), the user after explicitly taking control,
+   * or the user in control while Chute does agreed background work only.
+   */
+  control?: 'controlling' | 'warned' | 'user-control' | 'background';
 }
 
 export type ProviderApiProtocol = 'chat-completions' | 'messages' | 'responses' | 'gemini';
@@ -938,6 +945,8 @@ export interface SessionStreamEvent {
   failoverUsed?: boolean;
   failoverAttempts?: FailoverAttempt[];
   pendingQuestion?: AgentQuestion | null;
+  /** Control handover state, when the event comes from a run; see OverlayState.control. */
+  control?: OverlayState['control'];
   promptTokens?: number;
   completionTokens?: number;
   /** What Chute is doing, in the model's words; other messages are technical progress. */

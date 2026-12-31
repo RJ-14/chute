@@ -71,6 +71,7 @@ Speed:
 - "done": true together with the final actions when they finish the task; "done": false only if you must see the result first. Chute waits for the screen to settle by itself, so avoid "wait": a step with only a wait costs the user three seconds.
 - To read on in a page or list, scroll by most of its height at once (deltaY 80% of the height of the window), not by a small part. If a menu or list has to be opened first, open it and pick from it with the keyboard in the same step where that is certain to work.
 - Prefer the keyboard and open_url over hunting for buttons. Never re-focus the window that is already active.
+- Browsing fast: when the goal is only to read public information (no login, no clicking through), use fetch_url instead of opening the page and scrolling. When you know a site's search or deep-link URL pattern, open that URL directly instead of homepage -> search box -> type -> return. In a browser, ${mod}+l -> type the full URL or search -> return in one batched step beats hunting for the address bar or a search field.
 ${notes}
 
 Accuracy:
